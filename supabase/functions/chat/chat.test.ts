@@ -5,7 +5,7 @@
  * Run: deno test --config supabase/functions/deno.json --allow-env --allow-net \
  *        supabase/functions/chat/chat.test.ts
  *
- * Everything under test is imported from ./lib.ts. Nothing is reimplemented here:
+ * These tests import the chat logic directly. Nothing is reimplemented here:
  * an earlier version of this file kept private copies of isValidMessage,
  * buildSystemPrompt and friends, which silently drifted from the real code (a
  * 500-char limit against the real 1000, assertions against a system prompt that
@@ -50,6 +50,7 @@ import {
   stripMetaPrefix,
   type ChunkResult,
 } from './lib.ts';
+import { generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -455,6 +456,23 @@ Deno.test('callLlmWithFallback — no provider configured is a clear error, not 
     Error,
     'No LLM provider configured',
   );
+});
+
+Deno.test('structured chat — an unknown fragment ID falls back to valid selected evidence', async () => {
+  let attempts = 0;
+  const result = await generateStructuredChatAnswer('How many appointments?', [
+    chunk(0.9, { source: 'cronix-stats.json' }),
+    chunk(0.8, { id: 2n, source: 'profile.md' }),
+  ], 'en', {
+    providers: buildProviders({ groq: 'test' }),
+    fetchImpl: () => {
+      attempts++;
+      const sourceIds = attempts === 1 ? ['unknown'] : ['chunk-1'];
+      return Promise.resolve(respond(JSON.stringify({ status: 'answered', answer: 'More than 250.', sourceIds })));
+    },
+  });
+  assertEquals(attempts, 2);
+  assertEquals(result, { outcome: 'answered', answer: 'More than 250.', sources: ['cronix-stats.json'], citedCount: 1 });
 });
 
 // ─── normalizeMessage / cacheKey ──────────────────────────────────────────────

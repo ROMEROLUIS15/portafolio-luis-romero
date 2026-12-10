@@ -39,6 +39,7 @@ export const GROQ_REASONING_EFFORT = 'low';
 export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 
 export const CACHE_TTL_DAYS = 7;
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v3';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
@@ -332,7 +333,7 @@ export function normalizeMessage(message: string): string {
 }
 
 export async function cacheKey(message: string, lang: Lang): Promise<string> {
-  return await sha256hex(`${lang}:${normalizeMessage(message)}`);
+  return await sha256hex(`${CHAT_CACHE_NAMESPACE}:${lang}:${normalizeMessage(message)}`);
 }
 
 // ─── LLM ──────────────────────────────────────────────────────────────────────
@@ -393,6 +394,40 @@ export interface GroqOptions {
   providerName?: string;
   /** Injected so tests can drive the fallback chain without hitting the network. */
   fetchImpl?: typeof fetch;
+  structured?: { responseFormat?: JsonSchemaResponseFormat };
+}
+
+export interface JsonSchemaResponseFormat {
+  type: 'json_schema';
+  json_schema: { name: string; strict: true; schema: Record<string, unknown> };
+}
+
+export class InvalidLlmResponseError extends Error {
+  readonly outcome: 'invalid_output' | 'invalid_evidence';
+
+  constructor(outcome: 'invalid_output' | 'invalid_evidence') {
+    super(outcome);
+    this.outcome = outcome;
+  }
+}
+
+export type LlmAttemptOutcome = 'answered' | 'abstained' | 'invalid_output' | 'invalid_evidence'
+  | 'empty_completion' | 'rate_limited' | 'provider_error';
+
+export interface LlmAttempt {
+  provider: string;
+  model: string;
+  outcome: LlmAttemptOutcome;
+}
+
+interface ClassifiedCompletion {
+  outcome: 'answered' | 'abstained';
+}
+
+interface StructuredProtocol<T extends ClassifiedCompletion> {
+  decode: (raw: string) => T;
+  responseFormat: JsonSchemaResponseFormat;
+  observeAttempt?: (event: LlmAttempt) => void;
 }
 
 export async function callGroq(
@@ -406,6 +441,7 @@ export async function callGroq(
 
   const response = await doFetch(opts.url ?? GROQ_URL, {
     method: 'POST',
+    ...(opts.structured && { redirect: 'error', signal: AbortSignal.timeout(12_000) }),
     headers: {
       Authorization:  `Bearer ${opts.apiKey}`,
       'Content-Type': 'application/json',
@@ -415,6 +451,7 @@ export async function callGroq(
       temperature:           0.3,
       max_completion_tokens: GROQ_MAX_TOKENS,
       reasoning_effort:      GROQ_REASONING_EFFORT,
+      ...(opts.structured?.responseFormat && { response_format: opts.structured.responseFormat }),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user',   content: userMessage  },
@@ -423,20 +460,27 @@ export async function callGroq(
   });
 
   if (!response.ok) {
-    const detail = await response.text();
+    const detail = opts.structured ? '' : await response.text();
     if (response.status === 429) {
       throw new GroqRateLimitError(`${label} rate limited (${model}): ${detail.slice(0, 200)}`);
     }
     throw new Error(`${label} API error: ${response.status} ${detail}`);
   }
 
-  const data = await response.json();
-  const content = (data.choices?.[0]?.message?.content ?? '').trim();
+  const data = opts.structured
+    ? await response.json().catch(() => { throw new InvalidLlmResponseError('invalid_output'); })
+    : await response.json();
+  const completion = (opts.structured ? data?.choices : data.choices)?.[0];
+  const raw = completion?.message?.content;
+  if (opts.structured && (typeof raw !== 'string' || completion.finish_reason === 'length'
+    || completion.finish_reason === 'content_filter')) throw new InvalidLlmResponseError('invalid_output');
+  const content = (raw ?? '').trim();
 
   // A reasoning model can burn the whole token budget on its chain-of-thought
   // and return empty content. Treat that as a failure of this model, not of the
   // request, so the caller can retry on the next one.
   if (content === '') {
+    if (opts.structured) throw new GroqEmptyCompletionError('Invalid empty completion');
     throw new GroqEmptyCompletionError(
       `${label} returned empty content (${model}, finish_reason=${data.choices?.[0]?.finish_reason})`,
     );
@@ -459,27 +503,70 @@ export async function callGroqWithFallback(
   userMessage: string,
   opts: GroqOptions
 ): Promise<string> {
+  return await tryModels(systemPrompt, userMessage, opts);
+}
+
+function observeAttempt(observer: ((event: LlmAttempt) => void) | undefined, event: LlmAttempt): void {
+  try {
+    observer?.(event);
+  } catch {
+    // A logging failure must not change the model fallback or response.
+  }
+}
+
+function supportsStrictJson(provider: string, model: string): boolean {
+  return (provider === 'groq' && GROQ_MODELS.some(id => id === model))
+    || (provider === 'cerebras' && model === CEREBRAS_MODELS[0]);
+}
+
+function tryModels(systemPrompt: string, userMessage: string, opts: GroqOptions): Promise<string>;
+function tryModels<T extends ClassifiedCompletion>(
+  systemPrompt: string, userMessage: string, opts: GroqOptions, protocol: StructuredProtocol<T>,
+): Promise<T>;
+async function tryModels<T extends ClassifiedCompletion>(
+  systemPrompt: string, userMessage: string, opts: GroqOptions, protocol?: StructuredProtocol<T>,
+): Promise<T | string> {
   const models = opts.models ?? GROQ_MODELS;
+  const provider = opts.providerName ?? 'groq';
   let lastRateLimit: GroqRateLimitError | null = null;
+  let lastInvalid: InvalidLlmResponseError | null = null;
 
   for (const model of models) {
     try {
-      return await callGroq(systemPrompt, userMessage, model, opts);
+      const raw = await callGroq(systemPrompt, userMessage, model, protocol ? {
+        ...opts,
+        structured: { responseFormat: supportsStrictJson(provider, model) ? protocol.responseFormat : undefined },
+      } : opts);
+      if (!protocol) return raw;
+      const result = protocol.decode(raw);
+      observeAttempt(protocol.observeAttempt, { provider, model, outcome: result.outcome });
+      return result;
     } catch (err) {
+      if (protocol) {
+        const outcome = err instanceof InvalidLlmResponseError ? err.outcome
+          : err instanceof GroqRateLimitError ? 'rate_limited'
+          : err instanceof GroqEmptyCompletionError ? 'empty_completion' : 'provider_error';
+        observeAttempt(protocol.observeAttempt, { provider, model, outcome });
+      }
       if (err instanceof GroqRateLimitError) {
-        console.warn('[chat]', err.message);
+        if (!protocol) console.warn('[chat]', err.message);
         lastRateLimit = err;
         continue; // try the next model
       }
       if (err instanceof GroqEmptyCompletionError) {
-        console.warn('[chat]', err.message);
+        if (protocol) lastInvalid = new InvalidLlmResponseError('invalid_output');
+        else console.warn('[chat]', err.message);
         continue; // try the next model
+      }
+      if (protocol && err instanceof InvalidLlmResponseError) {
+        lastInvalid = err;
+        continue;
       }
       throw err;
     }
   }
 
-  throw lastRateLimit ?? new GroqRateLimitError('All Groq models rate limited');
+  throw lastRateLimit ?? lastInvalid ?? new GroqRateLimitError('All Groq models rate limited');
 }
 
 /**
@@ -492,37 +579,58 @@ export async function callGroqWithFallback(
  * wrong model id, a revoked key or a 500 at the first provider must not take
  * down a request the second one could have answered; that would make the
  * fallback a liability rather than insurance.
+ * The structured protocol also treats malformed output as model-local.
  *
  * If nothing answers, a rate limit anywhere in the chain wins the throw, so the
  * caller still degrades to BUSY_MESSAGE with HTTP 200 instead of a hard error.
  */
-export async function callLlmWithFallback(
+interface LlmFallbackOptions {
+  providers: LlmProvider[];
+  fetchImpl?: typeof fetch;
+}
+
+export function callLlmWithFallback<T extends ClassifiedCompletion>(
   systemPrompt: string,
   userMessage: string,
-  opts: { providers: LlmProvider[]; fetchImpl?: typeof fetch }
-): Promise<string> {
+  opts: LlmFallbackOptions & { protocol: StructuredProtocol<T> },
+): Promise<T>;
+export function callLlmWithFallback(
+  systemPrompt: string,
+  userMessage: string,
+  opts: LlmFallbackOptions,
+): Promise<string>;
+export async function callLlmWithFallback<T extends ClassifiedCompletion>(
+  systemPrompt: string,
+  userMessage: string,
+  opts: LlmFallbackOptions & { protocol?: StructuredProtocol<T> },
+): Promise<T | string> {
   if (opts.providers.length === 0) {
     throw new Error('No LLM provider configured — set GROQ_API_KEY, CEREBRAS_API_KEY or both');
   }
 
   let lastRateLimit: GroqRateLimitError | null = null;
+  let lastInvalid:   InvalidLlmResponseError | null = null;
   let lastError:     unknown                   = null;
 
   for (const provider of opts.providers) {
     try {
-      return await callGroqWithFallback(systemPrompt, userMessage, {
+      const options = {
         apiKey:       provider.apiKey,
         models:       provider.models,
         url:          provider.url,
         providerName: provider.name,
         fetchImpl:    opts.fetchImpl,
-      });
+      };
+      return opts.protocol
+        ? await tryModels(systemPrompt, userMessage, options, opts.protocol)
+        : await tryModels(systemPrompt, userMessage, options);
     } catch (err) {
       if (err instanceof GroqRateLimitError) lastRateLimit = err;
-      else console.warn(`[chat] provider ${provider.name} failed:`, (err as Error).message);
+      else if (err instanceof InvalidLlmResponseError) lastInvalid = err;
+      else if (!opts.protocol) console.warn(`[chat] provider ${provider.name} failed:`, (err as Error).message);
       lastError = err;
     }
   }
 
-  throw lastRateLimit ?? lastError ?? new GroqRateLimitError('Every provider failed');
+  throw lastRateLimit ?? lastInvalid ?? lastError ?? new GroqRateLimitError('Every provider failed');
 }
