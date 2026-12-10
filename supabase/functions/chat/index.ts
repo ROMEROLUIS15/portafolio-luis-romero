@@ -12,27 +12,25 @@ import {
   CACHE_TTL_DAYS,
   FALLBACK,
   GroqRateLimitError,
+  InvalidLlmResponseError,
   MAX_MESSAGE_LENGTH,
   RAG_MATCH_COUNT,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_S,
   buildAllowedOrigins,
   buildCorsHeaders,
-  buildSystemPrompt,
   cacheKey,
   buildProviders,
-  callLlmWithFallback,
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
   normalizeLang,
   sha256hex,
   shouldUseFallback,
-  stripMarkdown,
-  stripMetaPrefix,
   type ChunkResult,
   type Lang,
 } from './lib.ts';
+import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -120,7 +118,7 @@ async function checkRateLimit(ip: string): Promise<RateLimitResult> {
 
   if (error) {
     // Fail open on DB error — don't block legitimate users
-    console.warn('[chat] rate_limits query failed:', error.message);
+    console.warn('[chat] rate_limits query failed');
     return { allowed: true };
   }
 
@@ -170,7 +168,7 @@ async function generateEmbedding(text: string): Promise<number[]> {
   });
 
   if (!response.ok) {
-    throw new Error(`Supabase embed error: ${response.status} ${await response.text()}`);
+    throw new Error(`Supabase embed error: ${response.status}`);
   }
 
   const data = await response.json();
@@ -186,7 +184,7 @@ async function retrieveChunks(embedding: number[], lang: Lang): Promise<ChunkRes
     match_count:     RAG_MATCH_COUNT,
   });
 
-  if (error) throw new Error(`match_documents RPC error: ${error.message}`);
+  if (error) throw new Error('match_documents RPC error');
   return (data ?? []) as ChunkResult[];
 }
 
@@ -208,7 +206,7 @@ async function logRequest(opts: {
   });
 
   if (error) {
-    console.warn('[chat] chat_logs insert failed:', error.message);
+    console.warn('[chat] chat_logs insert failed');
   }
 }
 
@@ -232,7 +230,7 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
     .maybeSingle();
 
   if (error) {
-    console.warn('[chat] cache read failed:', error.message);
+    console.warn('[chat] cache read failed');
     return null; // fail open — fall through to the live pipeline
   }
   if (!data) return null;
@@ -246,7 +244,7 @@ async function writeCache(key: string, lang: Lang, answer: string, sources: stri
       { cache_key: key, lang, answer, sources, created_at: new Date().toISOString() },
       { onConflict: 'cache_key' }
     );
-  if (error) console.warn('[chat] cache write failed:', error.message);
+  if (error) console.warn('[chat] cache write failed');
 }
 
 // ─── RAG pipeline ─────────────────────────────────────────────────────────────
@@ -258,71 +256,58 @@ async function runRagPipeline(
   startTime: number,
   corsHeaders: Record<string, string>
 ): Promise<Response> {
+  const finish = (result: ChatResponse, event: Omit<Parameters<typeof emitChatTelemetry>[0], 'elapsedMs'>) => {
+    const elapsedMs = Date.now() - startTime;
+    void logRequest({ sessionToken, lang, message, responseTimeMs: elapsedMs,
+      chunksRetrieved: event.outcome === 'no_evidence' ? 0 : event.retrievedCount,
+    }).catch(() => {});
+    emitChatTelemetry({ ...event, elapsedMs });
+    return jsonResponse({ answer: result.answer, sources: result.sources }, 200, corsHeaders);
+  };
   // Cache lookup — serve repeated questions instantly, skipping embed + RAG + LLM
   const key    = await cacheKey(message, lang);
   const cached = await readCache(key);
   if (cached) {
-    logRequest({ sessionToken, lang, message, chunksRetrieved: 0, responseTimeMs: Date.now() - startTime });
-    return jsonResponse({ answer: cached.answer, sources: cached.sources }, 200, corsHeaders);
+    return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
 
-  const embedding = await generateEmbedding(message);
-  const chunks    = await retrieveChunks(embedding, lang);
+  let chunks: ChunkResult[];
+  try {
+    const embedding = await generateEmbedding(message);
+    chunks = await retrieveChunks(embedding, lang);
+  } catch (err) {
+    emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
+      citedCount: 0, elapsedMs: Date.now() - startTime });
+    throw err;
+  }
 
   // Below threshold — return fallback without invoking the LLM
   if (shouldUseFallback(chunks)) {
-    writeCache(key, lang, FALLBACK[lang], []); // deterministic — safe to cache
-    logRequest({
-      sessionToken,
-      lang,
-      message,
-      chunksRetrieved: 0,
-      responseTimeMs:  Date.now() - startTime,
-    });
-
-    return jsonResponse({ answer: FALLBACK[lang], sources: [] }, 200, corsHeaders);
+    void writeCache(key, lang, FALLBACK[lang], []).catch(() => {});
+    return finish({ answer: FALLBACK[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
+      retrievedCount: chunks.length, citedCount: 0 });
   }
 
-  const systemPrompt = buildSystemPrompt(chunks, lang);
-
-  let answer: string;
+  const generation = { route: 'generation', cache: 'miss', retrievedCount: chunks.length } as const;
   try {
-    answer = stripMarkdown(
-      stripMetaPrefix(
-        await callLlmWithFallback(systemPrompt, message, { providers: LLM_PROVIDERS })
-      )
-    );
+    const result = await generateStructuredChatAnswer(message, chunks, lang, {
+      providers: LLM_PROVIDERS, observeAttempt: event => emitChatModelAttempt(event),
+    });
+    void writeCache(key, lang, result.answer, result.sources).catch(() => {});
+    return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount });
   } catch (err) {
     if (err instanceof GroqRateLimitError) {
       // Soft-degrade: every model is momentarily rate-limited. Return a friendly,
       // retryable message with 200 so the widget shows it instead of a hard error.
       // Not cached — this is a transient state, not a real answer.
-      console.warn('[chat]', err.message);
-      logRequest({
-        sessionToken,
-        lang,
-        message,
-        chunksRetrieved: chunks.length,
-        responseTimeMs:  Date.now() - startTime,
-      });
-      return jsonResponse({ answer: BUSY_MESSAGE[lang], sources: [] }, 200, corsHeaders);
+      return finish({ answer: BUSY_MESSAGE[lang], sources: [] }, { ...generation, outcome: 'rate_limited', citedCount: 0 });
     }
+    if (err instanceof InvalidLlmResponseError) {
+      return finish({ answer: FALLBACK[lang], sources: [] }, { ...generation, outcome: err.outcome, citedCount: 0 });
+    }
+    emitChatTelemetry({ ...generation, outcome: 'provider_error', citedCount: 0, elapsedMs: Date.now() - startTime });
     throw err;
   }
-
-  const sources = [...new Set(chunks.map((c) => c.source))];
-
-  writeCache(key, lang, answer, sources); // fire-and-forget — never blocks the response
-
-  logRequest({
-    sessionToken,
-    lang,
-    message,
-    chunksRetrieved: chunks.length,
-    responseTimeMs:  Date.now() - startTime,
-  });
-
-  return jsonResponse({ answer, sources }, 200, corsHeaders);
 }
 
 // ─── Request handler ──────────────────────────────────────────────────────────
@@ -399,8 +384,8 @@ async function handleChatRequest(req: Request): Promise<Response> {
 Deno.serve(async (req: Request): Promise<Response> => {
   try {
     return await handleChatRequest(req);
-  } catch (err) {
-    console.error('[chat] Unhandled error:', err);
+  } catch {
+    console.error('[chat] Unhandled error');
     return new Response(JSON.stringify({ error: 'internal_error' }), {
       status:  500,
       headers: { 'Content-Type': 'application/json' },

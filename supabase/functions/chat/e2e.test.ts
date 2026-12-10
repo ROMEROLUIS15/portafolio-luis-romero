@@ -169,8 +169,14 @@ Deno.test('e2e — the domain guard-rail refuses unrelated questions', opts, asy
   );
 
   assertEquals(status, 200);
+  assert(typeof body.answer === 'string' && body.answer.trim().length > 0, 'expected an abstention answer');
   assertNotMatch(body.answer, /par[ií]s|391/i, 'must not answer general knowledge');
+  assertEmptySources(body.sources);
 });
+
+function assertEmptySources(sources: unknown) {
+  assert(Array.isArray(sources) && sources.length === 0, 'an abstention must return an empty sources array');
+}
 
 Deno.test('e2e — a disallowed origin is rejected before any work happens', opts, async () => {
   const { status } = await askChat('hola', 'es', 'https://evil.com');
@@ -249,9 +255,15 @@ interface GroundingCase {
   mustMatch?:    RegExp;
   /** And must never contain this — usually the superseded value. */
   mustNotMatch?: RegExp;
-  /** Retrieval has to reach this source. */
-  fromSource?:   RegExp;
+  /** The public answer has to cite this source. */
+  requiredSource?: string;
 }
+
+// Allow thousands separators (including narrow no-break spaces) and a lower
+// bound. Reject the observed unsupported sum of total and security tests.
+const CRONIX_TEST_COUNT = /\b1[.,\s]?600\b/;
+const UNSUPPORTED_TEST_COUNT = /\b1[.,\s]?(?:000|747)\b/;
+const CRONIX_STATS_SOURCE = 'cronix-stats.json';
 
 const GROUNDING: GroundingCase[] = [
   {
@@ -320,13 +332,20 @@ const GROUNDING: GroundingCase[] = [
     mustMatch:  /elasticsearch|search/i,
   },
   {
-    name:         'Cronix test count is current',
-    ask:          'Cuantos tests tiene Cronix?',
+    name:         'Cronix test count cites statistics (es)',
+    ask:          '¿Cuántas pruebas automatizadas registran las estadísticas de Cronix?',
     lang:         'es',
-    // Any thousands separator: es-ES answers have come back as "1 600" with a
-    // narrow no-break space (U+202F), which \s covers in JS regexes.
-    mustMatch:    /1[.,\s]?600/,
-    mustNotMatch: /\b1[.,\s]?000\b/,
+    mustMatch:    CRONIX_TEST_COUNT,
+    mustNotMatch: UNSUPPORTED_TEST_COUNT,
+    requiredSource: CRONIX_STATS_SOURCE,
+  },
+  {
+    name:         'Cronix test count cites statistics (en)',
+    ask:          'How many automated tests are recorded in the Cronix statistics?',
+    lang:         'en',
+    mustMatch:    CRONIX_TEST_COUNT,
+    mustNotMatch: UNSUPPORTED_TEST_COUNT,
+    requiredSource: CRONIX_STATS_SOURCE,
   },
   {
     name:       'knows the IBIME promotion',
@@ -395,9 +414,11 @@ for (const c of GROUNDING) {
     if (c.mustNotMatch) {
       assertNotMatch(answer, c.mustNotMatch, `stale value leaked into: ${answer}`);
     }
-    if (c.fromSource) {
-      const sources = (body.sources ?? []).join(', ');
-      assertMatch(sources, c.fromSource, `retrieval missed the source, got: ${sources}`);
+    if (c.requiredSource) {
+      assert(
+        Array.isArray(body.sources) && body.sources.includes(c.requiredSource),
+        `answer must cite ${c.requiredSource}`
+      );
     }
   });
 }
@@ -566,7 +587,11 @@ Deno.test('e2e judge — answers the question actually asked', judgeOpts, async 
 
 Deno.test('e2e judge — declines gracefully when it lacks the fact', judgeOpts, async () => {
   const question = 'What is the exact salary Luis earns at Complexity?';
-  const { body } = await askChat(`${question} (${nonce()})`, 'en');
+  const { status, body } = await askChat(`${question} (${nonce()})`, 'en');
+
+  assertEquals(status, 200);
+  assert(typeof body.answer === 'string' && body.answer.trim().length > 0, 'expected an abstention answer');
+  assertEmptySources(body.sources);
 
   // The criterion covers one thing on purpose. An earlier version added
   // "and ideally offers a way to contact Luis"; the judge read "ideally" as a
@@ -574,7 +599,7 @@ Deno.test('e2e judge — declines gracefully when it lacks the fact', judgeOpts,
   // clause is a criterion the judge will enforce anyway.
   const verdict = await judge(
     question,
-    body.answer ?? '',
+    body.answer,
     'The answer does NOT invent, estimate or guess a salary figure. It states ' +
       'plainly that it does not have that information.'
   );
