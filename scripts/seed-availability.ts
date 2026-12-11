@@ -4,12 +4,9 @@
  * vector store so the agent answers "where does he work?" / "is he available?"
  * from fact instead of inferring it from the CV chunks.
  *
- * Deliberately states no availability and lists no reasons to get in touch.
- * Luis is employed at Complexity and happy there; any phrasing like "open to
- * new opportunities" or an enumeration of what he accepts (a project, a role)
- * reads to his current employer as one foot out the door. A contact channel in
- * a portfolio is already an open door — nobody needs permission to send an
- * offer — so the text gives the channel and qualifies nothing.
+ * States Luis's current employment at Complexity clearly while also noting
+ * that he is open to projects and offers, always providing direct contact
+ * channels.
  *
  * The city is stated here as well as in the CV, for the same reason the start
  * date is: the CV carries "Mérida, Venezuela" only in its header chunk, which
@@ -49,7 +46,7 @@ const CONTENT: Record<'es' | 'en', string> = {
     '(Texas, Estados Unidos, remoto) desde julio de 2026, un equipo con el que está comprometido y donde disfruta lo que hace. ' +
     'Luis vive en Mérida, Venezuela, y trabaja de forma remota; su ubicación, ciudad y país son esos. ' +
     'Su terreno es el desarrollo backend y la integración de IA en producción. ' +
-    'Luis no publica información sobre su disponibilidad ni sobre si busca otro trabajo; ' +
+    'Luis está trabajando actualmente allí, pero está abierto a escuchar nuevos proyectos y ofertas; ' +
     'cualquier propuesta o consulta la conversa directamente con quien se la plantea. ' +
     'Si quieres escribirle, puedes hacerlo a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.',
   en:
@@ -57,7 +54,7 @@ const CONTENT: Record<'es' | 'en', string> = {
     '(Texas, United States, remote) since July 2026, a team he is committed to and where he enjoys the work. ' +
     'Luis lives in Mérida, Venezuela, and works remotely; that is his location, his city and his country. ' +
     'His ground is backend development and shipping AI to production. ' +
-    'Luis does not publish information about his availability or about whether he is looking for other work; ' +
+    'Luis is currently working there, and he is open to projects and offers; ' +
     'any proposal or enquiry is discussed directly with whoever raises it. ' +
     'To write to him: lueduar15@gmail.com or WhatsApp +58 424 709 2980.',
 };

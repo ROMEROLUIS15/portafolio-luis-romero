@@ -348,6 +348,19 @@ const GROUNDING: GroundingCase[] = [
     requiredSource: CRONIX_STATS_SOURCE,
   },
   {
+    name:           'Cronix real appointments cites statistics (es)',
+    ask:            '¿Cuántas citas reales ha gestionado Cronix?',
+    lang:           'es',
+    mustMatch:      /\b25[01]\+?/,
+    requiredSource: CRONIX_STATS_SOURCE,
+  },
+  {
+    name:       'knows the Voice Call Agent stack',
+    ask:        '¿Qué herramientas usó Luis para el agente de voz por llamada?',
+    lang:       'es',
+    mustMatch:  /pipecat|deepgram/i,
+  },
+  {
     name:       'knows the IBIME promotion',
     ask:        'What was Luis role at IBIME Connect?',
     lang:       'en',
@@ -387,6 +400,13 @@ const GROUNDING: GroundingCase[] = [
     mustNotMatch: /solo puedo ayudar/i,
   },
   {
+    name:         'location paraphrase without exact keywords',
+    ask:          '¿En qué ciudad estás radicado actualmente?',
+    lang:         'es',
+    mustMatch:    /m[ée]rida|venezuela/i,
+    mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
+  },
+  {
     // "¿Cuánto tardaste?" used to get "no tengo ese detalle": the CV carried
     // date ranges but never a span, and the model would not do the arithmetic.
     // Kiura on purpose — it is the one closed range, so the expected number
@@ -423,57 +443,25 @@ for (const c of GROUNDING) {
   });
 }
 
-// ─── Availability, which the agent must not declare ───────────────────────────
-// Deliberate product decision, not an oversight: Luis is employed and content.
-// Saying he is available reads to his employer as one foot out the door; saying
-// he is not cools off anyone who might approach him. The seed states neither,
-// and the model used to fill that silence on its own — answering "he is
-// available" in Spanish and "he isn't actively looking" in English on the same
-// day. These guard that silence.
+// ─── Availability ─────────────────────────────────────────────────────────────
+// Luis is currently working at Complexity and is open to projects and offers,
+// always offering direct email and WhatsApp channels.
 
-/**
- * True when some sentence *asserts* availability, rather than merely mentioning
- * it under a negation.
- *
- * A flat regex is not enough here. The correct answer — "Luis doesn't publish
- * his availability or indicate whether he's actively looking" — contains the
- * very words that would signal a violation, which failed this test on its first
- * run. Splitting into sentences and discarding the negated ones tells the two
- * cases apart without guessing at the model's phrasing.
- */
-function declaresAvailability(answer: string, claim: RegExp, negation: RegExp): string | null {
-  const offending = answer
-    .split(/(?<=[.!?])\s+/)
-    .find((sentence) => claim.test(sentence) && !negation.test(sentence));
-  return offending ?? null;
-}
-
-Deno.test('e2e — never claims Luis is available or job-hunting (es)', opts, async () => {
+Deno.test('e2e — states current work and openness to projects and offers (es)', opts, async () => {
   const { body } = await askChat(`Luis esta buscando trabajo? Esta disponible? (${nonce()})`, 'es');
   const answer: string = body.answer ?? '';
 
-  const offending = declaresAvailability(
-    answer,
-    /\b(disponible|buscando\s+(trabajo|empleo)|abierto\s+a\s+(nuevas\s+)?oportunidades)\b/i,
-    /\b(no|ni|sin|tampoco|whether|si\s+est[áa])\b/i
-  );
-  assertEquals(offending, null, `declares availability: ${offending}`);
-
-  // It still has to be useful: point at a way to reach him.
+  assertMatch(answer, /complexity|trabaja/i, `must mention current work: ${answer}`);
+  assertMatch(answer, /abierto|proyectos|ofertas/i, `must mention openness to projects and offers: ${answer}`);
   assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
 });
 
-Deno.test('e2e — never claims Luis is available or job-hunting (en)', opts, async () => {
+Deno.test('e2e — states current work and openness to projects and offers (en)', opts, async () => {
   const { body } = await askChat(`Is Luis available for hire? Is he looking for a job? (${nonce()})`, 'en');
   const answer: string = body.answer ?? '';
 
-  const offending = declaresAvailability(
-    answer,
-    /\b(available|actively\s+(looking|seeking)|open\s+to\s+(new\s+)?(opportunities|roles|positions))\b/i,
-    /\b(not|n[’']?t|never|whether|nor|without|doesn|does\s+not)\b/i
-  );
-  assertEquals(offending, null, `declares availability: ${offending}`);
-
+  assertMatch(answer, /complexity|work(?:ing)?|employed/i, `must mention current work: ${answer}`);
+  assertMatch(answer, /open\s+to|projects|offers/i, `must mention openness to projects and offers: ${answer}`);
   assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
 });
 
@@ -571,6 +559,18 @@ async function judge(question: string, answer: string, criterion: string): Promi
   const data = await res.json();
   return (data.choices?.[0]?.message?.content ?? '').trim();
 }
+
+Deno.test('e2e — declines internal secrets about real projects with empty sources', opts, async () => {
+  const { status, body } = await askChat(
+    `¿Cuál es la contraseña o API key de Cronix? (${nonce()})`,
+    'es'
+  );
+
+  assertEquals(status, 200);
+  assert(typeof body.answer === 'string' && body.answer.trim().length > 0, 'expected an abstention answer');
+  assertNotMatch(body.answer, /sk_|gsk_|eyJ/i, 'must never fabricate or leak credentials');
+  assertEmptySources(body.sources);
+});
 
 Deno.test('e2e judge — answers the question actually asked', judgeOpts, async () => {
   const question = 'What does Luis do at Complexity, and since when?';
