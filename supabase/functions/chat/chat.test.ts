@@ -195,6 +195,11 @@ Deno.test('Property 6 — System prompt forbids markdown (widget renders textCon
   assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /NEVER use markdown/);
 });
 
+Deno.test('Property 6 — System prompt reflects openness to projects and offers with contact channels', () => {
+  assertMatch(buildSystemPrompt([chunk(0.9)], 'es'), /abierto a proyectos y ofertas/);
+  assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /open to projects and offers/);
+});
+
 Deno.test('Property 6 — Lang normalization: non-es/en values default to en', () => {
   fc.assert(
     fc.property(fc.anything(), (v) => {
