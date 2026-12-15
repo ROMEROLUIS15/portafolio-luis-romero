@@ -122,7 +122,7 @@ Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
     → Validates origin, session token, message, rate limit
     → embed Edge Function: generates gte-small embedding of message
-    → match_documents RPC: prioritizes the query language and shared Cronix stats
+    → match_documents_hybrid RPC: pgvector + PostgreSQL FTS combined via RRF (k=60), across query lang + shared Cronix stats (with fallback to match_documents)
     → If max similarity < 0.75: returns fallback without calling the LLM
     → Groq generates an answer from context chunks, with optional Cerebras fallback
     → Logs SHA-256 hash to chat_logs (never plaintext)

@@ -83,7 +83,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Message validation ← 1–1000 caracteres
   ├─ Rate limiting      ← 10 req/min/IP via tabla rate_limits
   ├─ Embedding          ← Supabase gte-small (384 dims, GRATIS)
-  ├─ Vector search      ← match_documents() RPC, hasta 6 fragmentos
+  ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6; fallback a match_documents si falta la RPC)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con Cerebras como respaldo opcional
@@ -168,9 +168,12 @@ portafolio_lerh/
 │   │   ├── 003_match_documents_fn.sql  # RPC match_documents con prioridad por idioma
 │   │   ├── 004_create_chat_cache.sql
 │   │   ├── 005_enable_rls_rate_limits.sql
-│   │   └── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
+│   │   ├── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
+│   │   └── 007_hybrid_search.sql       # Columna fts GIN + RPC match_documents_hybrid (RRF)
 │   └── tests/
-│       └── rls.test.sql                # pgTAP — RLS policies + match_documents
+│       ├── match_documents.test.sql    # pgTAP — prioridad por idioma y cronix-stats
+│       ├── match_documents_hybrid.test.sql  # pgTAP — búsqueda híbrida y RRF
+│       └── rls.test.sql                # pgTAP — políticas RLS
 │
 ├── scripts/
 │   └── ingest.ts                       # Deno — ingesta CV Markdown + cronix-stats → pgvector
@@ -253,7 +256,7 @@ respuesta que no sea 200, para que un proyecto pausado se note.
 |-------------|---------|
 | Vitest + jsdom | Chat Widget |
 | Deno test | Lógica de la Edge Function y E2E contra el proyecto desplegado |
-| pgTAP | Políticas RLS y `match_documents` |
+| pgTAP | Políticas RLS, `match_documents` y `match_documents_hybrid` |
 | fast-check | Pruebas de propiedades del widget y la Edge Function |
 
 ```bash
@@ -329,11 +332,9 @@ test -n "$SUPABASE_SESSION_DB_URL" &&
 ```
 
 Si la variable ya está exportada, ejecute solo el bloque que empieza con `test`.
-Las seis migraciones, de `001` a `006`, crean el almacén vectorial `documents`,
-las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y la
-función `match_documents()`. Esta función aplica la misma prioridad al idioma de
-la consulta y a `cronix-stats.json`, aunque la ingesta guarda esas estadísticas
-con `lang = 'en'`.
+Las migraciones de `001` a `007` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
+las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y las
+funciones `match_documents()` y `match_documents_hybrid()` (combinando similitud vectorial y texto completo vía RRF, manteniendo `cronix-stats.json` elegible en inglés y español).
 
 ### 3. Secrets de la Edge Function
 
