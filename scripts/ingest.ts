@@ -64,7 +64,7 @@ const supabase = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const CHUNK_MAX_TOKENS   = 350;  // keeps each chunk under the chat fn's 2100-char cap
+const CHUNK_MAX_TOKENS   = 350;  // Token target. The chat function separately caps chunks at 2100 characters.
 const CHUNK_OVERLAP      = 40;
 const BATCH_SIZE         = 20;
 const EMBED_MAX_RETRIES  = 3;

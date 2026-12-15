@@ -18,7 +18,7 @@
     "dedupe": "deno run --env-file=.env --allow-net --allow-env scripts/dedupe-documents.ts",
     "deploy:chat": "supabase functions deploy chat --project-ref dsrxcqjivhvhvpqumcvb --no-verify-jwt",
     "deploy:embed": "supabase functions deploy embed --project-ref dsrxcqjivhvhvpqumcvb",
-    "db:migrate": "supabase db push --project-ref dsrxcqjivhvhvpqumcvb"
+    "db:migrate": "supabase db push --remote=dsrxcqjivhvhvpqumcvb"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",

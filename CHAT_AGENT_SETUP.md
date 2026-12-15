@@ -1,62 +1,60 @@
 # Chat Agent — Setup Guide
 
-Portfolio conversational RAG agent. Stack: Supabase (pgvector + Edge Function) + OpenAI embeddings + Groq LLM.
+The portfolio chat uses Supabase Edge Functions, pgvector, and Supabase's
+`gte-small` model for 384-dimensional embeddings. Groq generates answers, with
+Cerebras available as an optional fallback.
 
 ---
 
 ## Prerequisites
 
-- [Supabase CLI](https://supabase.com/docs/guides/cli) installed
+- [Supabase CLI v3](https://supabase.com/docs/guides/cli) installed
+- Node.js 24 (for npm scripts)
 - [Deno](https://deno.land/) installed (for ingest script)
 - A Supabase project created at [supabase.com](https://supabase.com)
 - Groq API key — **free tier** at [console.groq.com](https://console.groq.com) (no credit card needed)
-
-> **No OpenAI key needed.** Embeddings use Supabase's built-in `gte-small` model (384 dims, completely free).
 
 ---
 
 ## Step 1 — Run database migrations
 
+Enable the `vector` extension under **Database → Extensions** in the Supabase
+Dashboard. Preview and apply the six migrations (`001` through `006`) with the CLI.
+
 ```bash
 supabase login
 supabase link --project-ref YOUR_PROJECT_REF
-
-# Apply all 3 migrations
-supabase db push
+supabase db push --remote --dry-run --skip-vault
+supabase db push --remote
 ```
 
-Or run manually in the Supabase SQL editor:
-1. `supabase/migrations/001_create_documents.sql`
-2. `supabase/migrations/002_create_rate_limits_and_logs.sql`
-3. `supabase/migrations/003_match_documents_fn.sql`
-
-> **Note:** Make sure the `vector` extension is enabled in your Supabase project:  
-> Dashboard → Database → Extensions → search "vector" → enable.
+The CLI records applied versions in `supabase_migrations.schema_migrations`.
+Running migration SQL in the Dashboard SQL editor does not register that history.
+On an IPv4-only network, use the [Session pooler preview command](README.md#2-base-de-datos).
 
 ---
 
 ## Step 2 — Set Edge Function secrets
 
-```bash
-supabase secrets set \
-  GROQ_API_KEY=gsk_... \
-  SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co \
-  SUPABASE_ANON_KEY=eyJ... \
-  SUPABASE_SERVICE_ROLE_KEY=eyJ... \
-  ALLOWED_ORIGINS=https://YOUR_PORTFOLIO.vercel.app
-```
-
-For multiple allowed origins separate with commas:
+Set `GROQ_API_KEY` and `ALLOWED_ORIGINS` under **Edge Functions → Secrets** in
+the Supabase Dashboard. Use a comma-separated list for multiple origins.
 ```
 ALLOWED_ORIGINS=https://your-portfolio.vercel.app,https://your-custom-domain.com
 ```
 
+`CEREBRAS_API_KEY` is optional. The agent uses only Groq when it is unset.
+The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
+`SUPABASE_SERVICE_ROLE_KEY`. Keep the root `.env` file for local tooling.
+
 ---
 
-## Step 3 — Deploy the Edge Function
+## Step 3 — Deploy the Edge Functions
+
+`chat` calls `embed` to generate query embeddings.
 
 ```bash
-supabase functions deploy chat --project-ref YOUR_PROJECT_REF
+supabase functions deploy embed --remote=YOUR_PROJECT_REF
+supabase functions deploy chat --remote=YOUR_PROJECT_REF --no-verify-jwt
 ```
 
 The function URL will be:
@@ -68,40 +66,29 @@ https://YOUR_PROJECT_REF.supabase.co/functions/v1/chat
 
 ## Step 4 — Run the ingestion script
 
-This populates the vector store with chunks from your CVs and cronix-stats.json.
+This populates the vector store with chunks from the CV Markdown files and
+`cronix-stats.json`. Place `LuisRomero_CV_ATS_EN.md` and `LuisRomero_CV_ATS_ES.md`
+in the repository root.
+
+Copy `.env.example` to `.env` at the repository root and fill in
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_ANON_KEY`, or provide
+them in the shell environment. All four data scripts load the optional `.env`
+file, and existing environment variables take precedence. `dedupe` requires
+only the URL and service role key.
 
 ```bash
-# Set env vars for the script
-export SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-export SUPABASE_SERVICE_ROLE_KEY=eyJ...
-export SUPABASE_ANON_KEY=eyJ...
-
-# Run ingest
-deno run --allow-read --allow-net --allow-env scripts/ingest.ts
+npm run ingest
+npm run seed:availability
+npm run seed:contact
 ```
 
-Expected output:
-```
-[ingest] Starting portfolio knowledge base ingestion...
-
-[ingest] Processing PDF: ./assets/images/LuisRomero_AIEngineer-Backend_2026_EN.pdf (lang=en)
-[ingest] Created N chunks from LuisRomero_AIEngineer-Backend_2026_EN.pdf
-[ingest] ✓ Ingested N/N chunks for LuisRomero_AIEngineer-Backend_2026_EN.pdf
-
-[ingest] Processing PDF: ./assets/images/LuisRomero_AIEngineer-Backend_2026_ES.pdf (lang=es)
-...
-
-[ingest] Processing cronix-stats.json
-...
-
-[ingest] ✓ Ingestion complete.
-```
+Use `npm run dedupe` to remove duplicate document rows.
 
 ---
 
 ## Step 5 — Update the endpoint in the HTML files
 
-Replace `YOUR_SUPABASE_PROJECT` with your actual project ref in both HTML files:
+If you deploy to a different Supabase project, update `window.__CHAT_ENDPOINT__` in both HTML files:
 
 **`index.html`** (line near `</body>`):
 ```html
@@ -131,10 +118,10 @@ Push to your repo. Vercel will auto-deploy. The chat widget will appear as a flo
 Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
     → Validates origin, session token, message, rate limit
-    → OpenAI: generates embedding of message
-    → Supabase RPC: match_documents (pgvector cosine search)
-    → If max similarity < 0.70: returns fallback (no LLM call)
-    → Groq openai/gpt-oss-120b: generates answer from context chunks
+    → embed Edge Function: generates gte-small embedding of message
+    → match_documents RPC: prioritizes the query language and shared Cronix stats
+    → If max similarity < 0.75: returns fallback without calling the LLM
+    → Groq generates an answer from context chunks, with optional Cerebras fallback
     → Logs SHA-256 hash to chat_logs (never plaintext)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
@@ -149,7 +136,7 @@ Visitor clicks bubble
 | Widget doesn't appear | Script not loaded | Check browser console for JS errors |
 | 403 on all requests | ALLOWED_ORIGINS mismatch | Add your domain to the secret |
 | Answers are always fallback | Vector store empty | Run `scripts/ingest.ts` |
-| Embeddings fail | Wrong OPENAI_API_KEY | Check secret value in Supabase dashboard |
+| Embeddings fail | `embed` is unavailable | Check that `embed` is deployed and inspect its logs |
 | Rate limit errors immediately | IP already at limit | Wait 60s or check `rate_limits` table |
 | CORS error in browser | Origin not in ALLOWED_ORIGINS | Add `localhost:PORT` for local dev |
 
@@ -157,10 +144,13 @@ Visitor clicks bubble
 
 ## Local development
 
-For local testing, add `http://localhost:PORT` to `ALLOWED_ORIGINS` when running `supabase functions serve`:
+Start the local stack with Docker, then copy the Edge template. The stack
+supplies the local Supabase URL and keys to the Edge runtime. Set the Groq key
+and include the frontend origin in `ALLOWED_ORIGINS`.
 
 ```bash
-supabase functions serve chat --env-file .env.local
+supabase start
+cp supabase/functions/chat/.env.example supabase/functions/chat/.env.local
+# Fill in the local values before serving.
+supabase functions serve --env-file supabase/functions/chat/.env.local --no-verify-jwt
 ```
-
-Create `.env.local` with all the secrets from Step 2.

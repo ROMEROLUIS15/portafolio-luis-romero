@@ -80,28 +80,28 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   │
   ├─ CORS validation    ← Origen permitido en ALLOWED_ORIGINS
   ├─ Session token      ← UUID v4 RFC 4122
-  ├─ Message validation ← 1-500 chars
+  ├─ Message validation ← 1–1000 caracteres
   ├─ Rate limiting      ← 10 req/min/IP via tabla rate_limits
   ├─ Embedding          ← Supabase gte-small (384 dims, GRATIS)
-  ├─ Vector search      ← match_documents() RPC, top-5, cosine similarity
-  │   └─ Threshold 0.70 ← Si max(similarity) < 0.70 → fallback sin LLM
+  ├─ Vector search      ← match_documents() RPC, hasta 6 fragmentos
+  │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
-  ├─ Groq LLM           ← openai/gpt-oss-120b, temp=0.3, max_completion_tokens=1024
+  ├─ LLM                ← Groq, con Cerebras como respaldo opcional
   ├─ Log (async)        ← SHA-256 del mensaje, nunca texto plano
   └─ Response           ← { answer: string, sources: string[] }
 ```
 
 ### Base de conocimiento
 
-Los datos ingestados en el vector store provienen de:
+El almacén vectorial contiene estas fuentes:
 
 | Fuente | Idioma | Descripción |
 |--------|--------|-------------|
-| `LuisRomero_AIEngineer-Backend_2026_EN.pdf` | EN | CV completo en inglés |
-| `LuisRomero_AIEngineer-Backend_2026_ES.pdf` | ES | CV completo en español |
-| `cronix-stats.json` | EN | Métricas y changelog de Cronix |
+| `LuisRomero_CV_ATS_EN.md` | EN | CV en inglés |
+| `LuisRomero_CV_ATS_ES.md` | ES | CV en español |
+| `cronix-stats.json` | EN y ES | Estadísticas compartidas de Cronix |
 
-Chunking: ventana deslizante de ~500 tokens con solapamiento de ~50 tokens.
+La ingesta usa una ventana de 350 tokens estimados con solapamiento de 40.
 
 ### Propiedades de corrección verificadas
 
@@ -109,9 +109,9 @@ El diseño del agente define 13 propiedades formales de corrección. Las crític
 
 | # | Propiedad | Verifica |
 |---|-----------|---------|
-| 1 | Mensajes fuera de rango (vacío o >500 chars) → HTTP 422, sin llamar al LLM | Req 4.4 |
+| 1 | Mensajes fuera de rango (vacío o >1000 caracteres) → HTTP 422, sin llamar al LLM | Req 4.4 |
 | 3 | Session token inválido → HTTP 400 en todo caso | Req 4.3 |
-| 4 | Si max(similarity) < 0.70 → fallback sin invocar LLM | Req 3.2, 3.3 |
+| 4 | Si max(similarity) < 0.75 → fallback sin invocar LLM | Req 3.2, 3.3 |
 | 5 | System prompt refleja el idioma de la petición | Req 6.1, 6.2 |
 | 6 | System prompt siempre contiene instrucciones de restricción sobre Luis Romero | Req 3.4 |
 | 7 | Solo hash SHA-256 almacenado, nunca texto plano | Req 8.2 |
@@ -143,7 +143,7 @@ portafolio_lerh/
 │   │   ├── casestudy.js                # Drawer case study Cronix
 │   │   ├── cronix-live.js              # Métricas + AI diagram desde cronix-stats.json
 │   │   ├── chat-widget.js              # Agente conversacional (IIFE vanilla JS)
-│   │   └── chat-widget.test.js         # Tests Vitest — 18 tests, Properties 10/11/13
+│   │   └── chat-widget.test.js         # Pruebas del widget con Vitest
 │   └── images/
 │       ├── profile-without-bg.png
 │       ├── cronix.jpeg
@@ -151,26 +151,29 @@ portafolio_lerh/
 │       ├── ibime-connet.jpeg
 │       ├── x clone-reto tecnico.jpeg
 │       ├── logo rl.jpeg
-│       ├── LuisRomero_AIEngineer-Backend_2026_EN.pdf   # Base de conocimiento RAG
-│       └── LuisRomero_AIEngineer-Backend_2026_ES.pdf   # Base de conocimiento RAG
+│       ├── LuisRomero_AIEngineer-Backend_2026_EN.pdf   # CV descargable
+│       └── LuisRomero_AIEngineer-Backend_2026_ES.pdf   # CV descargable
 │
 ├── supabase/
 │   ├── functions/
 │   │   └── chat/
 │   │       ├── index.ts                # Edge Function — wiring: env, clientes, orquestación
 │   │       ├── lib.ts                  # Lógica pura, sin efectos de módulo — lo que se testea
-│   │       ├── chat.test.ts            # Tests Deno — 31 unitarios + PBT sobre lib.ts
-│   │       ├── e2e.test.ts             # Tests Deno — 8 E2E contra el proyecto desplegado
+│   │       ├── chat.test.ts            # Pruebas unitarias y de propiedades en Deno
+│   │       ├── e2e.test.ts             # Pruebas E2E contra el proyecto desplegado
 │   │       └── .env.example            # Variables de entorno para desarrollo local
 │   ├── migrations/
 │   │   ├── 001_create_documents.sql    # Tabla vector store + HNSW index + RLS
 │   │   ├── 002_create_rate_limits_and_logs.sql  # Rate limiting + observabilidad
-│   │   └── 003_match_documents_fn.sql  # RPC match_documents con priorización por idioma
+│   │   ├── 003_match_documents_fn.sql  # RPC match_documents con prioridad por idioma
+│   │   ├── 004_create_chat_cache.sql
+│   │   ├── 005_enable_rls_rate_limits.sql
+│   │   └── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
 │   └── tests/
 │       └── rls.test.sql                # pgTAP — RLS policies + match_documents
 │
 ├── scripts/
-│   └── ingest.ts                       # Deno — ingesta PDFs + cronix-stats → pgvector
+│   └── ingest.ts                       # Deno — ingesta CV Markdown + cronix-stats → pgvector
 │
 ├── .kiro/
 │   └── specs/
@@ -219,10 +222,10 @@ portafolio_lerh/
 | Edge Function | Deno / TypeScript (Supabase) — pipeline RAG custom |
 | Embeddings | Supabase `gte-small` — 384 dims (**gratis**) via `fetch` |
 | Vector DB | PostgreSQL + pgvector, índice HNSW |
-| LLM | Groq `openai/gpt-oss-120b`, fallback `openai/gpt-oss-20b` — temp 0.3, via `fetch` (**gratis**) |
+| LLM | Groq `openai/gpt-oss-120b` y `openai/gpt-oss-20b`, con Cerebras como respaldo opcional |
 | Rate limiting | PostgreSQL `rate_limits` — ventana deslizante 60s |
 | Logging | PostgreSQL `chat_logs` — SHA-256, RLS |
-| Ingesta | Deno script — `unpdf` + `@supabase/supabase-js` |
+| Ingesta | Script Deno — CV en Markdown y estadísticas en JSON, con `@supabase/supabase-js` |
 
 ### Automatización
 
@@ -246,19 +249,18 @@ respuesta que no sea 200, para que un proyecto pausado se note.
 
 ### Testing
 
-| Herramienta | Alcance | Tests |
-|-------------|---------|-------|
-| Vitest + jsdom | Chat Widget | 18 |
-| Deno test | Edge Function — unitarios + PBT sobre `lib.ts` | 31 |
-| pgTAP | SQL — RLS de las 4 tablas + `match_documents` | 13 |
-| Deno test | E2E contra el proyecto desplegado | 8 |
-| fast-check | Property-based testing en Widget y Edge Function | — |
+| Herramienta | Alcance |
+|-------------|---------|
+| Vitest + jsdom | Chat Widget |
+| Deno test | Lógica de la Edge Function y E2E contra el proyecto desplegado |
+| pgTAP | Políticas RLS y `match_documents` |
+| fast-check | Pruebas de propiedades del widget y la Edge Function |
 
 ```bash
 npm test          # widget
 npm run test:edge # edge function (unitarios)
 npm run test:db   # pgTAP — requiere `supabase start` (Docker)
-npm run test:e2e  # e2e — requiere SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
+npm run test:e2e  # e2e — usa SUPABASE_URL del entorno
 npm run test:all  # los tres primeros
 ```
 
@@ -297,7 +299,7 @@ npm test
 
 - Cuenta en [Supabase](https://supabase.com) (gratis)
 - Cuenta en [Groq](https://console.groq.com) (gratis, sin tarjeta)
-- [Supabase CLI](https://supabase.com/docs/guides/cli)
+- [Supabase CLI v3](https://supabase.com/docs/guides/cli)
 - [Deno](https://deno.land) (para el script de ingesta)
 
 ### 2. Base de datos
@@ -308,49 +310,47 @@ npm test
 
 supabase login
 supabase link --project-ref TU_PROJECT_REF
+supabase db push --remote --dry-run --skip-vault
 supabase db push --remote
 ```
 
-Si tu red no tiene IPv6, copiá la URL de **Connect → Session pooler** en el
-dashboard de Supabase. Para este proyecto, el host es `aws-1-us-east-2.pooler.supabase.com:5432`
-y el usuario tiene el formato `postgres.<project-ref>`. Configurá
-`SUPABASE_SESSION_DB_URL` fuera de Git con esa URL, incluida la contraseña de la
-base codificada para URL.
+Para el proyecto de este repositorio, `npm run db:migrate -- --dry-run --skip-vault`
+permite revisar las migraciones pendientes mediante su referencia fija.
+
+Si la red no admite IPv6, copie la URL de **Connect → Session pooler** en el
+dashboard de Supabase. Guarde la URL en `SUPABASE_SESSION_DB_URL` en el archivo
+`.env` de la raíz, con la contraseña de la base codificada para URL. El host de
+este proyecto es `aws-1-us-east-2.pooler.supabase.com:5432`.
 
 ```bash
-supabase db push --remote="$SUPABASE_SESSION_DB_URL" --dry-run --skip-vault
+export SUPABASE_SESSION_DB_URL="$(node --env-file=.env -p 'process.env.SUPABASE_SESSION_DB_URL ?? ""')"
+test -n "$SUPABASE_SESSION_DB_URL" &&
+  supabase db push --remote="$SUPABASE_SESSION_DB_URL" --dry-run --skip-vault
 ```
 
-Las 3 migraciones crean:
-- `documents` — vector store con embeddings de 384 dims + índice HNSW + RLS
-- `rate_limits` — rate limiting por IP con ventana deslizante
-- `chat_logs` — observabilidad con RLS (solo service_role puede insertar)
-- `match_documents()` — RPC con priorización por idioma
+Si la variable ya está exportada, ejecute solo el bloque que empieza con `test`.
+Las seis migraciones, de `001` a `006`, crean el almacén vectorial `documents`,
+las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y la
+función `match_documents()`. Esta función aplica la misma prioridad al idioma de
+la consulta y a `cronix-stats.json`, aunque la ingesta guarda esas estadísticas
+con `lang = 'en'`.
 
 ### 3. Secrets de la Edge Function
 
-Los valores viven en `.env` (ignorado por git). Nunca los escribas en un comando
-ni en un archivo versionado:
+En el dashboard, en **Edge Functions → Secrets**, configure `GROQ_API_KEY` y
+`ALLOWED_ORIGINS`. Agregue `CEREBRAS_API_KEY` para habilitar el proveedor de
+respaldo. Si se omite, el agente solo usa Groq.
 
-```bash
-cp .env.example .env      # y rellena tus claves
-
-supabase secrets set GROQ_API_KEY="$(grep '^GROQ_API_KEY=' .env | cut -d= -f2-)"
-supabase secrets set ALLOWED_ORIGINS="$(grep '^ALLOWED_ORIGINS=' .env | cut -d= -f2-)"
-```
-
-Solo esos dos son secrets de usuario. `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
-`SUPABASE_SERVICE_ROLE_KEY` las inyecta la plataforma automáticamente en las Edge
-Functions y **no se pueden definir a mano**: la API rechaza cualquier nombre con
-prefijo `SUPABASE_`. Al rotar esas claves, el valor nuevo se propaga solo.
-
-`setup.bat` y `run_ingest.bat` leen `.env` con el mismo criterio y abortan si
-falta alguna variable.
+Supabase inyecta `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
+`SUPABASE_SERVICE_ROLE_KEY` en las funciones alojadas. Reserve el archivo `.env`
+de la raíz para las herramientas locales y configure en el dashboard solo los
+secrets de la función.
 
 ### 4. Deploy de la Edge Function
 
 ```bash
-supabase functions deploy chat --project-ref TU_PROJECT_REF
+supabase functions deploy embed --remote=TU_PROJECT_REF
+supabase functions deploy chat --remote=TU_PROJECT_REF --no-verify-jwt
 ```
 
 ### 5. Ingesta del knowledge base
@@ -360,18 +360,20 @@ cargan `.env` si está disponible. Las variables ya definidas en el entorno tien
 prioridad. Si falta el archivo, Deno emite un aviso y los comandos siguen usando
 las variables del entorno, como en CI.
 
-```bash
-# PowerShell (Windows)
-$env:SUPABASE_URL="https://TU_PROJECT_REF.supabase.co"
-$env:SUPABASE_SERVICE_ROLE_KEY="eyJ..."
-$env:SUPABASE_ANON_KEY="eyJ..."
+Copie `.env.example` a `.env` si necesita un archivo local. La ingesta y ambos
+scripts de seed requieren `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
+`SUPABASE_SERVICE_ROLE_KEY`. `dedupe` solo requiere la URL y la clave
+`service_role`.
 
-deno run --allow-read --allow-net --allow-env scripts/ingest.ts
+```bash
+npm run ingest
+npm run seed:availability
+npm run seed:contact
 ```
 
 ### 6. Actualizar el endpoint en los HTML
 
-En `index.html` y `spanish/index.html`, reemplazar `YOUR_SUPABASE_PROJECT`:
+Si utiliza otro proyecto de Supabase, actualice la URL de `window.__CHAT_ENDPOINT__` en `index.html` y `spanish/index.html`:
 
 ```html
 <script>
@@ -391,17 +393,8 @@ Ver [CHAT_AGENT_SETUP.md](./CHAT_AGENT_SETUP.md) para troubleshooting detallado.
 npm test
 ```
 
-18 tests — 100% passing:
-
-| Suite | Tests |
-|-------|-------|
-| DOM rendering | 8 — bubble, panel open/close, Escape, click outside, welcome msg, history |
-| Localisation | 3 — EN/ES placeholder, EN/ES suggested questions |
-| Suggested questions | 2 — count, suggestion click sends message |
-| Rate limit UI | 1 — 429 disables input + shows countdown |
-| Property 10 | 1 PBT — suggestions hidden after ≥1 exchange (10 runs) |
-| Property 11 | 1 PBT — exactly 3 fetch attempts before fallback (4 runs × use500/network) |
-| Property 13 | 2 PBT — lang matches DOM at send time (100 runs each) |
+Las pruebas cubren la interacción con el panel, la interfaz bilingüe, las
+preguntas sugeridas, los reintentos, el manejo del HTTP 429 y las citas.
 
 ### Edge Function (Deno test)
 
@@ -409,9 +402,9 @@ npm test
 npm run test:edge
 ```
 
-31 tests sobre `lib.ts`: validación de mensajes y tokens, umbral de recuperación,
-system prompt (idioma, anti-alucinación, prohibición de markdown), `stripMetaPrefix`,
-claves de caché, guard de origen y la cadena de fallback de Groq con `fetch` inyectado.
+Las pruebas cubren la validación de mensajes y tokens, el umbral de recuperación,
+el prompt del sistema, la caché, el control de origen y la generación con
+respaldo entre proveedores.
 
 `supabase/functions/deno.json` acota el proyecto a Deno; sin él, Deno sube al
 `package.json` raíz y falla al resolver `npm:@types/node`.
@@ -423,9 +416,8 @@ supabase start     # requiere Docker
 npm run test:db
 ```
 
-13 assertions. Cubre las cuatro tablas: `documents` (lectura pública, escritura
-denegada), `chat_logs`, `chat_cache` y `rate_limits` (las tres deny-all para `anon`),
-más los límites de `match_documents`.
+La suite cubre las cuatro tablas (`documents`, `chat_logs`, `chat_cache` y
+`rate_limits`) y el comportamiento de `match_documents`.
 
 > Un `SELECT` bajo RLS deny-all **no lanza excepción**: devuelve cero filas. Los
 > tests lo afirman así, contando filas en vez de esperar un error.
@@ -433,11 +425,12 @@ más los límites de `match_documents`.
 ### E2E (Deno test contra el proyecto desplegado)
 
 ```bash
-export SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=...
 npm run test:e2e
 ```
 
-8 tests. Se saltan solos si faltan esas variables.
+Exporte `SUPABASE_URL` para habilitar las consultas al agente desplegado.
+`SUPABASE_SERVICE_ROLE_KEY` habilita la comprobación de `chat_logs` y
+`GROQ_API_KEY` habilita los casos con el evaluador de Groq.
 
 > **Por qué no basta con comprobar `HTTP 200`.** El pipeline falla abierto: si la
 > `service_role` deja de ser válida, el rate limiting, la caché y el logging fallan
@@ -530,7 +523,8 @@ requirements.md  →  design.md  →  tasks.md  →  implementación  →  tests
 
 ## Variables de entorno
 
-Ver `.env.example` en la raíz para la lista completa. Para desarrollo local del agente, copiar `supabase/functions/chat/.env.example` a `supabase/functions/chat/.env.local`.
+Consulte `.env.example` para los comandos npm y la guía de [configuración del agente](CHAT_AGENT_SETUP.md#local-development)
+para servir las funciones con `supabase/functions/chat/.env.local`.
 
 | Variable | Servicio | Dónde obtenerla |
 |----------|----------|-----------------|
@@ -538,9 +532,11 @@ Ver `.env.example` en la raíz para la lista completa. Para desarrollo local del
 | `SUPABASE_ANON_KEY` | Supabase | Dashboard → Settings → API → anon public |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase | Dashboard → Settings → API → service_role |
 | `GROQ_API_KEY` | Groq | console.groq.com → API Keys |
+| `CEREBRAS_API_KEY` (opcional) | Cerebras | cloud.cerebras.ai → API Keys |
 | `ALLOWED_ORIGINS` | CORS | Tu dominio de Vercel, e.g. `https://tu-portfolio.vercel.app` |
+| `SUPABASE_SESSION_DB_URL` (opcional) | Supabase | Dashboard → Connect → Session pooler |
 
-> **Nunca** committear archivos `.env.local`. El `.gitignore` ya los excluye.
+Mantenga los archivos `.env` y `.env.local` fuera de Git.
 
 ---
 
