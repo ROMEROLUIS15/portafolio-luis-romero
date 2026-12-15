@@ -19,7 +19,7 @@ Cerebras available as an optional fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply the six migrations (`001` through `006`) with the CLI.
+Dashboard. Preview and apply migrations `001` through `009` with the CLI.
 
 ```bash
 supabase login
@@ -50,7 +50,9 @@ The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 
 ## Step 3 — Deploy the Edge Functions
 
-`chat` calls `embed` to generate query embeddings.
+`chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
+`chat`. This version uses the `chat-answer-v6` cache namespace so old retrieval decisions are
+not reused.
 
 ```bash
 supabase functions deploy embed --remote=YOUR_PROJECT_REF
@@ -87,6 +89,12 @@ Use `npm run dedupe` to remove duplicate document rows. The markdown chunker in
 `scripts/ingest-content.ts` splits long sections on complete bullet boundaries
 with repeated headers and divides technical skills into bounded thematic chunks.
 
+Apply migration `009` before running `npm run seed:profile`. The script generates
+both embeddings before one service-role RPC replaces the bilingual overview.
+If embedding or writing fails, the previous pair stays in place. Use
+`READ COMMITTED` for direct SQL calls to the RPC so a waiting replacement sees
+the previous committed pair.
+
 ---
 
 ## Step 5 — Update the endpoint in the HTML files
@@ -122,7 +130,8 @@ Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
     → Validates origin, session token, message, rate limit
     → embed Edge Function: generates gte-small embedding of message
-    → match_documents_hybrid RPC: pgvector + PostgreSQL FTS combined via RRF (k=60), across query lang + shared Cronix stats (with fallback to match_documents)
+    → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
+    → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
     → Groq generates an answer from context chunks, with optional Cerebras fallback
     → Logs SHA-256 hash to chat_logs (never plaintext)

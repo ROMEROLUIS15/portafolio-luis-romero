@@ -41,7 +41,7 @@ export const GROQ_REASONING_EFFORT = 'low';
 export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v5';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v6';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
@@ -650,9 +650,10 @@ export type RpcInvoker = (
 ) => PromiseLike<{ data: unknown; error: RpcErrorLike | null }>;
 
 function isMissingHybridRpcError(error: RpcErrorLike): boolean {
-  return error.code === 'PGRST202' ||
-    error.code === '42883' ||
-    String(error.message ?? '').includes('match_documents_hybrid');
+  if (error.code === 'PGRST202') return true;
+  return error.code === '42883' &&
+    /^function (?:public\.)?match_documents_hybrid\((?:extensions\.)?vector, text, text, integer\) does not exist$/
+      .test(error.message ?? '');
 }
 
 /**

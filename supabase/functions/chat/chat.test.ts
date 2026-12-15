@@ -499,6 +499,10 @@ Deno.test('cacheKey — language is part of the key', async () => {
   assertNotEquals(await cacheKey('same text', 'es'), await cacheKey('same text', 'en'));
 });
 
+Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v6:es:esta disponible'));
+});
+
 Deno.test('cacheKey — normalization is idempotent', () => {
   fc.assert(
     fc.property(fc.string(), (s) => {
@@ -699,18 +703,48 @@ Deno.test('retrieveHybridChunks — falls back to match_documents only when hybr
   assertEquals(rows, fallbackRow);
 });
 
-Deno.test('retrieveHybridChunks — throws on non-missing RPC errors without falling back', async () => {
-  const calls: string[] = [];
-  await assertRejects(
-    () => retrieveHybridChunks(
+for (const signature of [
+  'public.match_documents_hybrid(vector, text, text, integer)',
+  'public.match_documents_hybrid(extensions.vector, text, text, integer)',
+  'match_documents_hybrid(vector, text, text, integer)',
+]) {
+  Deno.test(`retrieveHybridChunks — falls back for undefined function ${signature}`, async () => {
+    const calls: string[] = [];
+    const fallbackRows = [chunk(0.81)];
+    const rows = await retrieveHybridChunks(
       (fn) => {
         calls.push(fn);
-        return Promise.resolve({ data: null, error: { code: '57014', message: 'statement timeout' } });
+        return Promise.resolve(fn === 'match_documents_hybrid'
+          ? { data: null, error: { code: '42883', message: `function ${signature} does not exist` } }
+          : { data: fallbackRows, error: null });
       },
       { embedding: [0.3], queryText: 'Donde trabaja Luis?', lang: 'es' },
-    ),
-    Error,
-    'match_documents_hybrid RPC error',
-  );
-  assertEquals(calls, ['match_documents_hybrid']);
-});
+    );
+    assertEquals(calls, ['match_documents_hybrid', 'match_documents']);
+    assertEquals(rows, fallbackRows);
+  });
+}
+
+for (const error of [
+  { code: '57014', message: 'statement timeout' },
+  { code: '57014', message: 'statement timeout in match_documents_hybrid' },
+  { code: '42883', message: 'function internal_hybrid_helper(text) does not exist' },
+  { code: '42883', message: 'function public.match_documents_hybrid(text) does not exist' },
+  { message: 'match_documents_hybrid failed' },
+]) {
+  Deno.test(`retrieveHybridChunks — rejects without falling back: ${error.message}`, async () => {
+    const calls: string[] = [];
+    await assertRejects(
+      () => retrieveHybridChunks(
+        (fn) => {
+          calls.push(fn);
+          return Promise.resolve({ data: null, error });
+        },
+        { embedding: [0.3], queryText: 'Donde trabaja Luis?', lang: 'es' },
+      ),
+      Error,
+      'match_documents_hybrid RPC error',
+    );
+    assertEquals(calls, ['match_documents_hybrid']);
+  });
+}
