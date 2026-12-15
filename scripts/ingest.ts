@@ -14,6 +14,9 @@
  */
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens } from './ingest-content.ts';
+
+export { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -64,8 +67,6 @@ const supabase = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const CHUNK_MAX_TOKENS   = 350;  // Token target. The chat function separately caps chunks at 2100 characters.
-const CHUNK_OVERLAP      = 40;
 const BATCH_SIZE         = 20;
 const EMBED_MAX_RETRIES  = 3;
 const INSERT_MAX_RETRIES = 2;
@@ -75,102 +76,6 @@ const SOURCES: SourceConfig[] = [
   { path: './LuisRomero_CV_ATS_ES.md', lang: 'es', type: 'markdown' },
   { path: './cronix-stats.json',       lang: 'en', type: 'json'     },
 ];
-
-// ─── Chunker — Requirement 2.1 ────────────────────────────────────────────────
-
-/**
- * Naive token estimator: ~4 chars per token (GPT-style approximation).
- * Sufficient for chunking without importing a full tokenizer in Deno.
- */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
-/**
- * Splits text into overlapping chunks of ~maxTokens tokens.
- * Uses word boundaries to avoid cutting mid-word.
- */
-export function chunkText(
-  text:      string,
-  maxTokens: number = CHUNK_MAX_TOKENS,
-  overlap:   number = CHUNK_OVERLAP
-): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-
-  // ~1 token ≈ 0.75 words (a token ≈ 4 chars, a word ≈ 5-6 chars incl. space).
-  // Previously this divided by (1/1.25), producing chunks ~1.6x too large.
-  const maxWords     = Math.max(1, Math.floor(maxTokens * 0.75));
-  const overlapWords = Math.max(0, Math.floor(overlap   * 0.75));
-
-  const chunks: string[] = [];
-  let start = 0;
-
-  while (start < words.length) {
-    const end   = Math.min(start + maxWords, words.length);
-    const chunk = words.slice(start, end).join(' ').trim();
-
-    if (chunk.length > 0) chunks.push(chunk);
-    if (end >= words.length) break;
-
-    start = end - overlapWords;
-    if (start <= 0) start = end; // guard against infinite loop
-  }
-
-  return chunks;
-}
-
-/**
- * Section-aware chunker for the curated CV markdown. Splits on `#`/`##`/`###`
- * headers so each job, project, and the (already-categorized) skills block stays
- * intact in a single chunk — which keeps tech lists complete and duplicate-free.
- * Sections longer than the token budget fall back to the word chunker, re-prefixing
- * the header so each piece keeps its context. Header-only fragments are dropped.
- */
-// Synthetic lead-in prepended to the skills chunk so its embedding scores high on
-// generic "what technologies / languages / stack does he know?" queries — otherwise
-// a single skills blob loses retrieval to short bullets that echo a few of the words.
-const SKILLS_LEAD: Record<Lang, string> = {
-  es: 'Tecnologías, lenguajes de programación, frameworks, stack técnico y herramientas que domina Luis Romero:',
-  en: "Technologies, programming languages, frameworks, technical stack and tools Luis Romero knows:",
-};
-
-export function chunkMarkdown(text: string, lang: Lang): string[] {
-  const blocks = text
-    .split(/\n(?=#{1,3} )/)
-    .map((b) => b.trim())
-    .filter(Boolean);
-
-  const chunks: string[] = [];
-  for (const block of blocks) {
-    const lines      = block.split('\n');
-    const headerLine = /^#{1,3} /.test(lines[0]) ? lines[0] : '';
-    const body       = headerLine ? lines.slice(1).join('\n').trim() : block;
-
-    // Drop standalone section headers with no content of their own (e.g. "## EXPERIENCIA"
-    // whose body lives in the ### subsections that were split out).
-    if (headerLine && body.length < 20) continue;
-
-    // Skills-style sections list one "**Category:** a, b, c" per line. Keep ALL
-    // categories together in ONE chunk (so a single retrieval returns the complete,
-    // deduped list and the model never sees a partial list to meta-comment on), but
-    // prepend a keyword lead-in so the chunk actually gets retrieved for tech queries.
-    const categoryLines = lines.filter((l) => /^\*\*[^*]+:\*\*/.test(l.trim()));
-    if (categoryLines.length >= 2) {
-      chunks.push(`${SKILLS_LEAD[lang]}\n${categoryLines.map((l) => l.trim()).join('\n')}`);
-      continue;
-    }
-
-    if (estimateTokens(block) <= CHUNK_MAX_TOKENS) {
-      chunks.push(block);
-    } else {
-      for (const piece of chunkText(block)) {
-        chunks.push(headerLine && !piece.startsWith(headerLine) ? `${headerLine}\n${piece}` : piece);
-      }
-    }
-  }
-  return chunks;
-}
 
 // ─── Embeddings — Supabase gte-small (free, 384 dims) ────────────────────────
 
@@ -325,25 +230,7 @@ async function processCronixStats(filePath: string): Promise<void> {
     return;
   }
 
-  const lines: string[] = [];
-
-  for (const [key, value] of Object.entries(stats)) {
-    if (key === 'changelog' && Array.isArray(value)) {
-      for (const entry of value) {
-        if (entry !== null && typeof entry === 'object') {
-          const line = Object.entries(entry as Record<string, unknown>)
-            .map(([k, v]) => `${k}: ${v}`)
-            .join(', ');
-          lines.push(`Cronix changelog entry — ${line}`);
-        }
-      }
-    } else {
-      const serialized = typeof value === 'object' ? JSON.stringify(value) : String(value);
-      lines.push(`Cronix ${key}: ${serialized}`);
-    }
-  }
-
-  const chunks = chunkText(lines.join('\n'));
+  const chunks = chunkCronixStats(stats);
   console.log(`[ingest] Created ${chunks.length} chunks from "cronix-stats.json"`);
 
   const { ingested, errors } = await ingestChunks(chunks, 'cronix-stats.json', 'en');

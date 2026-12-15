@@ -5,7 +5,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     // Exclude Deno-specific tests (run with `deno test` separately)
-    exclude: ['**/node_modules/**', 'supabase/**'],
+    exclude: ['**/node_modules/**', 'supabase/**', 'scripts/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

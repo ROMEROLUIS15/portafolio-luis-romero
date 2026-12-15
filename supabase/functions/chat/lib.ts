@@ -39,7 +39,7 @@ export const GROQ_REASONING_EFFORT = 'low';
 export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v3';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v4';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
