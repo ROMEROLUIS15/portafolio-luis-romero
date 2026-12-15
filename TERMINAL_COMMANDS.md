@@ -30,7 +30,7 @@ La terminal detecta el idioma automáticamente (`lang="en"` o `lang="es"`).
 open github     → https://github.com/ROMEROLUIS15
 open linkedin   → https://www.linkedin.com/in/hernandezrs955
 open cronix     → https://cronix-app.vercel.app
-open whatsapp   → https://wa.me/573244926589
+open whatsapp   → https://wa.me/584247092980
 ```
 
 ---
