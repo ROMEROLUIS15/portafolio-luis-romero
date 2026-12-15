@@ -20,3 +20,6 @@ dist/
 # CV — personal documents, not for version control
 LuisRomero_CV_ATS_EN.md
 LuisRomero_CV_ATS_ES.md
+
+# Temporal: plan paso a paso de mejoras RAG (eliminar al finalizar)
+RAG_IMPROVEMENT_PLAN.md
