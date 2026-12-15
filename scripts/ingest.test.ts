@@ -127,3 +127,19 @@ Deno.test('seedProfile — propagates a replacement error', async () => {
       () => Promise.resolve({ error: { message: 'database unavailable' } }),
     ), Error, 'replace failed: database unavailable');
 });
+
+Deno.test('seedProfile — confirms cleanup only after successful replacement', async () => {
+  const messages: unknown[] = [];
+  const cleared = '[seed] Cleared previous "profile-overview" rows';
+  const originalLog = console.log;
+  console.log = (message: unknown) => { messages.push(message); };
+  try {
+    await seedProfile(() => Promise.resolve([1]), () => {
+      assertEquals(messages.includes(cleared), false);
+      return Promise.resolve({ error: null });
+    });
+  } finally {
+    console.log = originalLog;
+  }
+  assertEquals(messages.slice(-2), [cleared, '[seed] ✓ Inserted 2 profile overview rows.']);
+});

@@ -70,6 +70,7 @@ export async function seedProfile(
   });
   if (error) throw new Error(`replace failed: ${error.message}`);
 
+  console.log('[seed] Cleared previous "profile-overview" rows');
   console.log('[seed] ✓ Inserted 2 profile overview rows.');
 }
 
