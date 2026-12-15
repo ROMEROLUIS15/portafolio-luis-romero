@@ -170,10 +170,12 @@ portafolio_lerh/
 │   │   ├── 005_enable_rls_rate_limits.sql
 │   │   ├── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
 │   │   ├── 007_hybrid_search.sql       # Columna fts GIN + RPC match_documents_hybrid (RRF)
-│   │   └── 008_preserve_hybrid_vector_candidate.sql  # Conserva el mejor candidato vectorial
+│   │   ├── 008_preserve_hybrid_vector_candidate.sql  # Conserva el mejor candidato vectorial
+│   │   └── 009_replace_profile_overview.sql  # Reemplazo atómico de profile-overview
 │   └── tests/
 │       ├── match_documents.test.sql    # pgTAP — prioridad por idioma y cronix-stats
 │       ├── match_documents_hybrid.test.sql  # pgTAP — búsqueda híbrida y RRF
+│       ├── replace_profile_overview.test.sql  # pgTAP — permisos y reversión del seed
 │       └── rls.test.sql                # pgTAP — políticas RLS
 │
 ├── scripts/
@@ -257,7 +259,7 @@ respuesta que no sea 200, para que un proyecto pausado se note.
 |-------------|---------|
 | Vitest + jsdom | Chat Widget |
 | Deno test | Lógica de la Edge Function y E2E contra el proyecto desplegado |
-| pgTAP | Políticas RLS, `match_documents` y `match_documents_hybrid` |
+| pgTAP | Políticas RLS, recuperación vectorial e híbrida, y reemplazo de `profile-overview` |
 | fast-check | Pruebas de propiedades del widget y la Edge Function |
 
 ```bash
@@ -333,7 +335,7 @@ test -n "$SUPABASE_SESSION_DB_URL" &&
 ```
 
 Si la variable ya está exportada, ejecute solo el bloque que empieza con `test`.
-Las migraciones de `001` a `008` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
+Las migraciones de `001` a `009` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
 las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y las
 funciones `match_documents()` y `match_documents_hybrid()` (combinando similitud vectorial y texto completo vía RRF, manteniendo `cronix-stats.json` elegible en inglés y español).
 
@@ -380,6 +382,11 @@ npm run seed:availability
 npm run seed:contact
 npm run seed:profile
 ```
+
+Aplique la migración `009` antes de ejecutar `seed:profile`. El comando genera ambos embeddings
+antes de enviar un único reemplazo transaccional con `service_role`. Si la generación o la escritura
+falla, se conserva el par anterior de `profile-overview`. La RPC requiere `READ COMMITTED`, el
+aislamiento normal de la llamada del seed, para que un reemplazo vea el anterior después de esperar el bloqueo.
 
 ### 6. Actualizar el endpoint en los HTML
 

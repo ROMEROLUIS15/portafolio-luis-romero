@@ -19,7 +19,7 @@ Cerebras available as an optional fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply migrations `001` through `008` with the CLI.
+Dashboard. Preview and apply migrations `001` through `009` with the CLI.
 
 ```bash
 supabase login
@@ -88,6 +88,12 @@ npm run seed:profile
 Use `npm run dedupe` to remove duplicate document rows. The markdown chunker in
 `scripts/ingest-content.ts` splits long sections on complete bullet boundaries
 with repeated headers and divides technical skills into bounded thematic chunks.
+
+Apply migration `009` before running `npm run seed:profile`. The script generates
+both embeddings before one service-role RPC replaces the bilingual overview.
+If embedding or writing fails, the previous pair stays in place. Use
+`READ COMMITTED` for direct SQL calls to the RPC so a waiting replacement sees
+the previous committed pair.
 
 ---
 

@@ -1,10 +1,11 @@
-import { assert, assertEquals, assertMatch } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertEquals, assertMatch, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
   SECTION_MAX_CHARS,
   SKILLS_MAX_CHARS,
   chunkCronixStats,
   chunkMarkdown,
 } from './ingest-content.ts';
+import { seedProfile } from './seed-profile.ts';
 
 Deno.test('chunkMarkdown — preserves bullet boundaries and metadata lines without mid-sentence cuts', () => {
   const sample = [
@@ -71,4 +72,58 @@ Deno.test('chunkCronixStats — preserves top-level fields and changelog entries
   assertMatch(chunks[0], /Cronix appointments_total: 251/);
   assertMatch(chunks[0], /Cronix tests_total: 1600/);
   assertMatch(chunks[0], /Cronix changelog entry — date: 2026-06-20/);
+});
+
+for (const [failureIndex, lang] of ['es', 'en'].entries()) {
+  Deno.test(`seedProfile — does not replace rows when the ${lang} embedding fails`, async () => {
+    let attempts = 0;
+    let replacements = 0;
+    await assertRejects(() =>
+      seedProfile(
+        () => {
+          if (attempts++ === failureIndex) return Promise.reject(new Error('Embedding failed'));
+          return Promise.resolve([1]);
+        },
+        () => {
+          replacements++;
+          return Promise.resolve({ error: null });
+        },
+      ), Error, 'Embedding failed');
+    assertEquals(attempts, failureIndex + 1);
+    assertEquals(replacements, 0);
+  });
+}
+
+Deno.test('seedProfile — sends both language rows in one RPC after embedding', async () => {
+  const embedded: string[] = [];
+  let replacements = 0;
+  await seedProfile(
+    (content: string) => {
+      embedded.push(content);
+      return Promise.resolve([embedded.length]);
+    },
+    (name: string, args: unknown) => {
+      replacements++;
+      assertEquals(embedded.length, 2);
+      assertMatch(embedded[0], /^Perfil profesional/);
+      assertMatch(embedded[1], /^Luis Romero's complete/);
+      assertEquals(name, 'replace_profile_overview');
+      assertEquals(args, {
+        es_content: embedded[0],
+        es_embedding: [1],
+        en_content: embedded[1],
+        en_embedding: [2],
+      });
+      return Promise.resolve({ error: null });
+    },
+  );
+  assertEquals(replacements, 1);
+});
+
+Deno.test('seedProfile — propagates a replacement error', async () => {
+  await assertRejects(() =>
+    seedProfile(
+      () => Promise.resolve([1]),
+      () => Promise.resolve({ error: { message: 'database unavailable' } }),
+    ), Error, 'replace failed: database unavailable');
 });

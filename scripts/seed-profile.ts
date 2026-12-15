@@ -6,29 +6,15 @@
  * "what projects has he built?", "summarize his experience") return his whole
  * profile instead of over-indexing on any single project.
  *
- * Idempotent: deletes any prior rows for this source before inserting.
+ * Replaces the bilingual overview in one RPC after both embeddings are ready.
  *
  * Usage:
  *   npm run seed:profile
  *
- * Requires: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY
+ * Requires migration 009 and SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const SOURCE = 'profile-overview';
-
-const ENV = {
-  supabaseUrl:        Deno.env.get('SUPABASE_URL')              ?? '',
-  supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-  supabaseAnonKey:    Deno.env.get('SUPABASE_ANON_KEY')         ?? '',
-} as const;
-
-const missing = Object.entries(ENV).filter(([, v]) => !v).map(([k]) => k);
-if (missing.length > 0) {
-  console.error(`[seed] Missing env vars: ${missing.join(', ')}`);
-  Deno.exit(1);
-}
 
 const CONTENT: Record<'es' | 'en', string> = {
   es:
@@ -47,36 +33,63 @@ const CONTENT: Record<'es' | 'en', string> = {
     'He works agent-first in Herdr using Spec-Driven Development and anti-hallucination architectures.',
 };
 
-async function embed(text: string): Promise<number[]> {
-  const res = await fetch(`${ENV.supabaseUrl}/functions/v1/embed`, {
+async function embed(text: string, supabaseUrl: string, supabaseAnonKey: string): Promise<number[]> {
+  const res = await fetch(`${supabaseUrl}/functions/v1/embed`, {
     method:  'POST',
-    headers: { Authorization: `Bearer ${ENV.supabaseAnonKey}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${supabaseAnonKey}`, 'Content-Type': 'application/json' },
     body:    JSON.stringify({ input: text }),
   });
   if (!res.ok) throw new Error(`embed HTTP ${res.status}: ${await res.text()}`);
   return (await res.json()).embedding as number[];
 }
 
+type ReplaceProfileOverview = (
+  name: 'replace_profile_overview',
+  args: {
+    es_content: string;
+    es_embedding: number[];
+    en_content: string;
+    en_embedding: number[];
+  },
+) => PromiseLike<{ error: { message: string } | null }>;
+
+export async function seedProfile(
+  embedContent: (text: string) => Promise<number[]>,
+  rpc: ReplaceProfileOverview,
+): Promise<void> {
+  const esEmbedding = await embedContent(CONTENT.es);
+  console.log(`[seed] Embedded es (${esEmbedding.length} dims)`);
+  const enEmbedding = await embedContent(CONTENT.en);
+  console.log(`[seed] Embedded en (${enEmbedding.length} dims)`);
+
+  const { error } = await rpc('replace_profile_overview', {
+    es_content: CONTENT.es,
+    es_embedding: esEmbedding,
+    en_content: CONTENT.en,
+    en_embedding: enEmbedding,
+  });
+  if (error) throw new Error(`replace failed: ${error.message}`);
+
+  console.log('[seed] ✓ Inserted 2 profile overview rows.');
+}
+
 async function main(): Promise<void> {
-  const supabase = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
-
-  const del = await supabase.from('documents').delete().eq('metadata->>source', SOURCE);
-  if (del.error) throw new Error(`delete failed: ${del.error.message}`);
-  console.log(`[seed] Cleared previous "${SOURCE}" rows`);
-
-  const now = new Date().toISOString();
-  const rows = [];
-  for (const lang of ['es', 'en'] as const) {
-    const content = CONTENT[lang];
-    const embedding = await embed(content);
-    rows.push({ content, embedding, metadata: { source: SOURCE, lang, chunk_index: 0, created_at: now } });
-    console.log(`[seed] Embedded ${lang} (${embedding.length} dims)`);
+  const env = {
+    supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
+    supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    supabaseAnonKey: Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+  };
+  const missing = Object.entries(env).filter(([, value]) => !value).map(([key]) => key);
+  if (missing.length > 0) {
+    console.error(`[seed] Missing env vars: ${missing.join(', ')}`);
+    Deno.exit(1);
   }
 
-  const { error } = await supabase.from('documents').insert(rows);
-  if (error) throw new Error(`insert failed: ${error.message}`);
-
-  console.log(`[seed] ✓ Inserted ${rows.length} profile overview rows.`);
+  const supabase = createClient(env.supabaseUrl, env.supabaseServiceKey);
+  await seedProfile(
+    (text) => embed(text, env.supabaseUrl, env.supabaseAnonKey),
+    (name, args) => supabase.rpc(name, args),
+  );
 }
 
 if (import.meta.main) {
