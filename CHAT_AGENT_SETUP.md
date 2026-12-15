@@ -80,9 +80,12 @@ only the URL and service role key.
 npm run ingest
 npm run seed:availability
 npm run seed:contact
+npm run seed:profile
 ```
 
-Use `npm run dedupe` to remove duplicate document rows.
+Use `npm run dedupe` to remove duplicate document rows. The markdown chunker in
+`scripts/ingest-content.ts` splits long sections on complete bullet boundaries
+with repeated headers and divides technical skills into bounded thematic chunks.
 
 ---
 

@@ -355,12 +355,12 @@ supabase functions deploy chat --remote=TU_PROJECT_REF --no-verify-jwt
 
 ### 5. Ingesta del knowledge base
 
-`npm run ingest`, `npm run seed:availability`, `npm run seed:contact` y `npm run dedupe`
+`npm run ingest`, `npm run seed:availability`, `npm run seed:contact`, `npm run seed:profile` y `npm run dedupe`
 cargan `.env` si está disponible. Las variables ya definidas en el entorno tienen
 prioridad. Si falta el archivo, Deno emite un aviso y los comandos siguen usando
 las variables del entorno, como en CI.
 
-Copie `.env.example` a `.env` si necesita un archivo local. La ingesta y ambos
+Copie `.env.example` a `.env` si necesita un archivo local. La ingesta y los tres
 scripts de seed requieren `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 `SUPABASE_SERVICE_ROLE_KEY`. `dedupe` solo requiere la URL y la clave
 `service_role`.
@@ -369,6 +369,7 @@ scripts de seed requieren `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 npm run ingest
 npm run seed:availability
 npm run seed:contact
+npm run seed:profile
 ```
 
 ### 6. Actualizar el endpoint en los HTML
