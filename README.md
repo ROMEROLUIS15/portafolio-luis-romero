@@ -308,7 +308,17 @@ npm test
 
 supabase login
 supabase link --project-ref TU_PROJECT_REF
-supabase db push
+supabase db push --remote
+```
+
+Si tu red no tiene IPv6, copiá la URL de **Connect → Session pooler** en el
+dashboard de Supabase. Para este proyecto, el host es `aws-1-us-east-2.pooler.supabase.com:5432`
+y el usuario tiene el formato `postgres.<project-ref>`. Configurá
+`SUPABASE_SESSION_DB_URL` fuera de Git con esa URL, incluida la contraseña de la
+base codificada para URL.
+
+```bash
+supabase db push --remote="$SUPABASE_SESSION_DB_URL" --dry-run --skip-vault
 ```
 
 Las 3 migraciones crean:
@@ -344,6 +354,11 @@ supabase functions deploy chat --project-ref TU_PROJECT_REF
 ```
 
 ### 5. Ingesta del knowledge base
+
+`npm run ingest`, `npm run seed:availability`, `npm run seed:contact` y `npm run dedupe`
+cargan `.env` si está disponible. Las variables ya definidas en el entorno tienen
+prioridad. Si falta el archivo, Deno emite un aviso y los comandos siguen usando
+las variables del entorno, como en CI.
 
 ```bash
 # PowerShell (Windows)
