@@ -12,6 +12,8 @@ export interface ChunkResult {
   source: string;
   lang: string;
   similarity: number;
+  fts_rank?: number;
+  rrf_score?: number;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -39,7 +41,7 @@ export const GROQ_REASONING_EFFORT = 'low';
 export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v4';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v5';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
@@ -633,4 +635,53 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
   }
 
   throw lastRateLimit ?? lastInvalid ?? lastError ?? new GroqRateLimitError('Every provider failed');
+}
+
+// ─── Retrieval ────────────────────────────────────────────────────────────────
+
+export interface RpcErrorLike {
+  code?: string;
+  message?: string;
+}
+
+export type RpcInvoker = (
+  fn: string,
+  params: Record<string, unknown>,
+) => PromiseLike<{ data: unknown; error: RpcErrorLike | null }>;
+
+function isMissingHybridRpcError(error: RpcErrorLike): boolean {
+  return error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    String(error.message ?? '').includes('match_documents_hybrid');
+}
+
+/**
+ * Calls match_documents_hybrid (pgvector + FTS + RRF), falling back to legacy
+ * match_documents only if the DB migration has not registered the hybrid RPC yet.
+ */
+export async function retrieveHybridChunks(
+  rpc: RpcInvoker,
+  opts: { embedding: number[]; queryText: string; lang: Lang; matchCount?: number },
+): Promise<ChunkResult[]> {
+  const matchCount = opts.matchCount ?? RAG_MATCH_COUNT;
+  const hybrid = await rpc('match_documents_hybrid', {
+    query_embedding: opts.embedding,
+    query_text:      opts.queryText,
+    query_lang:      opts.lang,
+    match_count:     matchCount,
+  });
+
+  if (!hybrid.error) return (hybrid.data ?? []) as ChunkResult[];
+  if (!isMissingHybridRpcError(hybrid.error)) {
+    throw new Error('match_documents_hybrid RPC error');
+  }
+
+  const legacy = await rpc('match_documents', {
+    query_embedding: opts.embedding,
+    query_lang:      opts.lang,
+    match_count:     matchCount,
+  });
+
+  if (legacy.error) throw new Error('match_documents RPC error');
+  return (legacy.data ?? []) as ChunkResult[];
 }

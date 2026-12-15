@@ -44,6 +44,7 @@ import {
   isValidUUIDv4,
   normalizeLang,
   normalizeMessage,
+  retrieveHybridChunks,
   sha256hex,
   shouldUseFallback,
   stripMarkdown,
@@ -654,4 +655,62 @@ Deno.test('callGroqWithFallback — sends reasoning params gpt-oss needs', async
 Deno.test('GroqEmptyCompletionError is distinct from GroqRateLimitError', () => {
   assert(new GroqEmptyCompletionError('x') instanceof Error);
   assert(!(new GroqEmptyCompletionError('x') instanceof GroqRateLimitError));
+});
+
+Deno.test('retrieveHybridChunks — calls match_documents_hybrid with query_text and returns results', async () => {
+  const calls: Array<{ fn: string; params: Record<string, unknown> }> = [];
+  const expected = [chunk(0.84, { source: 'cronix-stats.json', fts_rank: 0.76, rrf_score: 0.031 })];
+
+  const rows = await retrieveHybridChunks(
+    (fn, params) => {
+      calls.push({ fn, params });
+      return Promise.resolve({ data: expected, error: null });
+    },
+    { embedding: [0.1, 0.2], queryText: 'Cuantas citas tiene Cronix?', lang: 'es', matchCount: 6 },
+  );
+
+  assertEquals(rows, expected);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].fn, 'match_documents_hybrid');
+  assertEquals(calls[0].params.query_text, 'Cuantas citas tiene Cronix?');
+  assertEquals(calls[0].params.query_lang, 'es');
+  assertEquals(calls[0].params.match_count, 6);
+});
+
+Deno.test('retrieveHybridChunks — falls back to match_documents only when hybrid RPC is missing', async () => {
+  const calls: string[] = [];
+  const fallbackRow = [chunk(0.81, { source: 'profile-overview' })];
+
+  const rows = await retrieveHybridChunks(
+    (fn) => {
+      calls.push(fn);
+      if (fn === 'match_documents_hybrid') {
+        return Promise.resolve({
+          data: null,
+          error: { code: 'PGRST202', message: 'Could not find the function public.match_documents_hybrid' },
+        });
+      }
+      return Promise.resolve({ data: fallbackRow, error: null });
+    },
+    { embedding: [0.3], queryText: 'Donde trabaja Luis?', lang: 'es' },
+  );
+
+  assertEquals(calls, ['match_documents_hybrid', 'match_documents']);
+  assertEquals(rows, fallbackRow);
+});
+
+Deno.test('retrieveHybridChunks — throws on non-missing RPC errors without falling back', async () => {
+  const calls: string[] = [];
+  await assertRejects(
+    () => retrieveHybridChunks(
+      (fn) => {
+        calls.push(fn);
+        return Promise.resolve({ data: null, error: { code: '57014', message: 'statement timeout' } });
+      },
+      { embedding: [0.3], queryText: 'Donde trabaja Luis?', lang: 'es' },
+    ),
+    Error,
+    'match_documents_hybrid RPC error',
+  );
+  assertEquals(calls, ['match_documents_hybrid']);
 });

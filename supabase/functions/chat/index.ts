@@ -25,6 +25,7 @@ import {
   isValidMessage,
   isValidUUIDv4,
   normalizeLang,
+  retrieveHybridChunks,
   sha256hex,
   shouldUseFallback,
   type ChunkResult,
@@ -175,17 +176,13 @@ async function generateEmbedding(text: string): Promise<number[]> {
   return data.embedding as number[];
 }
 
-// ─── Vector search ────────────────────────────────────────────────────────────
+// ─── Hybrid search (pgvector + FTS + RRF) ────────────────────────────────────
 
-async function retrieveChunks(embedding: number[], lang: Lang): Promise<ChunkResult[]> {
-  const { data, error } = await supabase.rpc('match_documents', {
-    query_embedding: embedding,
-    query_lang:      lang,
-    match_count:     RAG_MATCH_COUNT,
-  });
-
-  if (error) throw new Error('match_documents RPC error');
-  return (data ?? []) as ChunkResult[];
+async function retrieveChunks(embedding: number[], queryText: string, lang: Lang): Promise<ChunkResult[]> {
+  return await retrieveHybridChunks(
+    (fn, params) => supabase.rpc(fn, params),
+    { embedding, queryText, lang, matchCount: RAG_MATCH_COUNT },
+  );
 }
 
 // ─── Logging (fire-and-forget, never blocks the response) ─────────────────────
@@ -274,7 +271,7 @@ async function runRagPipeline(
   let chunks: ChunkResult[];
   try {
     const embedding = await generateEmbedding(message);
-    chunks = await retrieveChunks(embedding, lang);
+    chunks = await retrieveChunks(embedding, message, lang);
   } catch (err) {
     emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
       citedCount: 0, elapsedMs: Date.now() - startTime });
