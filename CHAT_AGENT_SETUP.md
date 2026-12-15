@@ -19,7 +19,7 @@ Cerebras available as an optional fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply the six migrations (`001` through `006`) with the CLI.
+Dashboard. Preview and apply migrations `001` through `008` with the CLI.
 
 ```bash
 supabase login
@@ -50,7 +50,9 @@ The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 
 ## Step 3 — Deploy the Edge Functions
 
-`chat` calls `embed` to generate query embeddings.
+`chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
+`chat`. This version uses the `chat-answer-v6` cache namespace so old retrieval decisions are
+not reused.
 
 ```bash
 supabase functions deploy embed --remote=YOUR_PROJECT_REF
@@ -122,7 +124,8 @@ Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
     → Validates origin, session token, message, rate limit
     → embed Edge Function: generates gte-small embedding of message
-    → match_documents_hybrid RPC: pgvector + PostgreSQL FTS combined via RRF (k=60), across query lang + shared Cronix stats (with fallback to match_documents)
+    → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
+    → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
     → Groq generates an answer from context chunks, with optional Cerebras fallback
     → Logs SHA-256 hash to chat_logs (never plaintext)

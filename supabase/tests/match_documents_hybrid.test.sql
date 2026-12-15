@@ -1,7 +1,7 @@
 -- pgTAP tests: hybrid search (pgvector + FTS + RRF) and bilingual Cronix stats.
 BEGIN;
 
-SELECT plan(8);
+SELECT plan(12);
 
 SELECT has_column('public', 'documents', 'fts', 'documents.fts generated column exists');
 SELECT has_index('public', 'documents', 'documents_fts_gin_idx', 'GIN index on documents.fts exists');
@@ -138,6 +138,66 @@ SELECT ok(
     )
   ),
   'Out-of-domain query preserves low similarity (< 0.75) and zero FTS rank for pre-LLM gate'
+);
+
+TRUNCATE pg_temp.documents;
+
+INSERT INTO pg_temp.documents (id, content, embedding, metadata)
+SELECT
+  fixture.id,
+  CASE WHEN fixture.id = 7 THEN 'Trayectoria profesional' ELSE 'Indexacion avanzada' END,
+  (
+    ARRAY[fixture.cosine, sqrt(1 - fixture.cosine ^ 2)::real] ||
+    array_fill(0::real, ARRAY[382])
+  )::vector(384),
+  '{"source":"hybrid-fixture","lang":"es"}'::jsonb
+FROM (VALUES (7, 0.90::real), (8, 0.74), (9, 0.73), (10, 0.72), (11, 0.71), (12, 0.70), (13, 0.69))
+  AS fixture(id, cosine);
+
+SELECT is(
+  ARRAY(
+    SELECT id
+    FROM public.match_documents_hybrid(
+      (ARRAY[1::real] || array_fill(0::real, ARRAY[383]))::vector(384), 'indexacion', 'es', 6
+    ) WITH ORDINALITY
+    ORDER BY ordinality
+  ),
+  ARRAY[8, 9, 10, 11, 12, 7]::bigint[],
+  'The strongest cosine evidence replaces only the last result when RRF would exclude it'
+);
+
+SELECT is(
+  ARRAY(
+    SELECT id
+    FROM public.match_documents_hybrid(
+      (ARRAY[1::real] || array_fill(0::real, ARRAY[383]))::vector(384), 'indexacion', 'es', 7
+    ) WITH ORDINALITY
+    ORDER BY ordinality
+  ),
+  ARRAY[8, 9, 10, 11, 12, 13, 7]::bigint[],
+  'The original RRF order is unchanged when the strongest cosine result is already included'
+);
+
+SELECT is(
+  (
+    SELECT id
+    FROM public.match_documents_hybrid(
+      (ARRAY[1::real] || array_fill(0::real, ARRAY[383]))::vector(384), 'indexacion', 'es', 1
+    )
+  ),
+  8::bigint,
+  'A single-result request keeps the RRF winner'
+);
+
+SELECT is(
+  (
+    SELECT count(*)
+    FROM public.match_documents_hybrid(
+      (ARRAY[1::real] || array_fill(0::real, ARRAY[383]))::vector(384), 'indexacion', 'es', 0
+    )
+  ),
+  0::bigint,
+  'A zero-result request stays empty'
 );
 
 SELECT * FROM finish();

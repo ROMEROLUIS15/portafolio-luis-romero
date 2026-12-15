@@ -83,7 +83,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Message validation ← 1–1000 caracteres
   ├─ Rate limiting      ← 10 req/min/IP via tabla rate_limits
   ├─ Embedding          ← Supabase gte-small (384 dims, GRATIS)
-  ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6; fallback a match_documents si falta la RPC)
+  ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6 con el mejor candidato vectorial)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con Cerebras como respaldo opcional
@@ -169,7 +169,8 @@ portafolio_lerh/
 │   │   ├── 004_create_chat_cache.sql
 │   │   ├── 005_enable_rls_rate_limits.sql
 │   │   ├── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
-│   │   └── 007_hybrid_search.sql       # Columna fts GIN + RPC match_documents_hybrid (RRF)
+│   │   ├── 007_hybrid_search.sql       # Columna fts GIN + RPC match_documents_hybrid (RRF)
+│   │   └── 008_preserve_hybrid_vector_candidate.sql  # Conserva el mejor candidato vectorial
 │   └── tests/
 │       ├── match_documents.test.sql    # pgTAP — prioridad por idioma y cronix-stats
 │       ├── match_documents_hybrid.test.sql  # pgTAP — búsqueda híbrida y RRF
@@ -332,9 +333,13 @@ test -n "$SUPABASE_SESSION_DB_URL" &&
 ```
 
 Si la variable ya está exportada, ejecute solo el bloque que empieza con `test`.
-Las migraciones de `001` a `007` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
+Las migraciones de `001` a `008` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
 las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y las
 funciones `match_documents()` y `match_documents_hybrid()` (combinando similitud vectorial y texto completo vía RRF, manteniendo `cronix-stats.json` elegible en inglés y español).
+
+La migración `008` conserva el mejor fragmento vectorial entre los seis resultados del chat si RRF lo deja fuera.
+El umbral sigue siendo `0.75`. El chat usa `match_documents` solo si la RPC híbrida no está disponible;
+los errores durante la ejecución de la RPC no activan ese respaldo.
 
 ### 3. Secrets de la Edge Function
 
@@ -348,6 +353,9 @@ de la raíz para las herramientas locales y configure en el dashboard solo los
 secrets de la función.
 
 ### 4. Deploy de la Edge Function
+
+Aplique la migración `008` antes de desplegar `chat`. El nuevo despliegue usa el espacio de caché
+`chat-answer-v6` para no reutilizar respuestas calculadas con el comportamiento anterior.
 
 ```bash
 supabase functions deploy embed --remote=TU_PROJECT_REF
