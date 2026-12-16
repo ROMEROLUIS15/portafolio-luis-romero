@@ -14,6 +14,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { ingestCronixStats } from './cronix-ingest.ts';
 import {
   chunkCronixStats,
   chunkMarkdown,
@@ -238,32 +239,6 @@ async function processMarkdown(filePath: string, lang: Lang): Promise<void> {
   console.log(`[ingest] "${source}" done — ingested=${ingested}, errors=${errors}`);
 }
 
-async function processCronixStats(filePath: string): Promise<void> {
-  console.log(`\n[ingest] Processing: ${filePath}`);
-
-  let raw: string;
-  try {
-    raw = await Deno.readTextFile(filePath);
-  } catch {
-    console.error(`[ingest] ✗ File not found: ${filePath} — skipping`);
-    return;
-  }
-
-  let stats: Record<string, unknown>;
-  try {
-    stats = JSON.parse(raw);
-  } catch (err) {
-    console.error(`[ingest] ✗ Failed to parse ${filePath}:`, (err as Error).message);
-    return;
-  }
-
-  const chunks = chunkCronixStats(stats);
-  console.log(`[ingest] Created ${chunks.length} chunks from "cronix-stats.json"`);
-
-  const { ingested, errors } = await ingestChunks(chunks, 'cronix-stats.json', 'en');
-  console.log(`[ingest] "cronix-stats.json" done — ingested=${ingested}, errors=${errors}`);
-}
-
 // ─── Utility ──────────────────────────────────────────────────────────────────
 
 function sleep(ms: number): Promise<void> {
@@ -293,7 +268,7 @@ async function main(): Promise<void> {
     if (src.type === 'markdown') {
       await processMarkdown(src.path, src.lang);
     } else {
-      await processCronixStats(src.path);
+      await ingestCronixStats(src.path, fetchEmbedding, (name, args) => supabase.rpc(name, args));
     }
   }
 

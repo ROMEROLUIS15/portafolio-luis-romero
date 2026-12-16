@@ -476,7 +476,11 @@ Se puede lanzar a mano desde la pestaña Actions (`workflow_dispatch`).
 
 ## GitHub Actions — Sincronización de Cronix Stats
 
-El archivo `cronix-stats.json` se actualiza automáticamente cuando hay un nuevo commit en el repositorio de Cronix, via webhook de `repository_dispatch`.
+Cuando está habilitado el envío externo de eventos, un nuevo commit en el repositorio de Cronix activa la actualización de `cronix-stats.json` mediante `repository_dispatch`.
+
+**Requisito previo:** aplicar la migración `011_replace_cronix_stats.sql` en la base de datos de destino antes de ejecutar la nueva ingesta o habilitar el envío externo. Aplicar la migración no habilita el envío.
+
+La ingesta prepara todos los embeddings antes de reemplazar los documentos de Cronix e invalidar solo las respuestas en caché que citan esa fuente, en una sola transacción. Si falla la preparación o el reemplazo, la ingesta termina con error y conserva los documentos y la caché anteriores. La transacción no incluye la actualización previa del archivo en Git.
 
 **Flujo:**
 
