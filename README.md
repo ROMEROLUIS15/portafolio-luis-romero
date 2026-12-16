@@ -480,6 +480,8 @@ Cuando está habilitado el envío externo de eventos, un nuevo commit en el repo
 
 **Requisito previo:** aplicar la migración `011_replace_cronix_stats.sql` en la base de datos de destino antes de ejecutar la nueva ingesta o habilitar el envío externo. Aplicar la migración no habilita el envío.
 
+El workflow falla antes de actualizar `cronix-stats.json` si falta cualquiera de los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY` o `SUPABASE_SERVICE_ROLE_KEY`. La anotación de error no muestra sus valores.
+
 La ingesta prepara todos los embeddings antes de reemplazar los documentos de Cronix e invalidar solo las respuestas en caché que citan esa fuente, en una sola transacción. Si falla la preparación o el reemplazo, la ingesta termina con error y conserva los documentos y la caché anteriores. La transacción no incluye la actualización previa del archivo en Git.
 
 **Flujo:**
@@ -493,10 +495,11 @@ Cronix repo — nuevo commit
        ▼
   portafolio — workflow update-cronix-stats.yml
        │
+       ├─ Valida que estén configurados los secretos de Supabase
        ├─ Rebuild cronix-stats.json con nuevas métricas
        ├─ Mantiene últimas 9 entradas del changelog
        ├─ git commit + push [skip ci]
-       └─ Re-ingesta cronix-stats.json en pgvector y limpia citas previas en chat_cache (si existen secrets SUPABASE_*)
+       └─ Re-ingesta cronix-stats.json en pgvector y limpia citas previas en chat_cache
 ```
 
 **Para configurar en el repo de Cronix:**
