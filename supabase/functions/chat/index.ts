@@ -20,16 +20,21 @@ import {
   buildAllowedOrigins,
   buildCorsHeaders,
   cacheKey,
+  checkRateLimitWithRpc,
   buildProviders,
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
   normalizeLang,
+  resolveEmbedding,
   retrieveHybridChunks,
   sha256hex,
+  shouldCacheAnswer,
   shouldUseFallback,
   type ChunkResult,
   type Lang,
+  type LlmAttempt,
+  type LocalAiSession,
 } from './lib.ts';
 import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
 
@@ -109,56 +114,31 @@ function jsonResponse(
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 
 async function checkRateLimit(ip: string): Promise<RateLimitResult> {
-  const now = new Date();
-
-  const { data, error } = await supabaseAdmin
-    .from('rate_limits')
-    .select('count, window_start')
-    .eq('ip', ip)
-    .maybeSingle();
-
-  if (error) {
-    // Fail open on DB error — don't block legitimate users
-    console.warn('[chat] rate_limits query failed');
-    return { allowed: true };
-  }
-
-  if (!data) {
-    await supabaseAdmin
-      .from('rate_limits')
-      .insert({ ip, count: 1, window_start: now.toISOString() });
-    return { allowed: true };
-  }
-
-  const elapsedSeconds = (now.getTime() - new Date(data.window_start).getTime()) / 1000;
-
-  if (elapsedSeconds > RATE_LIMIT_WINDOW_S) {
-    // Window expired — reset atomically
-    await supabaseAdmin
-      .from('rate_limits')
-      .update({ count: 1, window_start: now.toISOString() })
-      .eq('ip', ip);
-    return { allowed: true };
-  }
-
-  if (data.count >= RATE_LIMIT_MAX) {
-    return {
-      allowed:    false,
-      retryAfter: Math.ceil(RATE_LIMIT_WINDOW_S - elapsedSeconds),
-    };
-  }
-
-  await supabaseAdmin
-    .from('rate_limits')
-    .update({ count: data.count + 1 })
-    .eq('ip', ip);
-
-  return { allowed: true };
+  return await checkRateLimitWithRpc(
+    (fn, params) => supabaseAdmin.rpc(fn, params),
+    ip,
+    { max: RATE_LIMIT_MAX, windowSeconds: RATE_LIMIT_WINDOW_S },
+  );
 }
 
 // ─── Embeddings ───────────────────────────────────────────────────────────────
 
-async function generateEmbedding(text: string): Promise<number[]> {
+let localAiSession: LocalAiSession | null | undefined;
+
+function getLocalAiSession(): LocalAiSession | null {
+  if (localAiSession !== undefined) return localAiSession;
+  try {
+    const AiSession = (globalThis as {
+      Supabase?: { ai?: { Session?: new (model: string) => LocalAiSession } };
+    }).Supabase?.ai?.Session;
+    localAiSession = typeof AiSession === 'function' ? new AiSession('gte-small') : null;
+  } catch {
+    localAiSession = null;
+  }
+  return localAiSession;
+}
+
+async function generateEmbeddingViaHttp(text: string): Promise<number[]> {
   const response = await fetch(`${ENV.supabaseUrl}/functions/v1/embed`, {
     method: 'POST',
     headers: {
@@ -174,6 +154,13 @@ async function generateEmbedding(text: string): Promise<number[]> {
 
   const data = await response.json();
   return data.embedding as number[];
+}
+
+async function generateEmbedding(text: string): Promise<number[]> {
+  return await resolveEmbedding(text, {
+    getSession:   getLocalAiSession,
+    httpFallback: generateEmbeddingViaHttp,
+  });
 }
 
 // ─── Hybrid search (pgvector + FTS + RRF) ────────────────────────────────────
@@ -193,6 +180,10 @@ async function logRequest(opts: {
   message:         string;
   chunksRetrieved: number;
   responseTimeMs:  number;
+  outcome:         string;
+  provider:        string | null;
+  model:           string | null;
+  citedCount:      number | null;
 }): Promise<void> {
   const { error } = await supabaseAdmin.from('chat_logs').insert({
     session_token:    opts.sessionToken,
@@ -200,6 +191,10 @@ async function logRequest(opts: {
     message_hash:     await sha256hex(opts.message),
     chunks_retrieved: opts.chunksRetrieved,
     response_time_ms: opts.responseTimeMs,
+    outcome:          opts.outcome,
+    provider:         opts.provider,
+    model:            opts.model,
+    cited_count:      opts.citedCount,
   });
 
   if (error) {
@@ -253,10 +248,19 @@ async function runRagPipeline(
   startTime: number,
   corsHeaders: Record<string, string>
 ): Promise<Response> {
+  let lastAttempt: LlmAttempt | null = null;
   const finish = (result: ChatResponse, event: Omit<Parameters<typeof emitChatTelemetry>[0], 'elapsedMs'>) => {
     const elapsedMs = Date.now() - startTime;
-    void logRequest({ sessionToken, lang, message, responseTimeMs: elapsedMs,
+    void logRequest({
+      sessionToken,
+      lang,
+      message,
+      responseTimeMs:  elapsedMs,
       chunksRetrieved: event.outcome === 'no_evidence' ? 0 : event.retrievedCount,
+      outcome:         event.outcome,
+      provider:        lastAttempt?.provider ?? null,
+      model:           lastAttempt?.model ?? null,
+      citedCount:      event.citedCount,
     }).catch(() => {});
     emitChatTelemetry({ ...event, elapsedMs });
     return jsonResponse({ answer: result.answer, sources: result.sources }, 200, corsHeaders);
@@ -278,9 +282,8 @@ async function runRagPipeline(
     throw err;
   }
 
-  // Below threshold — return fallback without invoking the LLM
+  // Below threshold — return fallback without invoking the LLM or poisoning cache
   if (shouldUseFallback(chunks)) {
-    void writeCache(key, lang, FALLBACK[lang], []).catch(() => {});
     return finish({ answer: FALLBACK[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
       retrievedCount: chunks.length, citedCount: 0 });
   }
@@ -288,9 +291,15 @@ async function runRagPipeline(
   const generation = { route: 'generation', cache: 'miss', retrievedCount: chunks.length } as const;
   try {
     const result = await generateStructuredChatAnswer(message, chunks, lang, {
-      providers: LLM_PROVIDERS, observeAttempt: event => emitChatModelAttempt(event),
+      providers: LLM_PROVIDERS,
+      observeAttempt: event => {
+        lastAttempt = event;
+        emitChatModelAttempt(event);
+      },
     });
-    void writeCache(key, lang, result.answer, result.sources).catch(() => {});
+    if (shouldCacheAnswer(result.outcome, result.sources)) {
+      void writeCache(key, lang, result.answer, result.sources).catch(() => {});
+    }
     return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount });
   } catch (err) {
     if (err instanceof GroqRateLimitError) {

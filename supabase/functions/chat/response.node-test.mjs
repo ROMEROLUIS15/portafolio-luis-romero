@@ -92,6 +92,11 @@ test('all unsuccessful structured attempts stay classified and bounded', async (
     [{ ...answered, answer: ' ' }, 'invalid_output'],
     [{ ...answered, answer: 'I cannot answer that from available facts.' }, 'invalid_output'],
     [{ ...answered, answer: 'No dispongo de ese dato.' }, 'invalid_output'],
+    [{ ...answered, answer: 'No tengo ese detalle a la mano.' }, 'invalid_output'],
+    [{ ...answered, answer: 'No tengo suficiente contexto para responder eso.' }, 'invalid_output'],
+    [{ ...answered, answer: 'Solo puedo ayudar con información sobre Luis Romero.' }, 'invalid_output'],
+    [{ ...answered, answer: "I don't have enough context to answer that." }, 'invalid_output'],
+    [{ ...answered, answer: 'I can only help with information about Luis Romero.' }, 'invalid_output'],
   ];
   for (const [response, outcome] of invalid) {
     let calls = 0;
@@ -151,6 +156,14 @@ test('production console telemetry selects bounded fields and ignores writer err
   let unknownLogged = false;
   emitChatModelAttempt({ provider: 'groq', model: 'PRIVATE', outcome: 'answered' }, () => { unknownLogged = true; });
   assert.equal(unknownLogged, false);
+});
+
+test('unwrapJsonFence parses markdown-fenced JSON from non-strict fallback models', async () => {
+  const fenced = '```json\n' + JSON.stringify(answered) + '\n```';
+  const result = await run(async () => modelResponse(fenced));
+  assert.equal(result.outcome, 'answered');
+  assert.equal(result.answer, 'Cronix has handled more than 250 appointments.');
+  assert.deepEqual(result.sources, ['cronix-stats.json']);
 });
 
 test('chat cache bypasses v42 answers and still shares normalized equivalents', async () => {
