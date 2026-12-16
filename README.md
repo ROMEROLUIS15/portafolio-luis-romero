@@ -269,6 +269,7 @@ respuesta que no sea 200, para que un proyecto pausado se note.
 npm test          # widget
 npm run test:edge # edge function (unitarios)
 npm run test:db   # pgTAP — requiere `supabase start` (Docker)
+npm run test:smoke:local # smoke y línea base locales con dependencias simuladas
 npm run test:e2e  # e2e — usa SUPABASE_URL del entorno
 npm run test:all  # los tres primeros
 ```
@@ -441,6 +442,32 @@ La suite cubre las cuatro tablas (`documents`, `chat_logs`, `chat_cache` y
 
 > Un `SELECT` bajo RLS deny-all **no lanza excepción**: devuelve cero filas. Los
 > tests lo afirman así, contando filas en vez de esperar un error.
+
+### Smoke y línea base locales
+
+```bash
+npm run test:smoke:local
+```
+
+Usa las dependencias ya presentes en la caché de Deno. No lee variables de
+entorno ni archivos `.env`, y no permite conexiones de red. Ejecuta el handler
+real de Chat con objetos `Request` y `Response` en el mismo proceso; Supabase y
+el proveedor del modelo son simulados. El costo externo del proveedor es $0.
+
+Comprueba la fuente de Cronix, el perfil en español e inglés, una pregunta
+repetida y una abstención sin fuentes. Verifica el idioma del HTML y la inclusión
+del script del widget en `/` y `/spanish/`; no ejecuta el widget en un navegador.
+Un hit requiere telemetría `cache_hit` y ninguna llamada a embeddings,
+recuperación ni modelo. Un miss se comprueba mediante las llamadas simuladas
+esperadas, no por la duración de la respuesta.
+
+La salida JSON informa estado de caché, respuesta y fuentes del smoke; además
+registra p50 y p95 en milisegundos para 20 consultas seriales sin caché y 20
+repeticiones equivalentes con caché caliente. El tiempo de cliente mide la
+invocación y lectura de la respuesta en el mismo proceso; el tiempo de servidor
+viene de la telemetría del handler. El proveedor y el modelo se identifican como
+parte de la simulación. Estos tiempos no son comparables con producción ni
+representan capacidad de carga.
 
 ### E2E (Deno test contra el proyecto desplegado)
 

@@ -10,6 +10,7 @@
     "test:watch": "vitest",
     "test:edge": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/chat.test.ts scripts/ingest.test.ts",
     "test:db": "supabase test db",
+    "test:smoke:local": "deno test --cached-only --no-prompt --deny-net --deny-env --allow-read=index.html,spanish/index.html --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts",
     "test:e2e": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/e2e.test.ts",
     "test:all": "npm run test && npm run test:edge && npm run test:db",
     "ingest": "deno run --env-file=.env --allow-read --allow-net --allow-env scripts/ingest.ts",
