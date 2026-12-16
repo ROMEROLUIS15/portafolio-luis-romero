@@ -4,6 +4,7 @@ import {
   SKILLS_MAX_CHARS,
   chunkCronixStats,
   chunkMarkdown,
+  parseIngestSourceFilter,
 } from './ingest-content.ts';
 import { seedProfile } from './seed-profile.ts';
 
@@ -142,4 +143,11 @@ Deno.test('seedProfile — confirms cleanup only after successful replacement', 
     console.log = originalLog;
   }
   assertEquals(messages.slice(-2), [cleared, '[seed] ✓ Inserted 2 profile overview rows.']);
+});
+
+Deno.test('parseIngestSourceFilter — parses --source flags cleanly', () => {
+  assertEquals(parseIngestSourceFilter([]), null);
+  assertEquals(parseIngestSourceFilter(['--source=cronix-stats.json']), 'cronix-stats.json');
+  assertEquals(parseIngestSourceFilter(['--source', 'cronix-stats.json']), 'cronix-stats.json');
+  assertEquals(parseIngestSourceFilter(['--source=']), null);
 });

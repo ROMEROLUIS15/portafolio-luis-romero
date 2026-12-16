@@ -13,10 +13,16 @@
  * Requirements: 2.1, 2.2, 2.3, 2.4
  */
 
-import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens } from './ingest-content.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  chunkCronixStats,
+  chunkMarkdown,
+  chunkText,
+  estimateTokens,
+  parseIngestSourceFilter,
+} from './ingest-content.ts';
 
-export { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens };
+export { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens, parseIngestSourceFilter };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -181,7 +187,28 @@ async function ingestChunks(
     console.log(`[ingest] ✓ ${source}: ${ingested}/${chunks.length} chunks ingested`);
   }
 
+  if (ingested > 0 && errors === 0) {
+    await invalidateCacheForSource(source);
+  }
+
   return { ingested, errors };
+}
+
+/**
+ * Clears cached answers that cited the refreshed source so visitors immediately
+ * receive updated stats/facts instead of waiting up to CACHE_TTL_DAYS.
+ */
+async function invalidateCacheForSource(source: string): Promise<void> {
+  const { error } = await supabase
+    .from('chat_cache')
+    .delete()
+    .contains('sources', [source]);
+
+  if (error) {
+    console.warn(`[ingest] Failed to clear chat_cache entries for "${source}": ${error.message}`);
+    return;
+  }
+  console.log(`[ingest] Cleared cached answers citing "${source}"`);
 }
 
 // ─── Source processors ────────────────────────────────────────────────────────
@@ -246,9 +273,23 @@ function sleep(ms: number): Promise<void> {
 // ─── Main (only runs when executed directly, not when imported) ───────────────
 
 async function main(): Promise<void> {
-  console.log('[ingest] Starting portfolio knowledge base ingestion...\n');
+  const sourceFilter = parseIngestSourceFilter(Deno.args);
+  const selected = sourceFilter
+    ? SOURCES.filter((src) => (src.path.split('/').pop() ?? src.path) === sourceFilter || src.path === sourceFilter)
+    : SOURCES;
 
-  for (const src of SOURCES) {
+  if (selected.length === 0) {
+    console.error(`[ingest] Unknown --source filter: "${sourceFilter}"`);
+    Deno.exit(1);
+  }
+
+  console.log(
+    sourceFilter
+      ? `[ingest] Starting filtered ingestion for "${sourceFilter}"...\n`
+      : '[ingest] Starting portfolio knowledge base ingestion...\n',
+  );
+
+  for (const src of selected) {
     if (src.type === 'markdown') {
       await processMarkdown(src.path, src.lang);
     } else {

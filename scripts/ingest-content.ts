@@ -215,3 +215,22 @@ export function chunkCronixStats(stats: Record<string, unknown>): string[] {
 
   return chunkText(lines.join('\n'));
 }
+
+/**
+ * Extracts an optional `--source=<name>` or `--source <name>` CLI filter so
+ * automation can re-ingest a single source (such as `cronix-stats.json`).
+ */
+export function parseIngestSourceFilter(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('--source=')) {
+      const value = arg.slice('--source='.length).trim();
+      return value || null;
+    }
+    if (arg === '--source' && i + 1 < args.length) {
+      const value = args[i + 1].trim();
+      return value || null;
+    }
+  }
+  return null;
+}
