@@ -6,6 +6,7 @@ import {
   chunkMarkdown,
   parseIngestSourceFilter,
 } from './ingest-content.ts';
+import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
 
 Deno.test('chunkMarkdown — preserves bullet boundaries and metadata lines without mid-sentence cuts', () => {
@@ -150,4 +151,114 @@ Deno.test('parseIngestSourceFilter — parses --source flags cleanly', () => {
   assertEquals(parseIngestSourceFilter(['--source=cronix-stats.json']), 'cronix-stats.json');
   assertEquals(parseIngestSourceFilter(['--source', 'cronix-stats.json']), 'cronix-stats.json');
   assertEquals(parseIngestSourceFilter(['--source=']), null);
+});
+
+const cronixFixture = JSON.stringify({ notes: 'metric '.repeat(500) });
+const cronixEmbedding = Array<number>(384).fill(1);
+
+Deno.test('ingestCronixStats — replaces all chunks in order after computing every embedding', async () => {
+  const chunks = chunkCronixStats(JSON.parse(cronixFixture));
+  assert(chunks.length > 1);
+  const embedded: string[] = [];
+  let calls = 0;
+
+  await ingestCronixStats(
+    './cronix-stats.json',
+    (content) => {
+      embedded.push(content);
+      return Promise.resolve(cronixEmbedding);
+    },
+    (name, args) => {
+      calls++;
+      assertEquals(embedded, chunks);
+      assertEquals(name, 'replace_cronix_stats');
+      assertEquals(args, { chunks: chunks.map((content) => ({ content, embedding: cronixEmbedding })) });
+      return Promise.resolve({ error: null });
+    },
+    (path) => {
+      assertEquals(path, './cronix-stats.json');
+      return Promise.resolve(cronixFixture);
+    },
+  );
+  assertEquals(calls, 1);
+});
+
+for (const [raw, description, expected] of [
+  [null, 'missing file', 'file unavailable'],
+  ['{', 'invalid JSON', 'Failed to parse'],
+  ['[]', 'invalid source shape', 'Expected a JSON object'],
+  ['{"changelog":[]}', 'no chunks', 'No chunks'],
+] as const) {
+  Deno.test(`ingestCronixStats — ${description} aborts before embeddings or writes`, async () => {
+    let embeddings = 0;
+    let calls = 0;
+    await assertRejects(
+      () => ingestCronixStats(
+        './cronix-stats.json',
+        () => {
+          embeddings++;
+          return Promise.resolve(cronixEmbedding);
+        },
+        () => {
+          calls++;
+          return Promise.resolve({ error: null });
+        },
+        () => raw === null ? Promise.reject(new Error('file unavailable')) : Promise.resolve(raw),
+      ),
+      Error,
+      expected,
+    );
+    assertEquals(embeddings, 0);
+    assertEquals(calls, 0);
+  });
+}
+
+for (const [description, secondEmbedding, expected] of [
+  ['a failed', () => Promise.reject(new Error('Embedding failed')), 'Embedding failed'],
+  ['an invalid', () => Promise.resolve([1]), 'Invalid embedding'],
+] as const) {
+  Deno.test(`ingestCronixStats — ${description} second embedding leaves the source untouched`, async () => {
+    let attempts = 0;
+    let calls = 0;
+    await assertRejects(
+      () => ingestCronixStats(
+        './cronix-stats.json',
+        () => attempts++ === 0 ? Promise.resolve(cronixEmbedding) : secondEmbedding(),
+        () => {
+          calls++;
+          return Promise.resolve({ error: null });
+        },
+        () => Promise.resolve(cronixFixture),
+      ),
+      Error,
+      expected,
+    );
+    assertEquals(attempts, 2);
+    assertEquals(calls, 0);
+  });
+}
+
+Deno.test('ingestCronixStats — propagates an RPC failure without logging success', async () => {
+  const messages: unknown[] = [];
+  const originalLog = console.log;
+  let calls = 0;
+  console.log = (message: unknown) => { messages.push(message); };
+  try {
+    await assertRejects(() => ingestCronixStats(
+      './cronix-stats.json',
+      () => Promise.resolve(cronixEmbedding),
+      () => {
+        calls++;
+        return Promise.resolve({ error: { message: 'database unavailable' } });
+      },
+      () => Promise.resolve('{"appointments_total":3}'),
+    ), Error, 'database unavailable');
+  } finally {
+    console.log = originalLog;
+  }
+  assertEquals(calls, 1);
+  assertEquals(messages, [
+    '\n[ingest] Processing: ./cronix-stats.json',
+    '[ingest] Created 1 chunks from "cronix-stats.json"',
+  ]);
 });

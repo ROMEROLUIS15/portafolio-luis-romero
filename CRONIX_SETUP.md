@@ -19,6 +19,16 @@ push to Cronix main
 
 ---
 
+## Prerequisite — Apply migration 011
+
+Apply `011_replace_cronix_stats.sql` to the target Supabase database before running the new
+ingestion script or enabling external dispatch. Applying the migration does not enable dispatch.
+
+The script prepares all Cronix embeddings before replacing the indexed documents and
+invalidating cached answers that cite them in one transaction. If preparation or the
+replacement fails, ingestion exits with an error and leaves the previous indexed documents
+and cache intact. This transaction does not include the workflow’s earlier Git update.
+
 ## Step 1 — Create a Personal Access Token (PAT)
 
 1. Go to GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens
