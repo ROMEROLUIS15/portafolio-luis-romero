@@ -9,11 +9,16 @@
   "edge_functions": 9,
   "anti_hallucination_layers": 6,
   "anti_hallucination_mechanisms": 13,
-  "ci_checks": 147,
-  "version": "0.1.0",
-  "last_updated": "2026-06-20T21:13:01Z",
+  "ci_checks": 138,
+  "version": "1.0.0",
+  "last_updated": "2026-12-16T03:29:07Z",
   "last_commit_msg": "v0.1.0 — production release",
   "changelog": [
+    {
+      "date": "2026-12-16",
+      "type": "feat",
+      "msg": "v0.1.0 — production release"
+    },
     {
       "date": "2026-06-20",
       "type": "feat",
