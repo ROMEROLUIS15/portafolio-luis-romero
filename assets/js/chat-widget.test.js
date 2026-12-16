@@ -430,11 +430,11 @@ const getContactBtns = () =>
   document.querySelectorAll('.cw-msg--assistant .cw-contact-btn');
 
 /** Drives a full send and resolves once the mocked answer has been rendered. */
-async function sendAndRender(answer, { lang = 'en', ok = true, waitMs = 80 } = {}) {
+async function sendAndRender(answer, { lang = 'en', ok = true, sources = [], waitMs = 80 } = {}) {
   loadWidget(lang);
   vi.spyOn(global, 'fetch').mockResolvedValue({
     ok, status: ok ? 200 : 500,
-    json: () => Promise.resolve({ answer, sources: [] }),
+    json: () => Promise.resolve({ answer, sources }),
   });
 
   clickBubble();
@@ -538,4 +538,38 @@ describe('Chat Widget — contact shortcuts', () => {
       { numRuns: 25 }
     );
   }, 30000);
+});
+
+describe('Chat Widget — verified source chips', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('renders deduplicated localized source chips under real answers in EN and ES', async () => {
+    await sendAndRender('Cronix handled 251 appointments.', {
+      lang:    'en',
+      sources: ['LuisRomero_CV_ATS_EN.md', 'cronix-stats.json', 'LuisRomero_CV_ATS_ES.md'],
+    });
+
+    const enChips = Array.from(document.querySelectorAll('.cw-msg-sources .cw-source-chip'))
+      .map(el => el.textContent);
+    expect(enChips).toEqual(['Resume', 'Cronix Metrics']);
+
+    vi.restoreAllMocks();
+    await sendAndRender('Luis trabaja de forma remota.', {
+      lang:    'es',
+      sources: ['profile-overview', 'profile-availability', 'custom-doc'],
+    });
+
+    const esChips = Array.from(document.querySelectorAll('.cw-msg-sources .cw-source-chip'));
+    expect(esChips.map(el => el.textContent)).toEqual(['Perfil profesional', 'Disponibilidad', 'custom-doc']);
+    expect(esChips[0].getAttribute('data-source')).toBe('profile-overview');
+  });
+
+  it('omits source chips when sources is empty or on errors', async () => {
+    await sendAndRender('No tengo suficiente contexto para responder eso.', { lang: 'es', sources: [] });
+    expect(document.querySelector('.cw-msg-sources')).toBeNull();
+
+    vi.restoreAllMocks();
+    await sendAndRender('irrelevant', { ok: false, sources: ['cronix-stats.json'], waitMs: 3600 });
+    expect(document.querySelector('.cw-msg-sources')).toBeNull();
+  });
 });

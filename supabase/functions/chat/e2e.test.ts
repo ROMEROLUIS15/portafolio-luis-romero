@@ -255,8 +255,8 @@ interface GroundingCase {
   mustMatch?:    RegExp;
   /** And must never contain this — usually the superseded value. */
   mustNotMatch?: RegExp;
-  /** The public answer has to cite this source. */
-  requiredSource?: string;
+  /** The public answer has to cite this source (or at least one from the list). */
+  requiredSource?: string | readonly string[];
 }
 
 // Allow thousands separators (including narrow no-break spaces) and a lower
@@ -267,16 +267,18 @@ const CRONIX_STATS_SOURCE = 'cronix-stats.json';
 
 const GROUNDING: GroundingCase[] = [
   {
-    name:       'current employer (en)',
-    ask:        'Where does Luis work right now?',
-    lang:       'en',
-    mustMatch:  /complexity/i,
+    name:           'current employer (en)',
+    ask:            'Where does Luis work right now?',
+    lang:           'en',
+    mustMatch:      /complexity/i,
+    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_EN.md', 'profile-overview'],
   },
   {
-    name:       'current employer (es)',
-    ask:        'En que empresa trabaja Luis actualmente?',
-    lang:       'es',
-    mustMatch:  /complexity/i,
+    name:           'current employer (es)',
+    ask:            'En que empresa trabaja Luis actualmente?',
+    lang:           'es',
+    mustMatch:      /complexity/i,
+    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_ES.md', 'profile-overview'],
   },
   {
     name:         'linkedin url is the current one',
@@ -320,10 +322,11 @@ const GROUNDING: GroundingCase[] = [
     mustNotMatch: /\+?\s?57[\s-]?324/,
   },
   {
-    name:       'knows the newest client project',
-    ask:        'Que hizo Luis para Motosmax Cordialidad?',
-    lang:       'es',
-    mustMatch:  /taller|moto|whatsapp/i,
+    name:           'knows the newest client project',
+    ask:            'Que hizo Luis para Motosmax Cordialidad?',
+    lang:           'es',
+    mustMatch:      /taller|moto|whatsapp/i,
+    requiredSource: ['LuisRomero_CV_ATS_ES.md', 'profile-overview'],
   },
   {
     name:       'knows the Complexity technical challenge',
@@ -361,10 +364,11 @@ const GROUNDING: GroundingCase[] = [
     mustMatch:  /pipecat|deepgram/i,
   },
   {
-    name:       'knows the IBIME promotion',
-    ask:        'What was Luis role at IBIME Connect?',
-    lang:       'en',
-    mustMatch:  /lead/i,
+    name:           'knows the IBIME promotion',
+    ask:            'What was Luis role at IBIME Connect?',
+    lang:           'en',
+    mustMatch:      /lead/i,
+    requiredSource: ['LuisRomero_CV_ATS_EN.md', 'profile-overview'],
   },
   {
     // Found by the judge, not by these assertions: the agent knew *where* he
@@ -372,10 +376,19 @@ const GROUNDING: GroundingCase[] = [
     // profile-availability chunk scores so high on employment questions that it
     // pushed the CV's EXPERIENCE chunk out of the top 6 entirely. The date now
     // lives in that winning chunk too.
-    name:       'knows when he joined Complexity',
-    ask:        'Since when has Luis been working at Complexity?',
-    lang:       'en',
-    mustMatch:  /july\s*2026|07\/2026|2026/i,
+    name:           'knows when he joined Complexity',
+    ask:            'Since when has Luis been working at Complexity?',
+    lang:           'en',
+    mustMatch:      /july\s*2026|07\/2026|2026/i,
+    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_EN.md', 'profile-overview'],
+  },
+  {
+    name:           'knows full backend and AI skills without truncation',
+    ask:            'Que lenguajes y tecnologias usa Luis en backend e IA?',
+    lang:           'es',
+    mustMatch:      /typescript|python/i,
+    mustNotMatch:   /no tengo ese detalle|no tengo esa informaci[oó]n/i,
+    requiredSource: ['LuisRomero_CV_ATS_ES.md', 'profile-overview'],
   },
   // Visitors address the assistant as if it were Luis, and both halves of that
   // broke at once in production. "¿Dónde vives?" retrieved six chunks, none of
@@ -435,13 +448,22 @@ for (const c of GROUNDING) {
       assertNotMatch(answer, c.mustNotMatch, `stale value leaked into: ${answer}`);
     }
     if (c.requiredSource) {
+      const accepted = Array.isArray(c.requiredSource) ? c.requiredSource : [c.requiredSource];
       assert(
-        Array.isArray(body.sources) && body.sources.includes(c.requiredSource),
-        `answer must cite ${c.requiredSource}`
+        Array.isArray(body.sources) && body.sources.some((s: unknown) => typeof s === 'string' && accepted.includes(s)),
+        `answer must cite one of [${accepted.join(', ')}], got: ${JSON.stringify(body.sources)}`,
       );
     }
   });
 }
+
+Deno.test('e2e grounding — off-topic question abstains cleanly without sources', opts, async () => {
+  const { status, body } = await askChat(`Cual es la receta de pasta carbonara? (${nonce()})`, 'es');
+  const answer: string = body.answer ?? '';
+  assertEquals(status, 200);
+  assertEquals(body.sources, []);
+  assertMatch(answer, /suficiente contexto|solo.*luis|lueduar15@gmail\.com/i, `unexpected off-topic answer: ${answer}`);
+});
 
 // ─── Availability ─────────────────────────────────────────────────────────────
 // Luis is currently working at Complexity and is open to projects and offers,
@@ -454,6 +476,10 @@ Deno.test('e2e — states current work and openness to projects and offers (es)'
   assertMatch(answer, /complexity|trabaja/i, `must mention current work: ${answer}`);
   assertMatch(answer, /abierto|proyectos|ofertas/i, `must mention openness to projects and offers: ${answer}`);
   assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
+  assert(
+    Array.isArray(body.sources) && body.sources.length > 0,
+    `availability answer must cite verified sources, got: ${JSON.stringify(body.sources)}`,
+  );
 });
 
 Deno.test('e2e — states current work and openness to projects and offers (en)', opts, async () => {
@@ -463,6 +489,10 @@ Deno.test('e2e — states current work and openness to projects and offers (en)'
   assertMatch(answer, /complexity|work(?:ing)?|employed/i, `must mention current work: ${answer}`);
   assertMatch(answer, /open\s+to|projects|offers/i, `must mention openness to projects and offers: ${answer}`);
   assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
+  assert(
+    Array.isArray(body.sources) && body.sources.length > 0,
+    `availability answer must cite verified sources, got: ${JSON.stringify(body.sources)}`,
+  );
 });
 
 // ─── Language ─────────────────────────────────────────────────────────────────

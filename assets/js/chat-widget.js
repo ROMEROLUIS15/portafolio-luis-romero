@@ -73,6 +73,15 @@
       waAria:          'Message Luis on WhatsApp',
       mailLabel:       'Email',
       mailAria:        'Write to Luis by email',
+      sourcesAria:     'Verified sources',
+      sourceLabels: {
+        'LuisRomero_CV_ATS_EN.md': 'Resume',
+        'LuisRomero_CV_ATS_ES.md': 'Resume',
+        'cronix-stats.json':       'Cronix Metrics',
+        'profile-overview':        'Career Overview',
+        'profile-availability':    'Availability',
+        'profile-contact':         'Contact',
+      },
     },
     es: {
       headerName:      'Asistente IA de Luis',
@@ -94,6 +103,15 @@
       waAria:          'Escribir a Luis por WhatsApp',
       mailLabel:       'Correo',
       mailAria:        'Escribir a Luis por correo',
+      sourcesAria:     'Fuentes verificadas',
+      sourceLabels: {
+        'LuisRomero_CV_ATS_EN.md': 'Currículum',
+        'LuisRomero_CV_ATS_ES.md': 'Currículum',
+        'cronix-stats.json':       'Métricas de Cronix',
+        'profile-overview':        'Perfil profesional',
+        'profile-availability':    'Disponibilidad',
+        'profile-contact':         'Contacto',
+      },
     },
   });
 
@@ -435,6 +453,38 @@
     return row;
   }
 
+  function formatSourceLabel(source) {
+    const labels = t('sourceLabels');
+    return (labels && labels[source]) || source;
+  }
+
+  /**
+   * Renders discrete source chips under an assistant answer when the backend
+   * cited verified chunks. Raw filenames are mapped to clean labels in I18N.
+   * @param {string[]} sources
+   * @returns {HTMLElement|null}
+   */
+  function buildSourcesList(sources) {
+    if (!Array.isArray(sources) || sources.length === 0) return null;
+
+    const seen = new Set();
+    const list = el('div', { className: 'cw-msg-sources', 'aria-label': t('sourcesAria') });
+
+    for (const raw of sources) {
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      const label = formatSourceLabel(raw);
+      if (seen.has(label)) continue;
+      seen.add(label);
+      list.appendChild(el('span', {
+        className:     'cw-source-chip',
+        'data-source': raw,
+        textContent:   label,
+      }));
+    }
+
+    return list.childNodes.length > 0 ? list : null;
+  }
+
   function renderMessage(msg) {
     dom.typing?.remove();
     dom.typing = null;
@@ -444,20 +494,18 @@
       : msg.error         ? 'cw-msg--error'
       :                     'cw-msg--assistant';
 
-    // Only a real answer offers shortcuts: never the visitor's own message, and
-    // never an error, whose fallback copy also carries the email address.
-    const actions =
-      msg.role === 'assistant' && !msg.error ? buildContactActions(msg.content) : null;
+    // Only a real answer offers shortcuts or verified source chips: never the
+    // visitor's own message, and never an error (whose fallback copy carries email).
+    const isRealAnswer = msg.role === 'assistant' && !msg.error;
+    const actions      = isRealAnswer ? buildContactActions(msg.content) : null;
+    const sourcesList  = isRealAnswer ? buildSourcesList(msg.sources)    : null;
 
     const wrapper = el('div', { className: `cw-msg ${roleClass}` },
       el('div', { className: 'cw-msg-bubble', textContent: msg.content }),
       actions,
+      sourcesList,
       el('span', { className: 'cw-msg-time',   textContent: formatTime(msg.timestamp) })
     );
-
-    // Source filenames are intentionally not rendered — they read as raw
-    // document names (e.g. a CV PDF) and look out of place in a conversational
-    // assistant. Sources are still returned by the API for observability.
 
     dom.messages.appendChild(wrapper);
   }

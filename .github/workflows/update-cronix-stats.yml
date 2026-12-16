@@ -138,3 +138,21 @@ jobs:
           git add cronix-stats.json
           git diff --staged --quiet || git commit -m "chore: update cronix-stats.json [skip ci]"
           git push
+
+      - name: Set up Deno for knowledge sync
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Re-ingest cronix-stats.json and clear stale cache
+        env:
+          SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY:         ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "::notice::Skipping Supabase re-ingest — configure SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY secrets to sync pgvector and chat_cache automatically."
+            exit 0
+          fi
+          deno run --allow-read --allow-net --allow-env scripts/ingest.ts --source=cronix-stats.json
