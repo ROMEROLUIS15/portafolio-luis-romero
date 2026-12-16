@@ -491,7 +491,8 @@ Cronix repo — nuevo commit
        │
        ├─ Rebuild cronix-stats.json con nuevas métricas
        ├─ Mantiene últimas 9 entradas del changelog
-       └─ git commit + push [skip ci]
+       ├─ git commit + push [skip ci]
+       └─ Re-ingesta cronix-stats.json en pgvector y limpia citas previas en chat_cache (si existen secrets SUPABASE_*)
 ```
 
 **Para configurar en el repo de Cronix:**

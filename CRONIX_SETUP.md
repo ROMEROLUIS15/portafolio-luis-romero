@@ -10,8 +10,9 @@ so `cronix-stats.json` updates automatically on every push.
 ```
 push to Cronix main
   → GitHub Action in Cronix fires
-    → dispatches event to portafolio_lerh repo
+    → dispatches event to portafolio-luis-romero repo
       → GitHub Action in portfolio updates cronix-stats.json
+        → re-ingests cronix-stats.json to pgvector & clears stale chat_cache entries
         → Vercel redeploys portfolio
           → live stats visible on site
 ```
@@ -21,7 +22,7 @@ push to Cronix main
 ## Step 1 — Create a Personal Access Token (PAT)
 
 1. Go to GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens
-2. Create a token with access to **portafolio_lerh** repo only
+2. Create a token with access to **portafolio-luis-romero** repo only
 3. Permissions needed: **Contents → Read and Write**
 4. Copy the token value
 
@@ -71,7 +72,7 @@ jobs:
           curl -s -X POST \
             -H "Authorization: Bearer ${{ secrets.PORTFOLIO_PAT }}" \
             -H "Accept: application/vnd.github.v3+json" \
-            https://api.github.com/repos/ROMEROLUIS15/portafolio_lerh/dispatches \
+            https://api.github.com/repos/ROMEROLUIS15/portafolio-luis-romero/dispatches \
             -d '{
               "event_type": "cronix-stats-update",
               "client_payload": {
@@ -95,10 +96,10 @@ jobs:
 ## Step 4 — Verify the portfolio workflow
 
 The portfolio already has `.github/workflows/update-cronix-stats.yml`.
-It listens for the `cronix-stats-update` dispatch event and updates `cronix-stats.json`.
+It listens for the `cronix-stats-update` dispatch event, updates `cronix-stats.json`, and (when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets are configured) runs `scripts/ingest.ts --source=cronix-stats.json` to refresh pgvector and purge cached answers that cited `cronix-stats.json`.
 
 To test manually:
-1. Go to portafolio_lerh → Actions → "Update Cronix Stats"
+1. Go to portafolio-luis-romero → Actions → "Update Cronix Stats"
 2. Click "Run workflow"
 3. Fill in the values and run
 
