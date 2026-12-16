@@ -155,4 +155,4 @@ jobs:
             echo "::notice::Skipping Supabase re-ingest — configure SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY secrets to sync pgvector and chat_cache automatically."
             exit 0
           fi
-          deno run --allow-read --allow-net --allow-env scripts/ingest.ts --source=cronix-stats.json
+          deno run --config supabase/functions/deno.json --no-lock --allow-read --allow-net --allow-env scripts/ingest.ts --source=cronix-stats.json
