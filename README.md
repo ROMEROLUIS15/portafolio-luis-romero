@@ -81,13 +81,14 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ CORS validation    ← Origen permitido en ALLOWED_ORIGINS
   ├─ Session token      ← UUID v4 RFC 4122
   ├─ Message validation ← 1–1000 caracteres
-  ├─ Rate limiting      ← 10 req/min/IP via tabla rate_limits
-  ├─ Embedding          ← Supabase gte-small (384 dims, GRATIS)
+  ├─ Rate limiting      ← 10 req/min/IP vía RPC atómica check_rate_limit()
+  ├─ Embedding          ← Supabase gte-small en proceso (con fallback HTTP a embed)
   ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6 con el mejor candidato vectorial)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
-  ├─ LLM                ← Groq, con Cerebras como respaldo opcional
-  ├─ Log (async)        ← SHA-256 del mensaje, nunca texto plano
+  ├─ LLM                ← Groq, con Cerebras como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
+  ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (nunca abstenciones)
+  ├─ Log (async)        ← SHA-256 + outcome/provider/model/cited_count, sin PII
   └─ Response           ← { answer: string, sources: string[] }
 ```
 
@@ -171,8 +172,10 @@ portafolio_lerh/
 │   │   ├── 006_prioritize_cronix_stats.sql  # Estadísticas compartidas entre idiomas
 │   │   ├── 007_hybrid_search.sql       # Columna fts GIN + RPC match_documents_hybrid (RRF)
 │   │   ├── 008_preserve_hybrid_vector_candidate.sql  # Conserva el mejor candidato vectorial
-│   │   └── 009_replace_profile_overview.sql  # Reemplazo atómico de profile-overview
+│   │   ├── 009_replace_profile_overview.sql  # Reemplazo atómico de profile-overview
+│   │   └── 010_hardening_and_observability.sql  # Rate limit atómico, limpieza y telemetría chat_logs
 │   └── tests/
+│       ├── hardening_and_observability.test.sql  # pgTAP — rate limit atómico, limpieza y chat_logs
 │       ├── match_documents.test.sql    # pgTAP — prioridad por idioma y cronix-stats
 │       ├── match_documents_hybrid.test.sql  # pgTAP — búsqueda híbrida y RRF
 │       ├── replace_profile_overview.test.sql  # pgTAP — permisos y reversión del seed
@@ -335,9 +338,9 @@ test -n "$SUPABASE_SESSION_DB_URL" &&
 ```
 
 Si la variable ya está exportada, ejecute solo el bloque que empieza con `test`.
-Las migraciones de `001` a `009` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
-las tablas `rate_limits`, `chat_logs` y `chat_cache`, las reglas de RLS y las
-funciones `match_documents()` y `match_documents_hybrid()` (combinando similitud vectorial y texto completo vía RRF, manteniendo `cronix-stats.json` elegible en inglés y español).
+Las migraciones de `001` a `010` crean el almacén vectorial `documents` (con columna generada `fts` indexada en GIN),
+las tablas `rate_limits`, `chat_logs` (incluyendo `outcome`, `provider`, `model` y `cited_count`) y `chat_cache`, las reglas de RLS y las
+funciones `match_documents()`, `match_documents_hybrid()`, `replace_profile_overview()`, `check_rate_limit()` y `cleanup_expired_chat_state()`.
 
 La migración `008` conserva el mejor fragmento vectorial entre los seis resultados del chat si RRF lo deja fuera.
 El umbral sigue siendo `0.75`. El chat usa `match_documents` solo si la RPC híbrida no está disponible;

@@ -39,13 +39,16 @@ import {
   buildSystemPrompt,
   cacheKey,
   callGroqWithFallback,
+  checkRateLimitWithRpc,
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
   normalizeLang,
   normalizeMessage,
+  resolveEmbedding,
   retrieveHybridChunks,
   sha256hex,
+  shouldCacheAnswer,
   shouldUseFallback,
   stripMarkdown,
   stripMetaPrefix,
@@ -748,3 +751,68 @@ for (const error of [
     assertEquals(calls, ['match_documents_hybrid']);
   });
 }
+
+Deno.test('resolveEmbedding — uses local Edge Runtime session before HTTP fallback', async () => {
+  let httpCalls = 0;
+  const vec = await resolveEmbedding('hello world', {
+    getSession: () => ({
+      run: (input, opts) => {
+        assertEquals(input, 'hello world');
+        assertEquals(opts, { mean_pool: true, normalize: true });
+        return Promise.resolve([0.25, 0.75]);
+      },
+    }),
+    httpFallback: () => {
+      httpCalls++;
+      return Promise.resolve([0.99]);
+    },
+  });
+  assertEquals(vec, [0.25, 0.75]);
+  assertEquals(httpCalls, 0);
+});
+
+Deno.test('resolveEmbedding — falls back to HTTP when local session is unavailable or fails', async () => {
+  const fromMissing = await resolveEmbedding('test', {
+    getSession: () => null,
+    httpFallback: () => Promise.resolve([0.1, 0.2]),
+  });
+  assertEquals(fromMissing, [0.1, 0.2]);
+
+  const fromError = await resolveEmbedding('test', {
+    getSession: () => ({ run: () => Promise.reject(new Error('runtime OOM')) }),
+    httpFallback: () => Promise.resolve([0.3, 0.4]),
+  });
+  assertEquals(fromError, [0.3, 0.4]);
+});
+
+Deno.test('checkRateLimitWithRpc — parses allowed, blocked, and fail-open states', async () => {
+  const allowed = await checkRateLimitWithRpc(
+    (fn, params) => {
+      assertEquals(fn, 'check_rate_limit');
+      assertEquals(params, { p_ip: '203.0.113.5', p_max: 10, p_window_seconds: 60 });
+      return Promise.resolve({ data: [{ allowed: true, retry_after: 0, req_count: 1 }], error: null });
+    },
+    ' 203.0.113.5 ',
+  );
+  assertEquals(allowed, { allowed: true });
+
+  const blocked = await checkRateLimitWithRpc(
+    () => Promise.resolve({ data: [{ allowed: false, retry_after: 17, req_count: 11 }], error: null }),
+    '   ',
+  );
+  assertEquals(blocked, { allowed: false, retryAfter: 17 });
+
+  const failOpen = await checkRateLimitWithRpc(
+    () => Promise.resolve({ data: null, error: { code: '57014', message: 'timeout' } }),
+    '203.0.113.5',
+  );
+  assertEquals(failOpen, { allowed: true });
+});
+
+Deno.test('shouldCacheAnswer — caches only answered responses backed by sources', () => {
+  assertEquals(shouldCacheAnswer('answered', ['profile-overview']), true);
+  assertEquals(shouldCacheAnswer('answered', []), false);
+  assertEquals(shouldCacheAnswer('abstained', []), false);
+  assertEquals(shouldCacheAnswer('abstained', ['profile-overview']), false);
+  assertEquals(shouldCacheAnswer('no_evidence', []), false);
+});

@@ -128,13 +128,13 @@ Push to your repo. Vercel will auto-deploy. The chat widget will appear as a flo
 ```
 Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
-    → Validates origin, session token, message, rate limit
-    → embed Edge Function: generates gte-small embedding of message
+    → Validates origin, session token, message, atomic check_rate_limit RPC
+    → In-process gte-small embedding (HTTP fallback to embed Edge Function)
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
-    → Groq generates an answer from context chunks, with optional Cerebras fallback
-    → Logs SHA-256 hash to chat_logs (never plaintext)
+    → Groq generates an answer from context chunks, with optional Cerebras fallback (unwraps JSON fences and expanded false refusals)
+    → Caches only answered responses with sources; logs SHA-256 hash + outcome/provider/model/cited_count to chat_logs (never plaintext)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
 ```

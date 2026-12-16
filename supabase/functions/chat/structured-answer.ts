@@ -23,9 +23,24 @@ Devolvé únicamente un objeto JSON con status, answer y sourceIds. Para una res
 
 const EXPLICIT_REFUSALS = [
   /^(?:No dispongo de ese dato|I don['’]t have that detail on hand)(?:[.!?]|$)/i,
+  /^(?:No tengo (?:ese detalle(?: a la mano)?|esa información|suficiente (?:información|contexto)(?: para responder(?: a)?(?: eso)?)?))(?:[.!?](?:\s|$)|$)/i,
+  /^(?:No cuento con (?:esa información|ese dato|suficiente (?:información|contexto)(?: para responder(?: a)?(?: eso)?)?))(?:[.!?](?:\s|$)|$)/i,
+  /^(?:Solo puedo ayudar con información sobre Luis(?: Romero)?(?: y su trabajo)?|Solo hablo sobre Luis(?: Romero)?)(?:[.,!?](?:\s|$)|$)/i,
+  /^I don['’]t have (?:that information|enough (?:information|context)(?: to answer (?:that|this))?)(?:[.!?](?:\s|$)|$)/i,
+  /^I (?:can only|only) (?:help|talk|answer)(?: with| about)? (?:information about )?Luis(?: Romero)?(?: and his work)?(?:[.,!?](?:\s|$)|$)/i,
   /^I (?:cannot|can['’]t) answer(?: (?:that|this))?(?: from (?:the )?available (?:facts|information))?(?:[.!?]|$)/i,
   /^No puedo responder(?: (?:a )?(?:eso|(?:esta|esa) pregunta))?(?: con (?:los (?:datos|hechos) disponibles|la información disponible))?(?:[.!?]|$)/i,
 ];
+
+/**
+ * Unwraps an outer markdown JSON code fence (common on non-strict models such
+ * as Cerebras llama-3.3-70b) without accepting surrounding free-form prose.
+ */
+export function unwrapJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+  return match ? match[1].trim() : trimmed;
+}
 
 interface StructuredChatAnswer {
   outcome: 'answered' | 'abstained';
@@ -37,7 +52,7 @@ interface StructuredChatAnswer {
 function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang): StructuredChatAnswer {
   let value: unknown;
   try {
-    value = JSON.parse(raw);
+    value = JSON.parse(unwrapJsonFence(raw));
   } catch {
     throw new InvalidLlmResponseError('invalid_output');
   }

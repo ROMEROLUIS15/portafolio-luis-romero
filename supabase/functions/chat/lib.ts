@@ -686,3 +686,85 @@ export async function retrieveHybridChunks(
   if (legacy.error) throw new Error('match_documents RPC error');
   return (legacy.data ?? []) as ChunkResult[];
 }
+
+// ─── Embeddings, rate limiting & caching helpers ──────────────────────────────
+
+export interface LocalAiSession {
+  run(
+    input: string,
+    opts: { mean_pool: boolean; normalize: boolean },
+  ): Promise<number[]>;
+}
+
+/**
+ * Generates an embedding in-process when Edge Runtime's built-in gte-small
+ * session is available, falling back to the standalone embed endpoint on error.
+ */
+export async function resolveEmbedding(
+  text: string,
+  opts: {
+    getSession?: () => LocalAiSession | null;
+    httpFallback: (input: string) => Promise<number[]>;
+  },
+): Promise<number[]> {
+  try {
+    const session = opts.getSession?.() ?? null;
+    if (session) {
+      const vec = await session.run(text, { mean_pool: true, normalize: true });
+      if (Array.isArray(vec) && vec.length > 0) return vec;
+    }
+  } catch (err) {
+    console.warn('[chat] local embedding failed, falling back to embed function:', (err as Error).message);
+  }
+  return await opts.httpFallback(text);
+}
+
+/**
+ * Evaluates the sliding-window rate limit atomically via Postgres RPC.
+ * Fails open on database errors so visitors are not locked out by transient DB issues.
+ */
+export async function checkRateLimitWithRpc(
+  rpc: RpcInvoker,
+  ip: string,
+  opts: { max?: number; windowSeconds?: number } = {},
+): Promise<{ allowed: boolean; retryAfter?: number }> {
+  const max = opts.max ?? RATE_LIMIT_MAX;
+  const windowSeconds = opts.windowSeconds ?? RATE_LIMIT_WINDOW_S;
+  const cleanIp = ip.trim() || 'unknown';
+
+  const { data, error } = await rpc('check_rate_limit', {
+    p_ip:             cleanIp,
+    p_max:            max,
+    p_window_seconds: windowSeconds,
+  });
+
+  if (error) {
+    console.warn('[chat] check_rate_limit RPC failed');
+    return { allowed: true };
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { allowed?: boolean; retry_after?: number }
+    | null
+    | undefined;
+
+  if (!row || typeof row.allowed !== 'boolean') {
+    console.warn('[chat] check_rate_limit returned unexpected payload');
+    return { allowed: true };
+  }
+
+  return row.allowed
+    ? { allowed: true }
+    : { allowed: false, retryAfter: Math.max(1, Number(row.retry_after ?? windowSeconds)) };
+}
+
+/**
+ * Only cache answers grounded in cited sources; never persist abstentions or
+ * no-evidence fallbacks for 7 days.
+ */
+export function shouldCacheAnswer(
+  outcome: 'answered' | 'abstained' | 'no_evidence',
+  sources: readonly string[],
+): boolean {
+  return outcome === 'answered' && sources.length > 0;
+}
