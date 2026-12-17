@@ -16,13 +16,13 @@ VALUES
   ('old Cronix stats', array_fill(1::real, ARRAY[384])::vector(384), '{"source":"cronix-stats.json","lang":"en"}'),
   ('unrelated document', array_fill(1::real, ARRAY[384])::vector(384), '{"source":"pgtap-cronix-unrelated"}');
 
-INSERT INTO public.chat_cache (cache_key, lang, answer, sources)
+INSERT INTO public.chat_cache (cache_key, lang, answer, sources, cronix_generation)
 VALUES
-  ('pgtap-cronix-only', 'en', 'old stats answer', '["cronix-stats.json"]'),
-  ('pgtap-cronix-mixed', 'es', 'old mixed answer', '["profile-overview", "cronix-stats.json"]'),
-  ('pgtap-cronix-other', 'en', 'unrelated answer', '["profile-overview"]'),
-  ('pgtap-cronix-empty', 'en', 'answer without sources', '[]'),
-  ('pgtap-cronix-similar', 'en', 'answer citing a different source', '["old-cronix-stats.json"]');
+  ('pgtap-cronix-only', 'en', 'old stats answer', '["cronix-stats.json"]', public.get_cronix_cache_generation()),
+  ('pgtap-cronix-mixed', 'es', 'old mixed answer', '["profile-overview", "cronix-stats.json"]', public.get_cronix_cache_generation()),
+  ('pgtap-cronix-other', 'en', 'unrelated answer', '["profile-overview"]', NULL),
+  ('pgtap-cronix-empty', 'en', 'answer without sources', '[]', NULL),
+  ('pgtap-cronix-similar', 'en', 'answer citing a different source', '["old-cronix-stats.json"]', NULL);
 
 SELECT has_function('public', 'replace_cronix_stats', ARRAY['jsonb']);
 SELECT ok(
@@ -82,8 +82,8 @@ SELECT results_eq(
   'only cached answers citing Cronix are invalidated, including mixed sources'
 );
 
-INSERT INTO public.chat_cache (cache_key, lang, answer, sources)
-VALUES ('pgtap-cronix-rollback', 'en', 'keep on failure', '["cronix-stats.json"]');
+INSERT INTO public.chat_cache (cache_key, lang, answer, sources, cronix_generation)
+VALUES ('pgtap-cronix-rollback', 'en', 'keep on failure', '["cronix-stats.json"]', public.get_cronix_cache_generation());
 
 CREATE TEMP TABLE expected_cronix_docs AS
 SELECT id, content, embedding::text, metadata, created_at

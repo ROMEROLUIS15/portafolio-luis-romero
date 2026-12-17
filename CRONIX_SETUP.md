@@ -29,6 +29,24 @@ invalidating cached answers that cite them in one transaction. If preparation or
 replacement fails, ingestion exits with an error and leaves the previous indexed documents
 and cache intact. This transaction does not include the workflow’s earlier Git update.
 
+### Deploy the cache freshness fence
+
+1. Pause incoming Cronix ingestion and wait for running or queued calls to
+   `replace_cronix_stats` to finish. Do not start a new ingestion during the
+   migration; an already-entered call can still be executing the previous function body.
+2. Apply `012_fence_cronix_cache_writes.sql` before deploying Chat. It removes only
+   legacy cache entries citing Cronix, including mixed-source entries. The older
+   Chat version still serves Cronix answers during this window, but cannot repopulate
+   their cache.
+3. Deploy Chat, verify that a new Cronix answer can be cached, then resume ingestion.
+   Every successful refresh rotates the cache generation atomically with replacement
+   and selective invalidation. An in-flight answer can finish after a refresh, but is
+   not eligible to repopulate the cache with its previous generation.
+
+If Chat must be rolled back, retain migration 012: older code can still answer, but
+Cronix caching stays disabled until a compatible version is deployed again. Avoid
+removing the database fence as part of an application rollback.
+
 ## Step 1 — Create a Personal Access Token (PAT)
 
 1. Go to GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens

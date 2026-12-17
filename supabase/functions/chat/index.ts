@@ -229,11 +229,26 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
   return { answer: data.answer as string, sources: (data.sources ?? []) as string[] };
 }
 
-async function writeCache(key: string, lang: Lang, answer: string, sources: string[]): Promise<void> {
+async function readCronixGeneration(): Promise<string | null> {
+  try {
+    const { data, error } = await supabaseAdmin.rpc('get_cronix_cache_generation');
+    return !error && typeof data === 'string' && isValidUUIDv4(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCache(
+  key: string, lang: Lang, answer: string, sources: string[], cronixGeneration: string | null,
+): Promise<void> {
+  const citesCronix = sources.includes('cronix-stats.json');
+  // Keep answering if the generation is unavailable; never publish unfenced Cronix cache entries.
+  if (citesCronix && !cronixGeneration) return;
   const { error } = await supabaseAdmin
     .from('chat_cache')
     .upsert(
-      { cache_key: key, lang, answer, sources, created_at: new Date().toISOString() },
+      { cache_key: key, lang, answer, sources, created_at: new Date().toISOString(),
+        ...(citesCronix ? { cronix_generation: cronixGeneration } : {}) },
       { onConflict: 'cache_key' }
     );
   if (error) console.warn('[chat] cache write failed');
@@ -272,9 +287,13 @@ async function runRagPipeline(
     return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
 
+  // Take the generation before retrieval. A refresh after this lookup can only
+  // make our token older, in which case the database rejects the late write.
+  let cronixGeneration: string | null;
   let chunks: ChunkResult[];
   try {
-    const embedding = await generateEmbedding(message);
+    const [embedding, generation] = await Promise.all([generateEmbedding(message), readCronixGeneration()]);
+    cronixGeneration = generation;
     chunks = await retrieveChunks(embedding, message, lang);
   } catch (err) {
     emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
@@ -298,7 +317,7 @@ async function runRagPipeline(
       },
     });
     if (shouldCacheAnswer(result.outcome, result.sources)) {
-      void writeCache(key, lang, result.answer, result.sources).catch(() => {});
+      void writeCache(key, lang, result.answer, result.sources, cronixGeneration).catch(() => {});
     }
     return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount });
   } catch (err) {
