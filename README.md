@@ -429,6 +429,19 @@ referencia de evidencia y su estado. Si falta el archivo o es inválido, oculta
 la sección en vez de usar cifras alternativas. La prueba del componente usa
 una instantánea sintética; no modifica las cifras históricas del sitio.
 
+### Prueba local del contexto de métricas en el chat
+
+```bash
+deno test --cached-only --no-prompt --deny-net --deny-env \
+  --config supabase/functions/deno.json \
+  supabase/functions/chat/local-profile-metrics.test.ts
+```
+
+La prueba usa la misma instantánea sintética que la web. Verifica que el
+handler del chat recibe las cifras, fechas y referencias de evidencia en
+inglés y español, y que cita `profile-metrics.json`. La recuperación y el
+modelo están simulados: esta prueba no ejecuta la ingesta ni consulta pgvector.
+
 ## Agente conversacional — Setup de infraestructura
 
 > **Costo total: $0** — Supabase free tier + Groq free tier.
