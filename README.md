@@ -679,6 +679,28 @@ la instantánea; el comando no publica nada. El conteo corresponde solo al
 entorno `local-offline`: no mide el comportamiento en producción. Si hay un
 error, el comando termina con un código distinto de cero sin emitir JSON.
 
+### Importación local de evidencia de CI de Cronix
+
+```bash
+npm run --silent metrics:cronix:ci -- <run-json> <job-json> <job-log>
+```
+
+Usa tres archivos locales obtenidos juntos de una fuente de confianza: las
+respuestas REST de GitHub de `/repos/ROMEROLUIS15/cronix/actions/runs/{id}`,
+`/repos/ROMEROLUIS15/cronix/actions/jobs/{id}` y
+`/repos/ROMEROLUIS15/cronix/actions/jobs/{id}/logs` para la misma ejecución,
+intento y job. El importador verifica la consistencia entre los archivos, pero
+no puede certificar la autenticidad del log. No consulta GitHub ni publica
+resultados. No incluyas los archivos de evidencia sin procesar en Git.
+
+Si los archivos son válidos, emite solo una instantánea JSON de prueba con
+`cronix.tests_passed`: el total del paso `Run Unit & Repository Tests (Vitest)`
+de una ejecución exitosa de CI por un push a `main`. No incluye el total de
+archivos, la suite de componentes ni la evaluación del agente. `measuredAt`
+es la hora de finalización del paso; `publishedAt`, la de generación local.
+Si la evidencia falta o no coincide, el comando termina con un código distinto
+de cero y sin emitir JSON.
+
 ### Carga y recuperación locales
 
 ```bash
