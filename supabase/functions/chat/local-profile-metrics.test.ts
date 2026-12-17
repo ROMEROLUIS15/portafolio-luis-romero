@@ -59,6 +59,9 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
   let providerCalls = 0;
   let generationResult: 'current' | 'missing' | 'unavailable' | 'stalled' = 'current';
   let stalledLookupAborted = false;
+  const nativeTimeout = AbortSignal.timeout;
+  const configuredTimeouts = new WeakMap<AbortSignal, number>();
+  const profileLookupTimeouts: (number | undefined)[] = [];
   const readsBeforeRetrieval: boolean[] = [];
   let generationRead = false;
   const cacheWrites: Record<string, unknown>[] = [];
@@ -86,6 +89,7 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
         return Response.json('3468ac41-0e47-43f6-a842-d62b56440367');
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_profile_metrics_cache_generation`:
         generationRead = true;
+        profileLookupTimeouts.push(init?.signal ? configuredTimeouts.get(init.signal) : undefined);
         if (generationResult === 'stalled') {
           // A missing signal must fail the assertion below without hanging the test.
           if (!init?.signal) return Response.json(null);
@@ -140,6 +144,11 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
   }) as typeof fetch;
 
   try {
+    AbortSignal.timeout = (ms) => {
+      const signal = nativeTimeout.call(AbortSignal, ms);
+      configuredTimeouts.set(signal, ms);
+      return signal;
+    };
     await import('./index.ts');
     assert.ok(handler);
     const cases = [
@@ -172,6 +181,7 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
       await requestLogged.promise;
     }
     assert.equal(providerCalls, cases.length);
+    assert.deepEqual(profileLookupTimeouts, cases.map(() => 300), 'Every profile generation request uses a 300 ms timeout');
     assert.equal(stalledLookupAborted, true, 'A stalled profile generation lookup is aborted');
     assert.deepEqual(readsBeforeRetrieval, cases.map(() => true), 'Read the profile generation before retrieval');
     assert.deepEqual(cacheWrites.map(row => ({
@@ -181,6 +191,7 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
     })), 'Only current-generation profile answers are cached');
     assert.deepEqual(unexpectedRoutes, []);
   } finally {
+    AbortSignal.timeout = nativeTimeout;
     Deno.serve = restore.serve;
     Deno.env.get = restore.getEnv;
     globalThis.fetch = restore.fetch;
