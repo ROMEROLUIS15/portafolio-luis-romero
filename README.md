@@ -420,6 +420,15 @@ de forma independiente. No escribe archivos, publica ni actualiza el
 portafolio. Utiliza las instantáneas de los productores, no reportes ni logs
 en bruto, y no guardes esas entradas en el repositorio.
 
+### Vista de métricas verificadas
+
+Las páginas en inglés y español leen `profile-metrics.json`. El archivo
+incluido está vacío: no publica cifras del piloto. Cuando recibe un candidato
+válido, cada página muestra las dos mediciones con su fecha UTC original, su
+referencia de evidencia y su estado. Si falta el archivo o es inválido, oculta
+la sección en vez de usar cifras alternativas. La prueba del componente usa
+una instantánea sintética; no modifica las cifras históricas del sitio.
+
 ## Agente conversacional — Setup de infraestructura
 
 > **Costo total: $0** — Supabase free tier + Groq free tier.
