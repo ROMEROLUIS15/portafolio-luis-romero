@@ -229,11 +229,18 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
   return { answer: data.answer as string, sources: (data.sources ?? []) as string[] };
 }
 
+const PROFILE_METRICS_GENERATION_TIMEOUT_MS = 300;
+
 async function readCacheGeneration(
   rpc: 'get_cronix_cache_generation' | 'get_profile_metrics_cache_generation',
 ): Promise<string | null> {
   try {
-    const { data, error } = await supabaseAdmin.rpc(rpc);
+    const request = supabaseAdmin.rpc(rpc);
+    // The optional profile lookup must not hold up retrieval on a cache miss.
+    if (rpc === 'get_profile_metrics_cache_generation') {
+      request.abortSignal(AbortSignal.timeout(PROFILE_METRICS_GENERATION_TIMEOUT_MS));
+    }
+    const { data, error } = await request;
     return !error && typeof data === 'string' && isValidUUIDv4(data) ? data : null;
   } catch {
     return null;

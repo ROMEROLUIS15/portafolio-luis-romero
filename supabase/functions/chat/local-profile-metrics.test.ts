@@ -57,7 +57,8 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
   let lang: typeof LANGUAGES[number] = 'en';
   let requestLogged = Promise.withResolvers<void>();
   let providerCalls = 0;
-  let generationResult: 'current' | 'missing' | 'unavailable' = 'current';
+  let generationResult: 'current' | 'missing' | 'unavailable' | 'stalled' = 'current';
+  let stalledLookupAborted = false;
   const readsBeforeRetrieval: boolean[] = [];
   let generationRead = false;
   const cacheWrites: Record<string, unknown>[] = [];
@@ -85,6 +86,20 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
         return Response.json('3468ac41-0e47-43f6-a842-d62b56440367');
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_profile_metrics_cache_generation`:
         generationRead = true;
+        if (generationResult === 'stalled') {
+          // A missing signal must fail the assertion below without hanging the test.
+          if (!init?.signal) return Response.json(null);
+          return await new Promise<Response>((_, reject) => {
+            const watchdog = setTimeout(() => reject(new Error('Missing profile RPC abort')), 1500);
+            const abort = () => {
+              clearTimeout(watchdog);
+              stalledLookupAborted = true;
+              reject(request.signal.reason);
+            };
+            if (request.signal.aborted) abort();
+            else request.signal.addEventListener('abort', abort, { once: true });
+          });
+        }
         return generationResult === 'unavailable'
           ? Response.json({ code: 'PGRST202' }, { status: 404 })
           : Response.json(generationResult === 'current' ? PROFILE_GENERATION : null);
@@ -132,13 +147,14 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
       { language: 'es', generation: 'current' },
       { language: 'en', generation: 'missing' },
       { language: 'es', generation: 'unavailable' },
+      { language: 'en', generation: 'stalled' },
     ] as const;
     for (const { language, generation } of cases) {
       lang = language;
       generationResult = generation;
       generationRead = false;
       requestLogged = Promise.withResolvers<void>();
-      const response = await handler(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      const response: Response = await handler(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
         method: 'POST',
         headers: {
           origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': crypto.randomUUID(),
@@ -156,6 +172,7 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
       await requestLogged.promise;
     }
     assert.equal(providerCalls, cases.length);
+    assert.equal(stalledLookupAborted, true, 'A stalled profile generation lookup is aborted');
     assert.deepEqual(readsBeforeRetrieval, cases.map(() => true), 'Read the profile generation before retrieval');
     assert.deepEqual(cacheWrites.map(row => ({
       lang: row.lang, sources: row.sources, profile: row.profile_metrics_generation, cronix: row.cronix_generation,
