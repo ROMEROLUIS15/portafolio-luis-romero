@@ -109,6 +109,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_cronix_cache_generation`:
         calls.generationReads++;
         return getterUnavailable ? Response.json({ code: 'PGRST202' }, { status: 404 }) : Response.json(cronixGeneration);
+      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_profile_metrics_cache_generation`:
+        return Response.json(null);
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_logs`: {
         const { session_token } = await request.json();
         logged.get(session_token)?.resolve();
