@@ -97,6 +97,8 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
       case `POST ${DATABASE}/rest/v1/rpc/get_cronix_cache_generation`:
         counts.generationRead++;
         return Response.json(GENERATION);
+      case `POST ${DATABASE}/rest/v1/rpc/get_profile_metrics_cache_generation`:
+        return Response.json(null);
       case `POST ${DATABASE}/rest/v1/chat_logs`: {
         const row: Audit = await request.json();
         audits.get(row.session_token)?.resolve(row);

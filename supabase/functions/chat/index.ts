@@ -229,9 +229,11 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
   return { answer: data.answer as string, sources: (data.sources ?? []) as string[] };
 }
 
-async function readCronixGeneration(): Promise<string | null> {
+async function readCacheGeneration(
+  rpc: 'get_cronix_cache_generation' | 'get_profile_metrics_cache_generation',
+): Promise<string | null> {
   try {
-    const { data, error } = await supabaseAdmin.rpc('get_cronix_cache_generation');
+    const { data, error } = await supabaseAdmin.rpc(rpc);
     return !error && typeof data === 'string' && isValidUUIDv4(data) ? data : null;
   } catch {
     return null;
@@ -240,15 +242,18 @@ async function readCronixGeneration(): Promise<string | null> {
 
 async function writeCache(
   key: string, lang: Lang, answer: string, sources: string[], cronixGeneration: string | null,
+  profileMetricsGeneration: string | null,
 ): Promise<void> {
   const citesCronix = sources.includes('cronix-stats.json');
-  // Keep answering if the generation is unavailable; never publish unfenced Cronix cache entries.
-  if (citesCronix && !cronixGeneration) return;
+  const citesProfileMetrics = sources.includes('profile-metrics.json');
+  // Keep answering if a cited source's generation is unavailable; do not cache the result.
+  if ((citesCronix && !cronixGeneration) || (citesProfileMetrics && !profileMetricsGeneration)) return;
   const { error } = await supabaseAdmin
     .from('chat_cache')
     .upsert(
       { cache_key: key, lang, answer, sources, created_at: new Date().toISOString(),
-        ...(citesCronix ? { cronix_generation: cronixGeneration } : {}) },
+        ...(citesCronix ? { cronix_generation: cronixGeneration } : {}),
+        ...(citesProfileMetrics ? { profile_metrics_generation: profileMetricsGeneration } : {}) },
       { onConflict: 'cache_key' }
     );
   if (error) console.warn('[chat] cache write failed');
@@ -287,13 +292,18 @@ async function runRagPipeline(
     return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
 
-  // Take the generation before retrieval. A refresh after this lookup can only
-  // make our token older, in which case the database rejects the late write.
+  // Read both generations before retrieval so the database can reject late writes after a refresh.
   let cronixGeneration: string | null;
+  let profileMetricsGeneration: string | null;
   let chunks: ChunkResult[];
   try {
-    const [embedding, generation] = await Promise.all([generateEmbedding(message), readCronixGeneration()]);
-    cronixGeneration = generation;
+    const [embedding, cronixToken, profileMetricsToken] = await Promise.all([
+      generateEmbedding(message),
+      readCacheGeneration('get_cronix_cache_generation'),
+      readCacheGeneration('get_profile_metrics_cache_generation'),
+    ]);
+    cronixGeneration = cronixToken;
+    profileMetricsGeneration = profileMetricsToken;
     chunks = await retrieveChunks(embedding, message, lang);
   } catch (err) {
     emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
@@ -317,7 +327,8 @@ async function runRagPipeline(
       },
     });
     if (shouldCacheAnswer(result.outcome, result.sources)) {
-      void writeCache(key, lang, result.answer, result.sources, cronixGeneration).catch(() => {});
+      void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
+        .catch(() => {});
     }
     return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount });
   } catch (err) {

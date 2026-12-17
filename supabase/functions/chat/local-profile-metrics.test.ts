@@ -7,6 +7,7 @@ import { GROQ_URL } from './lib.ts';
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
 const SOURCE = 'profile-metrics.json';
+const PROFILE_GENERATION = 'fc0885d9-00ce-4f89-8fec-6e2f01c8fa96';
 const LANGUAGES = ['en', 'es'] as const;
 const QUESTIONS = {
   en: 'What were the measured Cronix and local portfolio test results?',
@@ -56,6 +57,10 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
   let lang: typeof LANGUAGES[number] = 'en';
   let requestLogged = Promise.withResolvers<void>();
   let providerCalls = 0;
+  let generationResult: 'current' | 'missing' | 'unavailable' = 'current';
+  const readsBeforeRetrieval: boolean[] = [];
+  let generationRead = false;
+  const cacheWrites: Record<string, unknown>[] = [];
   const unexpectedRoutes: string[] = [];
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch };
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -71,15 +76,22 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
       case `GET ${SUPABASE_ORIGIN}/rest/v1/chat_cache`:
         return Response.json([]);
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_cache`:
+        cacheWrites.push(await request.json());
         return new Response(null, { status: 201 });
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_logs`:
         requestLogged.resolve();
         return new Response(null, { status: 201 });
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_cronix_cache_generation`:
         return Response.json('3468ac41-0e47-43f6-a842-d62b56440367');
+      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_profile_metrics_cache_generation`:
+        generationRead = true;
+        return generationResult === 'unavailable'
+          ? Response.json({ code: 'PGRST202' }, { status: 404 })
+          : Response.json(generationResult === 'current' ? PROFILE_GENERATION : null);
       case `POST ${SUPABASE_ORIGIN}/functions/v1/embed`:
         return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents_hybrid`: {
+        readsBeforeRetrieval.push(generationRead);
         const { query_text, query_lang } = await request.json();
         assert.equal(query_lang, lang);
         assert.equal(query_text, QUESTIONS[lang]);
@@ -115,8 +127,16 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
   try {
     await import('./index.ts');
     assert.ok(handler);
-    for (const language of LANGUAGES) {
+    const cases = [
+      { language: 'en', generation: 'current' },
+      { language: 'es', generation: 'current' },
+      { language: 'en', generation: 'missing' },
+      { language: 'es', generation: 'unavailable' },
+    ] as const;
+    for (const { language, generation } of cases) {
       lang = language;
+      generationResult = generation;
+      generationRead = false;
       requestLogged = Promise.withResolvers<void>();
       const response = await handler(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
         method: 'POST',
@@ -135,7 +155,13 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
       }
       await requestLogged.promise;
     }
-    assert.equal(providerCalls, LANGUAGES.length);
+    assert.equal(providerCalls, cases.length);
+    assert.deepEqual(readsBeforeRetrieval, cases.map(() => true), 'Read the profile generation before retrieval');
+    assert.deepEqual(cacheWrites.map(row => ({
+      lang: row.lang, sources: row.sources, profile: row.profile_metrics_generation, cronix: row.cronix_generation,
+    })), LANGUAGES.map(lang => ({
+      lang, sources: [SOURCE], profile: PROFILE_GENERATION, cronix: undefined,
+    })), 'Only current-generation profile answers are cached');
     assert.deepEqual(unexpectedRoutes, []);
   } finally {
     Deno.serve = restore.serve;

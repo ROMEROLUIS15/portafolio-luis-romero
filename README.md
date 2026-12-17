@@ -442,6 +442,14 @@ handler del chat recibe las cifras, fechas y referencias de evidencia en
 inglés y español, y que cita `profile-metrics.json`. La recuperación y el
 modelo están simulados: esta prueba no ejecuta la ingesta ni consulta pgvector.
 
+La migración `013` se verifica solo en local. El RPC
+`replace_profile_metrics(chunks jsonb)`, restringido a `service_role`, reemplaza
+los documentos bilingües de `profile-metrics.json`, renueva su generación de
+caché e invalida solo las respuestas que citan esa fuente, en una transacción.
+Las escrituras tardías se rechazan. Si no se puede leer esa generación, el chat
+sigue respondiendo, pero no guarda respuestas que citan la fuente. No se agrega
+un comando de ingesta ni una actualización programada.
+
 ## Agente conversacional — Setup de infraestructura
 
 > **Costo total: $0** — Supabase free tier + Groq free tier.
