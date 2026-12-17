@@ -662,6 +662,23 @@ viene de la telemetría del handler. El proveedor y el modelo se identifican com
 parte de la simulación. Estos tiempos no son comparables con producción ni
 representan capacidad de carga.
 
+Para generar una instantánea de prueba, ejecuta desde un checkout con commit y
+sin cambios en archivos rastreados (ni en el índice ni en el directorio de
+trabajo):
+
+```bash
+npm run --silent metrics:smoke:local
+```
+
+Requiere Git, Node.js 24, las dependencias de Node instaladas con `npm ci` y
+las dependencias del smoke en la caché de Deno. Si el smoke local pasa, el
+comando emite solo JSON por la salida estándar con
+`portfolio.rag_smoke_cases_passed`, la revisión de Git y el SHA-256 del reporte.
+`measuredAt` indica cuándo terminó el smoke y `publishedAt`, cuándo se armó
+la instantánea; el comando no publica nada. El conteo corresponde solo al
+entorno `local-offline`: no mide el comportamiento en producción. Si hay un
+error, el comando termina con un código distinto de cero sin emitir JSON.
+
 ### Carga y recuperación locales
 
 ```bash
