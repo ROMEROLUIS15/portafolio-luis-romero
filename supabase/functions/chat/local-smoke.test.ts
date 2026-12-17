@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { FALLBACK, GROQ_URL } from './lib.ts';
+import { cacheKey, FALLBACK, GROQ_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -22,7 +22,9 @@ const FIXTURES = [
     answer: FALLBACK.es },
 ] as const;
 
-type Fixture = typeof FIXTURES[number];
+type Fixture = { message: string; lang: 'en' | 'es'; source: string | null; answer: string };
+const GEN_BEFORE = '3468ac41-0e47-43f6-a842-d62b56440367';
+const GEN_AFTER = '6ba46004-9a50-424f-bac7-3ece94be5aff';
 type Answer = { answer: string; sources: string[] };
 type Telemetry = { event: string; outcome: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
   provider?: string; model?: string };
@@ -60,7 +62,11 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   const cache = new Map<string, Answer>();
   const events: Telemetry[] = [];
   const rejectedRequests: string[] = [];
-  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, models: 0 };
+  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, models: 0, generationReads: 0, cronixWrites: 0 };
+  let cronixGeneration = GEN_BEFORE;
+  let getterUnavailable = false;
+  let pausedModel: { started: PromiseWithResolvers<void>; resume: PromiseWithResolvers<void>;
+    attemptedGeneration: PromiseWithResolvers<string | undefined> } | undefined;
   const rateLimits: string[] = [];
   const logged = new Map<string, PromiseWithResolvers<void>>();
   let fixture: Fixture = FIXTURES[0];
@@ -91,10 +97,18 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         return Response.json(answer ? [answer] : []);
       }
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_cache`: {
-        const { cache_key, answer, sources } = await request.json();
+        const { cache_key, answer, sources, cronix_generation } = await request.json();
+        if (sources.includes('cronix-stats.json')) {
+          calls.cronixWrites++;
+          pausedModel?.attemptedGeneration.resolve(cronix_generation);
+          if (cronix_generation !== cronixGeneration) return new Response(null, { status: 201 });
+        } else assert.equal(cronix_generation, undefined);
         cache.set(cache_key, { answer, sources });
         return new Response(null, { status: 201 });
       }
+      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_cronix_cache_generation`:
+        calls.generationReads++;
+        return getterUnavailable ? Response.json({ code: 'PGRST202' }, { status: 404 }) : Response.json(cronixGeneration);
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_logs`: {
         const { session_token } = await request.json();
         logged.get(session_token)?.resolve();
@@ -117,6 +131,10 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         const { messages } = await request.json();
         assert.equal(messages.at(-1)?.content, activeMessage);
         assert.ok(fixture.source);
+        if (pausedModel) {
+          pausedModel.started.resolve();
+          await pausedModel.resume.promise;
+        }
         return Response.json({ choices: [{ message: { content: JSON.stringify({
           status: 'answered', answer: fixture.answer, sourceIds: ['chunk-1'],
         }) } }] });
@@ -159,6 +177,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       const expectedCold = expectedCache === 'miss' ? 1 : 0;
       const expectedModel = caseFixture.source ? expectedCold : 0;
       assert.equal(calls.cachedReads - before.cachedReads, 1);
+      assert.equal(calls.generationReads - before.generationReads, expectedCold);
       assert.equal(calls.embeddings - before.embeddings, expectedCold);
       assert.equal(calls.retrieval - before.retrieval, expectedCold);
       assert.equal(calls.models - before.models, expectedModel);
@@ -192,6 +211,47 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
     assert.deepEqual(rejectedRequests, []);
     assert.equal(rateLimits.length, 45);
     assert.equal(cache.size, 23, 'Off-topic abstention must not enter the cache');
+
+    // Hold a real in-flight request after its generation lookup and retrieval.
+    // Simulate the committed DB fence; pgTAP independently checks the SQL trigger.
+    const question = 'What are the new Cronix stats after refresh?';
+    const key = await cacheKey(question, 'en');
+    const pause = { started: Promise.withResolvers<void>(), resume: Promise.withResolvers<void>(),
+      attemptedGeneration: Promise.withResolvers<string | undefined>() };
+    pausedModel = pause;
+    const older = ask(cronix, 'miss', question);
+    // If the handler fails before the provider is called, surface it instead of hanging.
+    await Promise.race([pause.started.promise, older]);
+    cronixGeneration = GEN_AFTER;
+    for (const [entryKey, entry] of cache) {
+      if (entry.sources.includes('cronix-stats.json')) cache.delete(entryKey);
+    }
+    pause.resume.resolve();
+    await older;
+    const missingWrite = Promise.withResolvers<never>();
+    const writeTimeout = setTimeout(() => missingWrite.reject(new Error('Missing Cronix cache write attempt')), 1000);
+    try {
+      assert.equal(await Promise.race([pause.attemptedGeneration.promise, missingWrite.promise]), GEN_BEFORE);
+    } finally {
+      clearTimeout(writeTimeout);
+    }
+    assert.equal(cache.has(key), false);
+    pausedModel = undefined;
+
+    const refreshed = { ...cronix, answer: 'Cronix has 43 tests in the refreshed fixture.' };
+    await ask(refreshed, 'miss', question);
+    await ask(refreshed, 'hit', question);
+
+    getterUnavailable = true;
+    const cronixWritesBefore = calls.cronixWrites;
+    const failOpenQuestion = 'What is the Cronix count while the generation lookup is unavailable?';
+    await ask(refreshed, 'miss', failOpenQuestion);
+    await ask(refreshed, 'miss', failOpenQuestion);
+    assert.equal(calls.cronixWrites, cronixWritesBefore, 'No Cronix cache upsert without a generation');
+    const unrelatedQuestion = 'What is the profile while the generation lookup is unavailable?';
+    await ask(FIXTURES[1], 'miss', unrelatedQuestion);
+    await ask(FIXTURES[1], 'hit', unrelatedQuestion);
+    assert.deepEqual(rejectedRequests, []);
     restore.info(JSON.stringify({
       scope: 'local in-process handler with synthetic dependencies; not production latency',
       externalProviderCostUsd: 0,

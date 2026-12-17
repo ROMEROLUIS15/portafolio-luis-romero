@@ -4,6 +4,7 @@ import { cacheKey, CEREBRAS_MODELS, CEREBRAS_URL, GROQ_MODELS, GROQ_URL } from '
 const ORIGIN = 'https://portfolio.fixture.invalid';
 const DATABASE = 'https://supabase.fixture.invalid';
 const SOURCE = 'cronix-stats.json';
+const GENERATION = '3468ac41-0e47-43f6-a842-d62b56440367';
 const ENV: Record<string, string> = {
   SUPABASE_URL: DATABASE,
   SUPABASE_ANON_KEY: 'fixture-anon',
@@ -50,7 +51,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
   const writes = new Map<string, PromiseWithResolvers<void>>();
   const responses: Telemetry[] = [];
   const unexpected: string[] = [];
-  const counts = { rateLimit: 0, cacheRead: 0, embedding: 0, retrieval: 0, groq: 0, cerebras: 0, timeout: 0 };
+  const counts = { rateLimit: 0, cacheRead: 0, generationRead: 0, embedding: 0, retrieval: 0, groq: 0, cerebras: 0, timeout: 0 };
   const warmMessage = 'What is the Cronix test count in the warm fixture?';
   const timeoutMessage = 'What is the Cronix test count in the timeout fixture?';
   const allowedIp = '192.0.2.10';
@@ -87,11 +88,15 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         return Response.json(cached ? [cached] : []);
       }
       case `POST ${DATABASE}/rest/v1/chat_cache`: {
-        const { cache_key: key, answer, sources } = await request.json();
+        const { cache_key: key, answer, sources, cronix_generation } = await request.json();
+        assert.equal(cronix_generation, GENERATION);
         cache.set(key, { answer, sources });
         writes.get(key)?.resolve();
         return new Response(null, { status: 201 });
       }
+      case `POST ${DATABASE}/rest/v1/rpc/get_cronix_cache_generation`:
+        counts.generationRead++;
+        return Response.json(GENERATION);
       case `POST ${DATABASE}/rest/v1/chat_logs`: {
         const row: Audit = await request.json();
         audits.get(row.session_token)?.resolve(row);
@@ -205,7 +210,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
       const measured = Object.fromEntries(Object.entries(counts).map(([key, value]) =>
         [key, value - before[key as keyof typeof counts]]));
       assert.equal(peak, concurrency, name);
-      assert.deepEqual(measured, { rateLimit: samples.length, cacheRead: hits + misses, embedding: misses,
+      assert.deepEqual(measured, { rateLimit: samples.length, cacheRead: hits + misses, generationRead: misses, embedding: misses,
         retrieval: misses, groq: misses, cerebras: fallback, timeout: fallback }, name);
       const events = responses.slice(eventStart);
       const eventsFor = (event: string, outcome: string, cache?: string) =>
