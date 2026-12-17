@@ -13,6 +13,7 @@
     "test:load:local": "deno test --cached-only --no-prompt --deny-net --deny-env --config supabase/functions/deno.json supabase/functions/chat/local-load.test.ts",
     "test:smoke:local": "deno test --cached-only --no-prompt --deny-net --deny-env --allow-read=index.html,spanish/index.html --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts",
     "metrics:smoke:local": "node scripts/profile-metrics-smoke.mjs",
+    "metrics:cronix:ci": "node scripts/profile-metrics-cronix.mjs",
     "test:e2e": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/e2e.test.ts",
     "test:all": "npm run test && npm run test:edge && npm run test:db",
     "ingest": "deno run --env-file=.env --allow-read --allow-net --allow-env scripts/ingest.ts",
