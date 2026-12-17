@@ -399,6 +399,27 @@ npm test
 
 ---
 
+### Ensamblaje local de métricas del perfil
+
+```bash
+npm run --silent metrics:unify:local -- <rag-snapshot-json> <cronix-snapshot-json>
+```
+
+Requiere Node.js 24 y dos instantáneas JSON `v1`, en ese orden: una con solo
+`portfolio.rag_smoke_cases_passed` y otra con solo `cronix.tests_passed`. Ambas
+observaciones deben estar en estado `verified`, con su contexto original, y
+cada medición debe ser anterior o igual a la fecha de su instantánea de
+origen, que no puede ser posterior al ensamblaje.
+
+El comando emite un candidato completo por la salida estándar. Conserva las
+fechas de medición, revisiones y referencias de evidencia, y usa el momento
+del ensamblaje como `publishedAt` del candidato. Si falta una fuente o es
+inválida, termina con un error y sin salida estándar; no emite un candidato
+parcial. Valida la estructura, no comprueba la procedencia de la evidencia
+de forma independiente. No escribe archivos, publica ni actualiza el
+portafolio. Utiliza las instantáneas de los productores, no reportes ni logs
+en bruto, y no guardes esas entradas en el repositorio.
+
 ## Agente conversacional — Setup de infraestructura
 
 > **Costo total: $0** — Supabase free tier + Groq free tier.

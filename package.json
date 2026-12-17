@@ -23,6 +23,7 @@
     "dedupe": "deno run --env-file=.env --allow-net --allow-env scripts/dedupe-documents.ts",
     "deploy:chat": "supabase functions deploy chat --project-ref dsrxcqjivhvhvpqumcvb --no-verify-jwt",
     "deploy:embed": "supabase functions deploy embed --project-ref dsrxcqjivhvhvpqumcvb",
+    "metrics:unify:local": "node scripts/profile-metrics-unified.mjs",
     "db:migrate": "supabase db push --remote=dsrxcqjivhvhvpqumcvb"
   },
   "devDependencies": {
