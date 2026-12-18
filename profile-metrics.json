@@ -1,5 +1,28 @@
 {
   "version": "v1",
-  "publishedAt": null,
-  "metrics": []
+  "publishedAt": "2026-12-18T03:02:42.073Z",
+  "metrics": [
+    {
+      "key": "cronix.tests_passed",
+      "value": 2104,
+      "environment": "ci",
+      "unit": "tests",
+      "sample": "cronix-ci-test-suite",
+      "measuredAt": "2026-12-16T20:52:14.000Z",
+      "revision": "476b2d2c02dc4df75098d50f1ff957eb530830b4",
+      "evidenceId": "gha-49901657897-153790076218",
+      "status": "verified"
+    },
+    {
+      "key": "portfolio.rag_smoke_cases_passed",
+      "value": 2,
+      "environment": "local-offline",
+      "unit": "cases",
+      "sample": "portfolio-local-rag-smoke-suite",
+      "measuredAt": "2026-12-18T02:55:10.736Z",
+      "revision": "1bd44562f8800e4d6982bd4a950027ce495f57e6",
+      "evidenceId": "5b3b170fc6191dd8aef136d06005c116b8a1c43619c92be5718cce735eb3dbf1",
+      "status": "verified"
+    }
+  ]
 }
