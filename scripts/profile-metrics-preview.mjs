@@ -20,14 +20,45 @@ const utcSecond = value => {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value.replace('Z', '.000Z');
 };
 
-async function request(transport, url, headers) {
-  return transport(url, {
+class UnexpectedHttpStatus extends TypeError {
+  constructor(status) {
+    super('Unexpected evidence HTTP status.');
+    this.status = status;
+  }
+}
+
+class PreviewFailure extends TypeError {
+  constructor(phase, cause) {
+    super(phase, { cause });
+    this.phase = phase;
+    if (cause instanceof UnexpectedHttpStatus && Number.isInteger(cause.status) &&
+        cause.status >= 100 && cause.status <= 599) {
+      this.status = cause.status;
+    }
+  }
+}
+
+async function atPhase(phase, operation) {
+  try {
+    return await operation();
+  } catch (cause) {
+    throw new PreviewFailure(phase, cause);
+  }
+}
+
+async function request(transport, url, headers, expectedStatus = 200) {
+  const response = await transport(url, {
     method: 'GET', headers, credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(15_000),
   });
+  if (response.status !== expectedStatus) {
+    await response.body?.cancel().catch(() => {});
+    throw new UnexpectedHttpStatus(response.status);
+  }
+  return response;
 }
 
 async function readBody(response, maxBytes) {
-  if (response.status !== 200 || !response.body) throw new TypeError('Invalid evidence response.');
+  if (!response.body) throw new TypeError('Invalid evidence response.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let bytes = 0;
@@ -47,8 +78,8 @@ async function readBody(response, maxBytes) {
   }
 }
 
-async function readMetadata(transport, path, { complete = false } = {}) {
-  const response = await request(transport, actionsApi + path, apiHeaders);
+async function readMetadata(readActions, path, { complete = false } = {}) {
+  const response = await readActions(path);
   if (complete && /;\s*rel="?next\b/i.test(response.headers.get('link') ?? '')) {
     throw new TypeError('Incomplete Cronix job list.');
   }
@@ -91,7 +122,7 @@ function readJob(result, run) {
 
 function readRedirect(response) {
   const location = response.headers.get('location');
-  if (response.status !== 302 || !location) throw new TypeError('Expected a Cronix log redirect.');
+  if (!location) throw new TypeError('Expected a Cronix log redirect.');
   const url = new URL(location);
   // The storage URL is temporary and signed. Only GitHub Actions result storage is allowed.
   if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash ||
@@ -102,28 +133,43 @@ function readRedirect(response) {
   return url.href;
 }
 
-export async function previewProfileMetrics({ ragSnapshot, baseline, now = () => new Date().toISOString(), fetch = globalThis.fetch }) {
-  const run = readRun(await readMetadata(fetch, '/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1'));
-  const jobs = await readMetadata(fetch, `/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`, { complete: true });
-  const job = readJob(jobs, run);
-  const redirect = await request(fetch, `${actionsApi}/jobs/${job.id}/logs`, apiHeaders);
-  const location = readRedirect(redirect);
-  const log = await readBody(await request(fetch, location, { Accept: 'text/plain' }), logLimit);
-  const publishedAt = now();
-  const cronixSnapshot = buildCronixCiSnapshot({ run, job, log, publishedAt });
-  const candidate = buildUnifiedProfileMetricsSnapshot({ ragSnapshot, cronixSnapshot, publishedAt });
-  return planProfileMetricsPublication({ candidate, baseline });
+export async function previewProfileMetrics({
+  ragSnapshot, baseline, actionsToken, now = () => new Date().toISOString(), fetch = globalThis.fetch,
+}) {
+  const headers = actionsToken ? { ...apiHeaders, Authorization: `Bearer ${actionsToken}` } : apiHeaders;
+  const readActions = (path, expectedStatus) => request(fetch, actionsApi + path, headers, expectedStatus);
+  const run = await atPhase('workflow-run', async () =>
+    readRun(await readMetadata(readActions, '/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1')));
+  const job = await atPhase('workflow-jobs', async () =>
+    readJob(await readMetadata(readActions, `/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`, { complete: true }), run));
+  const location = await atPhase('log-redirect', async () =>
+    readRedirect(await readActions(`/jobs/${job.id}/logs`, 302)));
+  // The signed storage URL is fetched separately, without the Actions API headers.
+  const log = await atPhase('log-download', async () =>
+    readBody(await request(fetch, location, { Accept: 'text/plain' }), logLimit));
+  const candidate = await atPhase('evidence', () => {
+    const publishedAt = now();
+    const cronixSnapshot = buildCronixCiSnapshot({ run, job, log, publishedAt });
+    return buildUnifiedProfileMetricsSnapshot({ ragSnapshot, cronixSnapshot, publishedAt });
+  });
+  return atPhase('publication-plan', () => planProfileMetricsPublication({ candidate, baseline }));
 }
 
 if (import.meta.main) {
   try {
-    const paths = process.argv.slice(2);
-    if (paths.length !== 2) throw new TypeError('Expected RAG snapshot and baseline paths.');
-    const [ragSnapshot, baseline] = paths.map(path => JSON.parse(readFileSync(path, 'utf8')));
-    const plan = await previewProfileMetrics({ ragSnapshot, baseline });
+    const [ragSnapshot, baseline] = await atPhase('local-input', () => {
+      const paths = process.argv.slice(2);
+      if (paths.length !== 2) throw new TypeError('Expected RAG snapshot and baseline paths.');
+      return paths.map(path => JSON.parse(readFileSync(path, 'utf8')));
+    });
+    const plan = await previewProfileMetrics({
+      ragSnapshot, baseline, actionsToken: process.env.CRONIX_ACTIONS_READ_TOKEN,
+    });
     console.log(`Dry-run validated ${plan.publicSnapshot.metrics.length} observations and ${plan.chunks.length} documents. Nothing was published.`);
-  } catch {
-    console.error('Profile metrics preview failed. Check evidence availability, provenance, and the local baseline.');
+  } catch (error) {
+    const phase = error instanceof PreviewFailure ? error.phase : 'preview';
+    const http = error instanceof PreviewFailure && error.status ? ` (HTTP ${error.status})` : '';
+    console.error(`Profile metrics preview failed: ${phase}${http}.`);
     process.exitCode = 1;
   }
 }

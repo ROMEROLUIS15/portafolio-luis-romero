@@ -28,7 +28,8 @@ jobs:
           deno-version: 'v2.9.8'
           cache: false
 
-      - name: Validate evidence without publishing
+      - name: Prepare offline RAG evidence
+        id: prepare
         shell: bash
         run: |
           umask 077
@@ -46,4 +47,15 @@ jobs:
             echo "::error::Offline metrics smoke failed."
             exit 1
           fi
+          printf 'directory=%s\n' "$temp" >>"$GITHUB_OUTPUT"
+          trap - EXIT
+
+      - name: Validate evidence without publishing
+        shell: bash
+        env:
+          PREVIEW_DIR: ${{ steps.prepare.outputs.directory }}
+          CRONIX_ACTIONS_READ_TOKEN: ${{ secrets.CRONIX_ACTIONS_READ_TOKEN }}
+        run: |
+          temp="$PREVIEW_DIR"
+          trap 'rm -rf -- "$temp"' EXIT
           node scripts/profile-metrics-preview.mjs "$temp/rag.json" profile-metrics.json
