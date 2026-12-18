@@ -420,6 +420,42 @@ de forma independiente. No escribe archivos, publica ni actualiza el
 portafolio. Utiliza las instantáneas de los productores, no reportes ni logs
 en bruto, y no guardes esas entradas en el repositorio.
 
+### Simulación local de publicación de métricas
+
+```bash
+npm run --silent metrics:publish:dry-run -- <candidate-json> <current-public-snapshot-json> [<embeddings-json>]
+npm run --silent metrics:publish:dry-run -- --help
+```
+
+El comando solo lee las rutas indicadas y devuelve un plan JSON por la salida
+estándar. Si la entrada es inválida, termina con un error y sin salida estándar.
+Exige las dos mediciones verificadas. Ante una instantánea anterior no vacía,
+el candidato debe tener un `publishedAt` estrictamente posterior y al menos
+una medición con evidencia nueva y fecha posterior; la otra puede conservar
+exactamente su observación. No cambia fechas: `candidatePublishedAt` es la
+fecha declarada por el candidato, no la publicación web (`webPublishedAt: null`).
+
+`publicSnapshot` contiene la instantánea normalizada para la web.
+`baselineSha256` identifica la instantánea local de referencia normalizada;
+no acredita el estado alojado ni su respaldo. `chunks` contiene los cuatro
+documentos bilingües con su `chunkSha256`: SHA-256 en hexadecimal del UTF-8
+de `JSON.stringify([source, lang, content])` de cada documento.
+
+Sin el tercer archivo, `rpcPayload` es `null`. Para revisar el cuerpo de la
+llamada, entrega un JSON con la forma
+`{ "embeddings": [{ "chunkSha256": "...", "embedding": [...] }] }`:
+exactamente una entrada por hash, en cualquier orden. Cada vector debe
+tener 384 números finitos al convertir a float32 y al menos un componente
+distinto de cero en float32. El plan normaliza los valores a float32 y
+conserva el orden de los documentos. La coincidencia de hashes no verifica
+el origen de los vectores. El comando no solicita embeddings, no escribe
+archivos ni autoriza o ejecuta la publicación.
+
+Si la referencia local está vacía, el RPC de reemplazo no permite volver
+a ese estado: la publicación queda bloqueada hasta autorizar un
+procedimiento de recuperación específico de la fuente. Si no está vacía,
+aún se debe verificar el estado alojado y su respaldo antes de publicar.
+
 ### Vista de métricas verificadas
 
 Las páginas en inglés y español leen `profile-metrics.json`. El archivo
