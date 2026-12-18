@@ -456,6 +456,21 @@ a ese estado: la publicación queda bloqueada hasta autorizar un
 procedimiento de recuperación específico de la fuente. Si no está vacía,
 aún se debe verificar el estado alojado y su respaldo antes de publicar.
 
+### Simulación manual de métricas en GitHub Actions
+
+`Profile Metrics Preview` solo ejecuta la validación si se inicia manualmente
+desde `main`. Usa el smoke RAG local sin acceso a la red durante la prueba y
+consulta, sin credenciales, la última ejecución pública exitosa de
+`test.yml` por un push a `main` de Cronix. Valida el job unitario del intento
+exacto y contrasta ambas mediciones con `profile-metrics.json`.
+
+Este primer ensayo solo informa cuántas observaciones y documentos se
+validaron. No conserva evidencia en bruto, no sube artefactos, no genera
+embeddings y no publica. Si GitHub cambia el destino de descarga del log
+o falta evidencia válida, la simulación falla sin modificar la referencia.
+La primera ejecución alojada y cualquier publicación requieren autorización
+por separado.
+
 ### Vista de métricas verificadas
 
 Las páginas en inglés y español leen `profile-metrics.json`. El archivo
