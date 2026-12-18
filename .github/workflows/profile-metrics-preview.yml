@@ -1,0 +1,49 @@
+name: Profile Metrics Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: profile-metrics-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 'v2.9.8'
+          cache: false
+
+      - name: Validate evidence without publishing
+        shell: bash
+        run: |
+          umask 077
+          temp="$(mktemp -d "$RUNNER_TEMP/profile-metrics-preview.XXXXXXXX")"
+          trap 'rm -rf -- "$temp"' EXIT
+          if ! npm ci --ignore-scripts --no-audit --no-fund >"$temp/npm.log" 2>&1; then
+            echo "::error::Could not install the smoke report parser."
+            exit 1
+          fi
+          if ! deno cache --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts >"$temp/deno.log" 2>&1; then
+            echo "::error::Could not warm the local smoke dependencies."
+            exit 1
+          fi
+          if ! npm run --silent metrics:smoke:local >"$temp/rag.json" 2>&1; then
+            echo "::error::Offline metrics smoke failed."
+            exit 1
+          fi
+          node scripts/profile-metrics-preview.mjs "$temp/rag.json" profile-metrics.json

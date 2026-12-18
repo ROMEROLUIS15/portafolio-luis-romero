@@ -6,7 +6,7 @@ import { readProfileMetricsSnapshot } from '../assets/js/profile-metrics-data.mj
 
 const readJson = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const input = readJson('../tests/fixtures/profile-metrics-consumers.json');
-const empty = readJson('../profile-metrics.json');
+const empty = { version: 'v1', publishedAt: null, metrics: [] };
 
 test('keeps dates and statuses without transferring undeclared artifact fields', () => {
   const withExtra = { ...input, raw: 'ignored', metrics: input.metrics.map(metric => ({
@@ -16,7 +16,12 @@ test('keeps dates and statuses without transferring undeclared artifact fields',
 });
 
 test('admits the empty unpublished artifact without inventing a publication date', () => {
-  assert.deepEqual(readProfileMetricsSnapshot(empty), { version: 'v1', publishedAt: null, metrics: [] });
+  assert.deepEqual(readProfileMetricsSnapshot(empty), empty);
+});
+
+test('keeps the committed public artifact canonical and readable', () => {
+  const publicSnapshot = readJson('../profile-metrics.json');
+  assert.deepEqual(readProfileMetricsSnapshot(publicSnapshot), publicSnapshot);
 });
 
 test('rejects malformed, partial, duplicated or undated published artifacts', () => {
