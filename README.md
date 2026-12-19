@@ -460,16 +460,24 @@ aún se debe verificar el estado alojado y su respaldo antes de publicar.
 
 `Profile Metrics Preview` solo ejecuta la validación si se inicia manualmente
 desde `main`. Usa el smoke RAG local sin acceso a la red durante la prueba y
-consulta, sin credenciales, la última ejecución pública exitosa de
+consulta la última ejecución pública exitosa de
 `test.yml` por un push a `main` de Cronix. Valida el job unitario del intento
 exacto y contrasta ambas mediciones con `profile-metrics.json`.
 
-Este primer ensayo solo informa cuántas observaciones y documentos se
+La consulta es anónima si no se configura el secreto opcional
+`CRONIX_ACTIONS_READ_TOKEN`. Si se configura, debe ser un token de acceso
+personal de granularidad fina, limitado al repositorio de Cronix con
+`Actions: read`. Solo el paso de validación recibe el token y lo envía
+exclusivamente a la API de Actions de Cronix, nunca al destino de descarga.
+
+La simulación solo informa cuántas observaciones y documentos se
 validaron. No conserva evidencia en bruto, no sube artefactos, no genera
 embeddings y no publica. Si GitHub cambia el destino de descarga del log
 o falta evidencia válida, la simulación falla sin modificar la referencia.
-La primera ejecución alojada y cualquier publicación requieren autorización
-por separado.
+Los errores indican la etapa y, si hubo una respuesta HTTP inesperada,
+su código. No muestran tokens, URL firmadas ni contenido de la respuesta.
+Configurar el secreto, ejecutar el workflow o publicar requieren
+autorización por separado.
 
 ### Vista de métricas verificadas
 

@@ -16,7 +16,7 @@ const jobsUrl = api + '/runs/10101/attempts/2/jobs?per_page=100';
 const logUrl = api + '/jobs/20202/logs';
 const blobUrl = 'https://productionresultssa0.blob.core.windows.net/actions-results/log.txt?sig=fake';
 
-function fixture() {
+function fixture(actionsToken) {
   const repository = { full_name: 'ROMEROLUIS15/cronix' };
   const success = { status: 'completed', conclusion: 'success' };
   const run = {
@@ -48,14 +48,15 @@ function fixture() {
   const baseline = { version: 'v1', publishedAt: null, metrics: [] };
   const calls = [];
   const options = {
-    ragSnapshot, baseline, now: () => publishedAt,
+    ragSnapshot, baseline, actionsToken, now: () => publishedAt,
     fetch: async (url, init) => {
       calls.push(url);
       assert.equal(init.method, 'GET');
       assert.equal(init.credentials, 'omit');
       assert.equal(init.redirect, 'manual');
       assert.ok(init.signal instanceof AbortSignal);
-      assert.equal(new Headers(init.headers).has('authorization'), false);
+      assert.equal(new Headers(init.headers).get('authorization'),
+        actionsToken && url !== blobUrl ? `Bearer ${actionsToken}` : null);
       if (url === runUrl) return Response.json({ total_count: 20, workflow_runs: [run] });
       if (url === jobsUrl) return Response.json(jobList, { headers });
       if (url === logUrl) return Response.redirect(jobList.redirect ?? blobUrl);
@@ -78,7 +79,12 @@ test('dispatches only on main with read-only permissions and no raw evidence out
   assert.match(workflow, /umask 077\n.*\n.*trap /);
   assert.match(workflow, /metrics:smoke:local >"\$temp\/rag\.json" 2>&1/);
   assert.match(workflow, /node scripts\/profile-metrics-preview\.mjs "\$temp\/rag\.json" profile-metrics\.json/);
-  assert.doesNotMatch(workflow, /secrets\.|github\.token|upload-artifact|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
+  const [prepare, preview] = workflow.split('      - name: Validate evidence without publishing\n');
+  assert.doesNotMatch(prepare, /secrets\.|CRONIX_ACTIONS_READ_TOKEN/);
+  assert.match(preview, /CRONIX_ACTIONS_READ_TOKEN: \$\{\{ secrets\.CRONIX_ACTIONS_READ_TOKEN \}\}/);
+  assert.doesNotMatch(preview, /\b(?:npm|deno)\b|\$\{?CRONIX_ACTIONS_READ_TOKEN/);
+  assert.equal([...workflow.matchAll(/secrets\./g)].length, 1);
+  assert.doesNotMatch(workflow, /github\.token|upload-artifact|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
 });
 
 test('validated public evidence reaches the publication planner without embeddings', async () => {
@@ -101,6 +107,15 @@ test('validated public evidence reaches the publication planner without embeddin
     }),
   });
   assert.deepEqual(advanced.publicSnapshot.metrics[0], plan.publicSnapshot.metrics[0]);
+});
+
+test('explicit token reaches only the fixed Cronix API calls; an empty token stays anonymous', async () => {
+  const authenticated = fixture('fixture-only-token');
+  const anonymous = fixture('');
+  const plan = await previewProfileMetrics(authenticated.options);
+  assert.deepEqual(authenticated.calls, [runUrl, jobsUrl, logUrl, blobUrl]);
+  assert.deepEqual(plan, await previewProfileMetrics(anonymous.options));
+  assert.deepEqual(anonymous.calls, authenticated.calls);
 });
 
 test('rejects unbound metadata before the next request', async () => {
@@ -152,7 +167,8 @@ test('rejects malformed or oversized log evidence', async () => {
   options.fetch = (url, init) => url === blobUrl
     ? new Response('x'.repeat(4 * 1024 ** 2 + 1))
     : request(url, init);
-  await assert.rejects(previewProfileMetrics(options), /too large/);
+  await assert.rejects(previewProfileMetrics(options),
+    error => error.message === 'log-download' && /too large/.test(error.cause?.message));
 });
 
 test('CLI fails without exposing invalid local evidence or its path', () => {
@@ -164,7 +180,56 @@ test('CLI fails without exposing invalid local evidence or its path', () => {
     const result = spawnSync(process.execPath, [script, invalid, invalid], { encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
-    assert.equal(result.stderr, 'Profile metrics preview failed. Check evidence availability, provenance, and the local baseline.\n');
+    assert.equal(result.stderr, 'Profile metrics preview failed: local-input.\n');
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('CLI reports only the failing phase and HTTP status, without retry or leaking evidence', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'profile-preview-test-'));
+  try {
+    const { options, run, jobList } = fixture();
+    const inputs = [options.ragSnapshot, options.baseline].map((value, index) => {
+      const path = join(temp, `private-input-${index}.json`);
+      writeFileSync(path, JSON.stringify(value));
+      return path;
+    });
+    const script = fileURLToPath(new URL('./profile-metrics-preview.mjs', import.meta.url));
+    const token = 'fixture-only-token';
+    for (const [index, status, phase] of [
+      [0, 403, 'workflow-run'], [1, 401, 'workflow-jobs'],
+      [2, 404, 'log-redirect'], [3, 429, 'log-download'],
+    ]) {
+      const source = `
+        let calls = 0;
+        const urls = ${JSON.stringify([runUrl, jobsUrl, logUrl, blobUrl])};
+        process.on('exit', () => { if (calls !== ${index + 1}) process.exitCode = 91; });
+        globalThis.fetch = (url, init) => {
+          const position = calls++;
+          if (url !== urls[position] || init.redirect !== 'manual' ||
+              new Headers(init.headers).get('authorization') !==
+                (position < 3 ? ${JSON.stringify(`Bearer ${token}`)} : null)) {
+            process.exitCode = 92;
+            return new Response(null, { status: 500 });
+          }
+          if (position === ${index}) {
+            return new Response('private upstream body', {
+              status: ${status}, headers: { location: ${JSON.stringify(blobUrl)} },
+            });
+          }
+          if (position === 0) return Response.json(${JSON.stringify({ workflow_runs: [run] })});
+          if (position === 1) return Response.json(${JSON.stringify(jobList)});
+          return Response.redirect(urls[3]);
+        };`;
+      const preload = `data:text/javascript,${encodeURIComponent(source)}`;
+      const result = spawnSync(process.execPath, ['--import', preload, script, ...inputs], {
+        encoding: 'utf8', env: { CRONIX_ACTIONS_READ_TOKEN: token },
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr, `Profile metrics preview failed: ${phase} (HTTP ${status}).\n`);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
