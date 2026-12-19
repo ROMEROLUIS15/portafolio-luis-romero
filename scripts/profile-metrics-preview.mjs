@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 import { buildCronixCiSnapshot } from './profile-metrics-cronix.mjs';
 import { buildUnifiedProfileMetricsSnapshot } from './profile-metrics-unified.mjs';
@@ -157,14 +157,24 @@ export async function previewProfileMetrics({
 
 if (import.meta.main) {
   try {
-    const [ragSnapshot, baseline] = await atPhase('local-input', () => {
-      const paths = process.argv.slice(2);
-      if (paths.length !== 2) throw new TypeError('Expected RAG snapshot and baseline paths.');
-      return paths.map(path => JSON.parse(readFileSync(path, 'utf8')));
+    const { ragSnapshot, baseline, candidatePath } = await atPhase('local-input', () => {
+      const args = process.argv.slice(2);
+      const [ragPath, baselinePath, flag, candidatePath] = args;
+      if (args.length !== 2 && !(args.length === 4 && flag === '--candidate-output' && candidatePath)) {
+        throw new TypeError('Expected RAG snapshot and baseline paths, optionally followed by --candidate-output <path>.');
+      }
+      const [ragSnapshot, baseline] = [ragPath, baselinePath].map(path => JSON.parse(readFileSync(path, 'utf8')));
+      return { ragSnapshot, baseline, candidatePath };
     });
     const plan = await previewProfileMetrics({
       ragSnapshot, baseline, actionsToken: process.env.CRONIX_ACTIONS_READ_TOKEN,
     });
+    if (candidatePath !== undefined) {
+      await atPhase('candidate-output', () => {
+        writeFileSync(candidatePath, JSON.stringify(plan.publicSnapshot, null, 2) + '\n',
+          { flag: 'wx', mode: 0o600 });
+      });
+    }
     console.log(`Dry-run validated ${plan.publicSnapshot.metrics.length} observations and ${plan.chunks.length} documents. Nothing was published.`);
   } catch (error) {
     const phase = error instanceof PreviewFailure ? error.phase : 'preview';

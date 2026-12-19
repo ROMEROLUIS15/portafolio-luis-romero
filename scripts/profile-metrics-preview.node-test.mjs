@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -78,13 +78,23 @@ test('dispatches only on main with read-only permissions and no raw evidence out
   assert.match(workflow, /mktemp -d "\$RUNNER_TEMP\/[^"]+"/);
   assert.match(workflow, /umask 077\n.*\n.*trap /);
   assert.match(workflow, /metrics:smoke:local >"\$temp\/rag\.json" 2>&1/);
-  assert.match(workflow, /node scripts\/profile-metrics-preview\.mjs "\$temp\/rag\.json" profile-metrics\.json/);
-  const [prepare, preview] = workflow.split('      - name: Validate evidence without publishing\n');
+  assert.match(workflow, /node scripts\/profile-metrics-preview\.mjs "\$temp\/rag\.json" profile-metrics\.json \\\n\s+--candidate-output "\$temp\/profile-metrics-candidate\.json"/);
+  const [prepare, preview, remaining] = workflow.split(/      - (?:name: Validate evidence without publishing|name: Upload candidate for review)\n/);
   assert.doesNotMatch(prepare, /secrets\.|CRONIX_ACTIONS_READ_TOKEN/);
   assert.match(preview, /CRONIX_ACTIONS_READ_TOKEN: \$\{\{ secrets\.CRONIX_ACTIONS_READ_TOKEN \}\}/);
   assert.doesNotMatch(preview, /\b(?:npm|deno)\b|\$\{?CRONIX_ACTIONS_READ_TOKEN/);
+  assert.doesNotMatch(remaining, /secrets\.|CRONIX_ACTIONS_READ_TOKEN/);
   assert.equal([...workflow.matchAll(/secrets\./g)].length, 1);
-  assert.doesNotMatch(workflow, /github\.token|upload-artifact|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
+  assert.doesNotMatch(workflow, /github\.token|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
+  assert.match(remaining, /^        uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 /m);
+  assert.match(remaining, /^          name: profile-metrics-candidate-\$\{\{ github\.run_attempt \}\}$/m);
+  assert.match(remaining, /^          path: \$\{\{ steps\.prepare\.outputs\.directory \}\}\/profile-metrics-candidate\.json$/m);
+  assert.equal((remaining.match(/^          path:/gm) ?? []).length, 1);
+  assert.match(remaining, /^          if-no-files-found: error\n          retention-days: 7$/m);
+  assert.match(remaining, /sha256sum < "\$PREVIEW_DIR\/profile-metrics-candidate\.json"/);
+  assert.match(remaining, /"\$GITHUB_RUN_ID" "\$GITHUB_RUN_ATTEMPT" "\$GITHUB_SHA"/);
+  assert.match(remaining, />>"\$GITHUB_STEP_SUMMARY"/);
+  assert.match(remaining, /if: always\(\) && steps\.prepare\.outputs\.directory != ''/);
 });
 
 test('validated public evidence reaches the publication planner without embeddings', async () => {
@@ -181,6 +191,56 @@ test('CLI fails without exposing invalid local evidence or its path', () => {
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, 'Profile metrics preview failed: local-input.\n');
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('CLI emits only the validated snapshot when requested, without replacing an existing file', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'profile-preview-test-'));
+  try {
+    const { options, run, jobList, log } = fixture();
+    const inputs = [options.ragSnapshot, options.baseline].map((value, index) => {
+      const path = join(temp, `input-${index}.json`);
+      writeFileSync(path, JSON.stringify(value));
+      return path;
+    });
+    const path = join(temp, 'candidate.json');
+    const args = ['--candidate-output', path];
+    const script = fileURLToPath(new URL('./profile-metrics-preview.mjs', import.meta.url));
+    const preload = (fail = false) => 'data:text/javascript,' + encodeURIComponent(`
+      const DateBase = Date;
+      globalThis.Date = class extends DateBase {
+        constructor(...args) { super(...(args.length ? args : [${JSON.stringify(publishedAt)}])); }
+      };
+      globalThis.fetch = url => {
+        if (url === ${JSON.stringify(runUrl)}) return Response.json(${JSON.stringify({ workflow_runs: [run] })});
+        if (url === ${JSON.stringify(jobsUrl)}) return Response.json(${JSON.stringify(jobList)});
+        if (url === ${JSON.stringify(logUrl)}) return Response.redirect(${JSON.stringify(blobUrl)});
+        if (url === ${JSON.stringify(blobUrl)}) return new Response(${JSON.stringify(log.join('\n') + '\nprivate upstream line')},
+          { status: ${fail ? 503 : 200} });
+        throw new Error('Unexpected request');
+      };
+    `);
+    const runCli = (mock, ...args) => {
+      const result = spawnSync(process.execPath, ['--import', mock, script, ...inputs, ...args], { encoding: 'utf8', env: {} });
+      assert.ifError(result.error);
+      return [result.status, result.stdout, result.stderr];
+    };
+    const success = [0, 'Dry-run validated 2 observations and 4 documents. Nothing was published.\n', ''];
+    assert.deepEqual(runCli(preload()), success);
+    assert.deepEqual(readdirSync(temp).sort(), ['input-0.json', 'input-1.json']);
+    assert.deepEqual(runCli(preload(true), ...args),
+      [1, '', 'Profile metrics preview failed: log-download (HTTP 503).\n']);
+    assert.deepEqual(readdirSync(temp).sort(), ['input-0.json', 'input-1.json']);
+
+    assert.deepEqual(runCli(preload(), ...args), success);
+    const { publicSnapshot } = await previewProfileMetrics(options);
+    assert.equal(readFileSync(path, 'utf8'), JSON.stringify(publicSnapshot, null, 2) + '\n');
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    writeFileSync(path, 'existing private content');
+    assert.deepEqual(runCli(preload(), ...args), [1, '', 'Profile metrics preview failed: candidate-output.\n']);
+    assert.equal(readFileSync(path, 'utf8'), 'existing private content');
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

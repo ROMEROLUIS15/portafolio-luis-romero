@@ -57,5 +57,39 @@ jobs:
           CRONIX_ACTIONS_READ_TOKEN: ${{ secrets.CRONIX_ACTIONS_READ_TOKEN }}
         run: |
           temp="$PREVIEW_DIR"
-          trap 'rm -rf -- "$temp"' EXIT
-          node scripts/profile-metrics-preview.mjs "$temp/rag.json" profile-metrics.json
+          node scripts/profile-metrics-preview.mjs "$temp/rag.json" profile-metrics.json \
+            --candidate-output "$temp/profile-metrics-candidate.json"
+
+      - name: Upload candidate for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profile-metrics-candidate-${{ github.run_attempt }}
+          path: ${{ steps.prepare.outputs.directory }}/profile-metrics-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summarize candidate provenance
+        shell: bash
+        env:
+          PREVIEW_DIR: ${{ steps.prepare.outputs.directory }}
+        run: |
+          checksum="$(sha256sum < "$PREVIEW_DIR/profile-metrics-candidate.json")"
+          {
+            printf '### Profile metrics candidate (not published)\n\n'
+            printf -- '- SHA-256 of JSON: `%s`\n' "${checksum%% *}"
+            printf -- '- Workflow run: `%s`, attempt: `%s`, portfolio commit: `%s`\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Remove preview temporary files
+        if: always() && steps.prepare.outputs.directory != ''
+        shell: bash
+        env:
+          PREVIEW_DIR: ${{ steps.prepare.outputs.directory }}
+        run: |
+          if [[ "${PREVIEW_DIR%/*}" != "$RUNNER_TEMP" ||
+                ! "${PREVIEW_DIR##*/}" =~ ^profile-metrics-preview\.[[:alnum:]]{8}$ ]]; then
+            echo "::error::Unexpected preview temporary directory."
+            exit 1
+          fi
+          rm -rf -- "$PREVIEW_DIR"
