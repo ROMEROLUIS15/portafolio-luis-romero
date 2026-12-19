@@ -470,14 +470,31 @@ personal de granularidad fina, limitado al repositorio de Cronix con
 `Actions: read`. Solo el paso de validación recibe el token y lo envía
 exclusivamente a la API de Actions de Cronix, nunca al destino de descarga.
 
-La simulación solo informa cuántas observaciones y documentos se
-validaron. No conserva evidencia en bruto, no sube artefactos, no genera
-embeddings y no publica. Si GitHub cambia el destino de descarga del log
-o falta evidencia válida, la simulación falla sin modificar la referencia.
-Los errores indican la etapa y, si hubo una respuesta HTTP inesperada,
-su código. No muestran tokens, URL firmadas ni contenido de la respuesta.
-Configurar el secreto, ejecutar el workflow o publicar requieren
-autorización por separado.
+La simulación informa cuántas observaciones y documentos se validaron.
+Si termina correctamente, en **Actions → Profile Metrics Preview → ejecución**
+se puede descargar un artefacto que contiene únicamente
+`profile-metrics-candidate.json`. Las personas con acceso de lectura al
+repositorio pueden descargarlo durante siete días. El resumen de la ejecución
+muestra el SHA-256 de los bytes del JSON (no del archivo comprimido), el ID y
+el intento del workflow, y el commit del portafolio.
+
+Antes de aprobar el candidato, verifica el SHA-256 y compara sus observaciones
+con `profile-metrics.json` del commit indicado. El campo `publishedAt` del
+candidato es una fecha propuesta, no una fecha de publicación efectiva.
+No se modifica la referencia ni se conservan logs en bruto, credenciales o
+embeddings en el artefacto. Los errores solo indican la etapa y, cuando
+corresponde, el código HTTP.
+
+El mismo archivo se puede generar localmente a partir de una instantánea de
+smoke válida y la referencia local:
+
+```bash
+node scripts/profile-metrics-preview.mjs <rag-json> <baseline-json> --candidate-output <archivo-nuevo>
+```
+
+Sin `--candidate-output`, el comando solo valida; con la opción, no se
+sobrescribe un archivo existente. Configurar el secreto, ejecutar el workflow
+o publicar requieren autorización por separado.
 
 ### Vista de métricas verificadas
 
