@@ -25,8 +25,8 @@ import {
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
-  normalizeLang,
   resolveEmbedding,
+  resolveMessageLang,
   retrieveHybridChunks,
   sha256hex,
   shouldCacheAnswer,
@@ -399,7 +399,6 @@ async function handleChatRequest(req: Request): Promise<Response> {
     );
   }
 
-  const lang    = normalizeLang(body.lang);
   const message = body.message;
 
   // ── Rate limiting ─────────────────────────────────────────────────────────
@@ -419,6 +418,7 @@ async function handleChatRequest(req: Request): Promise<Response> {
   }
 
   // ── RAG pipeline ──────────────────────────────────────────────────────────
+  const lang = resolveMessageLang(message, body.lang);
   return runRagPipeline(message, lang, sessionToken, startTime, corsHeaders);
 }
 

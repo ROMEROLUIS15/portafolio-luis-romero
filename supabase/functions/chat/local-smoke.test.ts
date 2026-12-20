@@ -58,7 +58,7 @@ Deno.test('local smoke: bilingual entry points mount the widget script (static H
   }
 });
 
-Deno.test('local smoke and serial baseline through the actual Chat Edge handler', async () => {
+Deno.test('local smoke and serial baseline through the actual Chat Edge handler', async (t) => {
   const cache = new Map<string, Answer>();
   const events: Telemetry[] = [];
   const rejectedRequests: string[] = [];
@@ -71,6 +71,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   const logged = new Map<string, PromiseWithResolvers<void>>();
   let fixture: Fixture = FIXTURES[0];
   let activeMessage: string = fixture.message;
+  let retrievalLanguage: unknown;
+  let systemPrompt: string | undefined;
   let handler: Handler | undefined;
 
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info };
@@ -123,7 +125,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         calls.retrieval++;
         const { query_text, query_lang } = await request.json();
         assert.equal(query_text, activeMessage);
-        assert.equal(query_lang, fixture.lang);
+        retrievalLanguage = query_lang;
         return Response.json(fixture.source ? [{
           id: 1, content: fixture.answer, source: fixture.source, lang: fixture.lang, similarity: 0.99,
         }] : []);
@@ -132,6 +134,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         calls.models++;
         const { messages } = await request.json();
         assert.equal(messages.at(-1)?.content, activeMessage);
+        systemPrompt = messages.find((message: { role: string }) => message.role === 'system')?.content;
         assert.ok(fixture.source);
         if (pausedModel) {
           pausedModel.started.resolve();
@@ -150,23 +153,33 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   try {
     await import('./index.ts');
     assert.ok(handler, 'The real Chat Edge handler must register with Deno.serve');
-    async function ask(caseFixture: Fixture, expectedCache: 'hit' | 'miss', message: string = caseFixture.message): Promise<Sample> {
+    async function ask(caseFixture: Fixture, expectedCache: 'hit' | 'miss', message: string = caseFixture.message,
+      pageLang = caseFixture.lang, token = crypto.randomUUID()): Promise<Sample> {
       fixture = caseFixture;
       activeMessage = message;
+      retrievalLanguage = undefined;
+      systemPrompt = undefined;
       const startEvent = events.length;
       const before = { ...calls };
-      const token = crypto.randomUUID();
       const completed = Promise.withResolvers<void>();
       logged.set(token, completed);
       const req = new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
         method: 'POST',
         headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
-        body: JSON.stringify({ message, lang: caseFixture.lang }),
+        body: JSON.stringify({ message, lang: pageLang }),
       });
       const start = performance.now();
       const response = await handler!(req);
       const answer: Answer = await response.json();
       const clientMs = performance.now() - start;
+      if (expectedCache === 'miss') {
+        assert.equal(retrievalLanguage, caseFixture.lang, 'Retrieval language');
+        if (caseFixture.source) {
+          assert.match(systemPrompt ?? '', caseFixture.lang === 'es'
+            ? /Responde siempre en español/
+            : /Always respond in English/, 'Model instruction language');
+        }
+      }
       assert.equal(response.status, 200, JSON.stringify(answer));
       assert.equal(response.headers.get('access-control-allow-origin'), PORTFOLIO_ORIGIN);
       assert.deepEqual(answer, { answer: caseFixture.answer, sources: caseFixture.source ? [caseFixture.source] : [] });
@@ -261,6 +274,35 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       uncached: summary(uncached),
       warm: summary(warm),
     }));
+
+    const cronixEs = { ...cronix, message: '¿Cuántas pruebas tiene Cronix?', lang: 'es',
+      answer: 'Cronix tiene 42 pruebas en este ejemplo.' } as const;
+    const session = crypto.randomUUID();
+    const languageCases = [
+      ['English on English page', cronix, 'en'],
+      ['Spanish on Spanish page', cronixEs, 'es'],
+      ['English again after switching back', cronix, 'en'],
+      ['Spanish on English page', cronixEs, 'en'],
+      ['Ambiguous query retains Spanish page language', { ...cronixEs, message: 'Cronix?' }, 'es'],
+      ['English on Spanish page', cronix, 'es'],
+      ['Uppercase unaccented Spanish with a technical term on English page',
+        { ...cronixEs, message: 'CUANTAS PRUEBAS TIENE LA API DE CRONIX?' }, 'en'],
+      ['Short unaccented Spanish question on English page',
+        { ...cronixEs, message: 'Que es Cronix?' }, 'en'],
+      ['English with the ES module abbreviation on Spanish page',
+        { ...cronix, message: 'What is an ES module in Cronix?' }, 'es'],
+      ['Mixed query retains English page language',
+        { ...cronix, message: '¿Cuántas pruebas tiene Cronix and how many are passing?' }, 'en'],
+      ['Mixed query retains Spanish page language',
+        { ...cronixEs, message: '¿Cuántas pruebas tiene Cronix and how many are passing?' }, 'es'],
+    ] as const;
+    for (const [scenario, languageFixture, pageLang] of languageCases) {
+      await t.step(scenario, async () => {
+        // Force retrieval and generation even when a prior turn asked the same question.
+        cache.clear();
+        await ask(languageFixture, 'miss', languageFixture.message, pageLang, session);
+      });
+    }
   } finally {
     Deno.serve = restore.serve;
     Deno.env.get = restore.getEnv;

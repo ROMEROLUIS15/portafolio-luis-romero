@@ -97,6 +97,34 @@ export function normalizeLang(lang: unknown): Lang {
   return lang === 'es' ? 'es' : 'en';
 }
 
+const SPANISH_CUES = new Set([
+  'cual', 'cuales', 'cuando', 'cuanta', 'cuantas', 'cuanto', 'cuantos', 'donde', 'que', 'quien',
+  'quienes', 'como', 'puede', 'puedes', 'tiene', 'tienen', 'trabaja', 'trabajo', 'hizo', 'hace',
+  'prueba', 'pruebas', 'perfil', 'proyecto', 'proyectos', 'experiencia', 'contactar', 'hola',
+]);
+const ENGLISH_CUES = new Set([
+  'what', 'which', 'when', 'where', 'who', 'how', 'why', 'many', 'much', 'does', 'did', 'is',
+  'are', 'have', 'has', 'the', 'you', 'your', 'about', 'tell', 'could', 'would', 'work',
+  'experience', 'hello',
+]);
+
+/** Override the page language only with multiple distinct, uncontested cues. */
+export function resolveMessageLang(message: string, pageLang: unknown): Lang {
+  const folded = message.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  const words = new Set(folded.match(/\p{L}+/gu));
+  let spanish = 0;
+  let english = 0;
+  for (const word of words) {
+    if (SPANISH_CUES.has(word)) spanish++;
+    if (ENGLISH_CUES.has(word)) english++;
+  }
+  // Treat "es" and "son" as cues only in question phrases, not as isolated words.
+  const spanishQuestion = /^(?:¿\s*)?(?:que|cual|quien)\s+(?:es|son)\b/u.test(folded.trimStart());
+  if (english === 0 && (spanish >= 2 || spanishQuestion)) return 'es';
+  if (english >= 2 && spanish === 0) return 'en';
+  return normalizeLang(pageLang);
+}
+
 // ─── Retrieval decision ───────────────────────────────────────────────────────
 
 /**
