@@ -76,23 +76,35 @@ export const HARDCODED_ORIGINS = [
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
+type RetryAfterClass = 'missing' | 'unsupported_format' | 'out_of_range' | 'valid';
+
 /** Thrown when Groq returns 429 so the pipeline can degrade gracefully. */
 export class GroqRateLimitError extends Error {
-  constructor(message?: string, public retryAfterSeconds?: number) {
+  retryChainIncomplete = false;
+  retryAfterSeconds?: number;
+  readonly retryAfterClass?: RetryAfterClass;
+
+  constructor(message?: string, retryAfterSeconds?: number, retryAfterClass?: RetryAfterClass) {
     super(message);
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.retryAfterClass = retryAfterClass;
   }
 }
 
-function shortRetryAfter(value: string | null): number | undefined {
-  if (value === null || !/^\d+$/.test(value)) return undefined;
+function classifyRetryAfter(value: string | null): { classification: RetryAfterClass; seconds?: number } {
+  if (value === null) return { classification: 'missing' };
+  if (!/^\d+$/.test(value)) return { classification: 'unsupported_format' };
   const seconds = Number(value);
-  return seconds >= 1 && seconds <= 8 ? seconds : undefined;
+  return seconds >= 1 && seconds <= 8
+    ? { classification: 'valid', seconds }
+    : { classification: 'out_of_range' };
 }
 
 function completeRetryHint(last: GroqRateLimitError, limits: GroqRateLimitError[], count: number): GroqRateLimitError {
   // The whole chain must have a verified short wait; don't guess from the last failure.
+  last.retryChainIncomplete = limits.length !== count || limits.some(limit => limit.retryChainIncomplete);
   const waits = limits.map(limit => limit.retryAfterSeconds);
-  last.retryAfterSeconds = waits.length === count && waits.every(wait => wait !== undefined)
+  last.retryAfterSeconds = !last.retryChainIncomplete && waits.every(wait => wait !== undefined)
     ? Math.max(...waits)
     : undefined;
   return last;
@@ -467,6 +479,8 @@ export interface LlmAttempt {
   provider: string;
   model: string;
   outcome: LlmAttemptOutcome;
+  httpStatus?: number;
+  retryAfterClass?: RetryAfterClass;
 }
 
 interface ClassifiedCompletion {
@@ -483,7 +497,8 @@ export async function callGroq(
   systemPrompt: string,
   userMessage: string,
   model: string,
-  opts: GroqOptions
+  opts: GroqOptions,
+  captureStatus?: (status: number) => void,
 ): Promise<string> {
   const doFetch = opts.fetchImpl ?? fetch;
   const label   = opts.providerName ?? 'groq';
@@ -507,12 +522,14 @@ export async function callGroq(
       ],
     }),
   });
+  captureStatus?.(response.status);
 
   if (!response.ok) {
     const detail = opts.structured ? '' : await response.text();
     if (response.status === 429) {
+      const hint = classifyRetryAfter(response.headers.get('Retry-After'));
       throw new GroqRateLimitError(`${label} rate limited (${model}): ${detail.slice(0, 200)}`,
-        shortRetryAfter(response.headers.get('Retry-After')));
+        hint.seconds, hint.classification);
     }
     throw new Error(`${label} API error: ${response.status} ${detail}`);
   }
@@ -582,21 +599,23 @@ async function tryModels<T extends ClassifiedCompletion>(
   let lastInvalid: InvalidLlmResponseError | null = null;
 
   for (const model of models) {
+    let httpStatus: number | undefined;
     try {
       const raw = await callGroq(systemPrompt, userMessage, model, protocol ? {
         ...opts,
         structured: { responseFormat: supportsStrictJson(provider, model) ? protocol.responseFormat : undefined },
-      } : opts);
+      } : opts, protocol ? status => { httpStatus = status; } : undefined);
       if (!protocol) return raw;
       const result = protocol.decode(raw);
-      observeAttempt(protocol.observeAttempt, { provider, model, outcome: result.outcome });
+      observeAttempt(protocol.observeAttempt, { provider, model, outcome: result.outcome, httpStatus });
       return result;
     } catch (err) {
       if (protocol) {
         const outcome = err instanceof InvalidLlmResponseError ? err.outcome
           : err instanceof GroqRateLimitError ? 'rate_limited'
           : err instanceof GroqEmptyCompletionError ? 'empty_completion' : 'provider_error';
-        observeAttempt(protocol.observeAttempt, { provider, model, outcome });
+        const retryAfterClass = err instanceof GroqRateLimitError ? err.retryAfterClass : undefined;
+        observeAttempt(protocol.observeAttempt, { provider, model, outcome, httpStatus, retryAfterClass });
       }
       if (err instanceof GroqRateLimitError) {
         if (!protocol) console.warn('[chat]', err.message);

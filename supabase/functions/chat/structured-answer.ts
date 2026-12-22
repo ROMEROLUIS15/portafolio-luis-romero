@@ -126,23 +126,32 @@ interface ChatTelemetry {
   retrievedCount: number;
   citedCount: number | null;
   elapsedMs: number;
+  diagnosticId?: string;
+  retryDecision?: 'offered' | 'suppressed_unusable_hint' | 'suppressed_incomplete_chain' | 'not_needed' | 'not_eligible';
+  retryAfterSeconds?: number;
 }
 
 export function emitChatTelemetry(input: ChatTelemetry, write: (line: string) => void = console.info): void {
-  const { route, outcome, cache, retrievedCount, citedCount, elapsedMs } = input;
+  const { route, outcome, cache, retrievedCount, citedCount, elapsedMs, diagnosticId,
+    retryDecision, retryAfterSeconds } = input;
   try {
-    write(JSON.stringify({ event: 'chat_response', route, outcome, cache, retrievedCount, citedCount, elapsedMs }));
+    write(JSON.stringify({ event: 'chat_response', route, outcome, cache, retrievedCount, citedCount, elapsedMs,
+      diagnosticId, retryDecision, retryAfterSeconds }));
   } catch {
     // Console failures must not affect a response.
   }
 }
 
-export function emitChatModelAttempt(input: LlmAttempt, write: (line: string) => void = console.info): void {
-  const { provider, model, outcome } = input;
+export function emitChatModelAttempt(
+  input: LlmAttempt & { diagnosticId?: string },
+  write: (line: string) => void = console.info,
+): void {
+  const { provider, model, outcome, httpStatus, retryAfterClass, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
     && !(provider === 'cerebras' && CEREBRAS_MODELS.some(id => id === model))) return;
   try {
-    write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome }));
+    write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome,
+      httpStatus, retryAfterClass, diagnosticId }));
   } catch {
     // Console failures must not affect model fallback.
   }
