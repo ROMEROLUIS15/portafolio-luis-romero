@@ -67,6 +67,8 @@
       fallback:        'Sorry, the agent is currently unavailable. You can reach me at lueduar15@gmail.com',
       errorNetwork:    "I couldn't reach the agent — it looks like the connection dropped. Check your network and send the question again.",
       rateLimitMsg:    (secs) => `Too many requests. Please wait ${secs}s.`,
+      providerWaitMsg: (secs) => `Please wait ${secs}s before trying again.`,
+      providerRetryLabel: 'Try again',
       errorInvalidMsg: 'Invalid message. Please keep it under 1000 characters.',
       sendAriaLabel:   'Send message',
       waLabel:         'WhatsApp',
@@ -97,6 +99,8 @@
       fallback:        'Lo siento, el agente no está disponible. Puedes contactarme en lueduar15@gmail.com',
       errorNetwork:    'No pude conectar con el asistente — parece que se cayó la conexión. Revisa tu red y vuelve a enviar la pregunta.',
       rateLimitMsg:    (secs) => `Demasiadas solicitudes. Por favor espera ${secs}s.`,
+      providerWaitMsg: (secs) => `Podrás reintentar en ${secs}s.`,
+      providerRetryLabel: 'Reintentar',
       errorInvalidMsg: 'Mensaje inválido. Mantenlo bajo 1000 caracteres.',
       sendAriaLabel:   'Enviar mensaje',
       waLabel:         'WhatsApp',
@@ -155,6 +159,7 @@
     hasHadExchange: false,
     rateLimitUntil: /** @type {number|null} */ (null),
     rateLimitTimer: /** @type {ReturnType<typeof setTimeout>|null} */ (null),
+    providerRetry:  /** @type {HTMLButtonElement|null} */ (null),
     _justOpened:    false,  // prevent close-on-same-tick when panel opens
   };
 
@@ -565,7 +570,7 @@
 
   // ─── Rate limit UI — Requirement 5.2 ──────────────────────────────────────
 
-  function startRateLimitCountdown(retryAfterSecs) {
+  function startRateLimitCountdown(retryAfterSecs, retryButton = null) {
     if (state.rateLimitTimer) clearTimeout(state.rateLimitTimer);
 
     state.rateLimitUntil = Date.now() + Math.ceil(retryAfterSecs) * 1000;
@@ -574,19 +579,44 @@
 
     function tick() {
       const remaining = Math.max(0, Math.ceil((state.rateLimitUntil - Date.now()) / 1000));
-      dom.rateLimitBar.textContent = t('rateLimitMsg', remaining);
+      dom.rateLimitBar.textContent = t(retryButton ? 'providerWaitMsg' : 'rateLimitMsg', remaining);
 
       if (remaining <= 0) {
         dom.rateLimitBar.classList.remove('is-visible');
         state.rateLimitUntil = null;
         state.rateLimitTimer = null;
         setInputDisabled(false);
+        if (retryButton) retryButton.disabled = false;
         dom.input.focus();
       } else {
         state.rateLimitTimer = setTimeout(tick, 1000);
       }
     }
     tick();
+  }
+
+  function clearProviderRetry() {
+    state.providerRetry?.remove();
+    state.providerRetry = null;
+  }
+
+  function offerProviderRetry(text, seconds) {
+    const button = el('button', {
+      type: 'button',
+      className: 'cw-provider-retry cw-contact-btn',
+      textContent: t('providerRetryLabel'),
+      onclick: () => {
+        if (state.providerRetry !== button || button.disabled || state.isLoading ||
+          (state.rateLimitUntil && Date.now() < state.rateLimitUntil)) return;
+        clearProviderRetry();
+        void sendMessage(text, 0, true);
+      },
+    });
+    button.disabled = true;
+    state.providerRetry = button;
+    dom.messages.lastElementChild?.appendChild(button);
+    scrollToBottom();
+    startRateLimitCountdown(seconds, button);
   }
 
   // ─── Send & retry — Requirements 5.1, 5.3, 5.4 ───────────────────────────
@@ -602,6 +632,7 @@
       return;
     }
 
+    clearProviderRetry();
     dom.input.value        = '';
     dom.input.style.height = 'auto';
 
@@ -615,8 +646,9 @@
    * Sends a message with exponential retry on 5xx / timeout.
    * @param {string} text
    * @param {number} attempt  0-indexed
+   * @param {boolean} providerRetry  An explicit one-shot retry after a provider limit.
    */
-  async function sendMessage(text, attempt) {
+  async function sendMessage(text, attempt, providerRetry = false) {
     state.isLoading = true;
     setInputDisabled(true);
     if (attempt === 0) showTyping();
@@ -665,8 +697,13 @@
       addMessage('assistant', data.answer, { sources: data.sources ?? [] });
       state.hasHadExchange = true;
       state.isLoading      = false;
-      setInputDisabled(false);
-      dom.input.focus();
+      const wait = data.providerRetryAfterSeconds;
+      if (!providerRetry && Number.isInteger(wait) && wait >= 1 && wait <= 8) {
+        offerProviderRetry(text, wait);
+      } else {
+        setInputDisabled(false);
+        dom.input.focus();
+      }
 
     } catch (err) {
       clearTimeout(timeoutId);
@@ -682,7 +719,7 @@
       const isHttpError = /^HTTP \d{3}$/.test(err.message ?? '');
       console.error('[chat-widget] Request error:', err.name === 'AbortError' ? 'timeout' : err.message);
 
-      if (attempt < CONFIG.retryDelaysMs.length) {
+      if (!providerRetry && attempt < CONFIG.retryDelaysMs.length) {
         await new Promise((r) => setTimeout(r, CONFIG.retryDelaysMs[attempt]));
         return sendMessage(text, attempt + 1);
       }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cacheKey, FALLBACK, GROQ_URL } from './lib.ts';
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -74,6 +74,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   let retrievalLanguage: unknown;
   let systemPrompt: string | undefined;
   let handler: Handler | undefined;
+  let providerErrors: Array<{ status: number; wait?: string }> = [];
 
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info };
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -132,6 +133,10 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       }
       case `POST ${GROQ_URL}`: {
         calls.models++;
+        const error = providerErrors.shift();
+        if (error) return new Response(null, {
+          status: error.status, headers: error.wait === undefined ? {} : { 'Retry-After': error.wait },
+        });
         const { messages } = await request.json();
         assert.equal(messages.at(-1)?.content, activeMessage);
         systemPrompt = messages.find((message: { role: string }) => message.role === 'system')?.content;
@@ -296,6 +301,40 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       ['Mixed query retains Spanish page language',
         { ...cronixEs, message: '¿Cuántas pruebas tiene Cronix and how many are passing?' }, 'es'],
     ] as const;
+    await t.step('provider busy exposes only reliable waits and never caches the busy response', async () => {
+      const scenarios = [
+        { errors: [{ status: 429, wait: '2' }, { status: 429, wait: '5' }], expected: 5 },
+        { errors: [{ status: 429, wait: '2' }, { status: 429 }] },
+        { errors: [{ status: 429, wait: '5s' }, { status: 429, wait: '2' }] },
+        { errors: [{ status: 429, wait: '60' }, { status: 429, wait: '2' }] },
+        { errors: [{ status: 429, wait: '5' }, { status: 200 }] },
+      ];
+      fixture = FIXTURES[0];
+      activeMessage = fixture.message;
+      for (const { errors, expected } of scenarios) {
+        cache.clear();
+        providerErrors = [...errors];
+        const token = crypto.randomUUID();
+        const completed = Promise.withResolvers<void>();
+        logged.set(token, completed);
+        const beforeModels = calls.models;
+        const before = events.length;
+        const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+          method: 'POST',
+          headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
+          body: JSON.stringify({ message: fixture.message, lang: fixture.lang }),
+        }));
+        await completed.promise;
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { answer: BUSY_MESSAGE.en, sources: [],
+          ...(expected === undefined ? {} : { providerRetryAfterSeconds: expected }) });
+        assert.equal(cache.size, 0);
+        assert.equal(calls.models - beforeModels, 2);
+        assert.equal(events.slice(before).at(-1)?.outcome, 'rate_limited');
+        logged.delete(token);
+      }
+    });
+
     for (const [scenario, languageFixture, pageLang] of languageCases) {
       await t.step(scenario, async () => {
         // Force retrieval and generation even when a prior turn asked the same question.

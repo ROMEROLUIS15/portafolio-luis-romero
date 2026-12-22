@@ -190,6 +190,54 @@ describe('Chat Widget — Rate limit UI (HTTP 429)', () => {
   });
 });
 
+describe('Chat Widget — voluntary provider retry', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it.each(['success', 'busy', 'error'])('retries once by choice, even if the result is %s', async (result) => {
+    vi.useFakeTimers();
+    loadWidget('es');
+    const fetchMock = vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ answer: 'El asistente está ocupado. Contacto: lueduar15@gmail.com',
+          sources: [], providerRetryAfterSeconds: 5 }),
+      })
+      .mockResolvedValue(result === 'error' ? { ok: false, status: 503 } : {
+        ok: true, status: 200,
+        json: async () => result === 'busy'
+          ? { answer: 'El asistente sigue ocupado.', sources: [], providerRetryAfterSeconds: 3 }
+          : { answer: 'Respuesta recuperada.', sources: ['profile-overview'] },
+      });
+    clickBubble();
+    getInput().value = 'Mi pregunta original';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const retry = document.querySelector('.cw-provider-retry');
+    expect(retry?.textContent).toBe('Reintentar');
+    expect(retry.disabled).toBe(true);
+    expect(document.querySelector('a[href^="mailto:"]')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(4999);
+    retry.click();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(retry.disabled).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    retry.click();
+    retry.click();
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ message: 'Mi pregunta original', lang: 'es' });
+    expect(document.querySelectorAll('.cw-msg--user')).toHaveLength(1);
+    expect(document.querySelector('.cw-provider-retry')).toBeNull();
+    if (result === 'success') {
+      expect(document.querySelector('[data-source="profile-overview"]')).not.toBeNull();
+    }
+  });
+});
+
 // ─── Property 10: Suggested questions hidden after first exchange ─────────────
 // Feature: portfolio-conversational-agent
 // Property 10: Preguntas sugeridas invisibles tras primer intercambio

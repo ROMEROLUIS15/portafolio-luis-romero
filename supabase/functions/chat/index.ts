@@ -53,6 +53,7 @@ interface RateLimitResult {
 interface ChatResponse {
   answer: string;
   sources: string[];
+  providerRetryAfterSeconds?: number;
 }
 
 interface ErrorResponse {
@@ -290,7 +291,12 @@ async function runRagPipeline(
       citedCount:      event.citedCount,
     }).catch(() => {});
     emitChatTelemetry({ ...event, elapsedMs });
-    return jsonResponse({ answer: result.answer, sources: result.sources }, 200, corsHeaders);
+    return jsonResponse({
+      answer: result.answer,
+      sources: result.sources,
+      ...(result.providerRetryAfterSeconds === undefined
+        ? {} : { providerRetryAfterSeconds: result.providerRetryAfterSeconds }),
+    }, 200, corsHeaders);
   };
   // Cache lookup — serve repeated questions instantly, skipping embed + RAG + LLM
   const key    = await cacheKey(message, lang);
@@ -343,7 +349,8 @@ async function runRagPipeline(
       // Soft-degrade: every model is momentarily rate-limited. Return a friendly,
       // retryable message with 200 so the widget shows it instead of a hard error.
       // Not cached — this is a transient state, not a real answer.
-      return finish({ answer: BUSY_MESSAGE[lang], sources: [] }, { ...generation, outcome: 'rate_limited', citedCount: 0 });
+      return finish({ answer: BUSY_MESSAGE[lang], sources: [], providerRetryAfterSeconds: err.retryAfterSeconds },
+        { ...generation, outcome: 'rate_limited', citedCount: 0 });
     }
     if (err instanceof InvalidLlmResponseError) {
       return finish({ answer: FALLBACK[lang], sources: [] }, { ...generation, outcome: err.outcome, citedCount: 0 });
