@@ -77,7 +77,26 @@ export const HARDCODED_ORIGINS = [
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
 /** Thrown when Groq returns 429 so the pipeline can degrade gracefully. */
-export class GroqRateLimitError extends Error {}
+export class GroqRateLimitError extends Error {
+  constructor(message?: string, public retryAfterSeconds?: number) {
+    super(message);
+  }
+}
+
+function shortRetryAfter(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value)) return undefined;
+  const seconds = Number(value);
+  return seconds >= 1 && seconds <= 8 ? seconds : undefined;
+}
+
+function completeRetryHint(last: GroqRateLimitError, limits: GroqRateLimitError[], count: number): GroqRateLimitError {
+  // The whole chain must have a verified short wait; don't guess from the last failure.
+  const waits = limits.map(limit => limit.retryAfterSeconds);
+  last.retryAfterSeconds = waits.length === count && waits.every(wait => wait !== undefined)
+    ? Math.max(...waits)
+    : undefined;
+  return last;
+}
 
 /** Thrown when a model answers with no visible content (reasoning ate the budget). */
 export class GroqEmptyCompletionError extends Error {}
@@ -492,7 +511,8 @@ export async function callGroq(
   if (!response.ok) {
     const detail = opts.structured ? '' : await response.text();
     if (response.status === 429) {
-      throw new GroqRateLimitError(`${label} rate limited (${model}): ${detail.slice(0, 200)}`);
+      throw new GroqRateLimitError(`${label} rate limited (${model}): ${detail.slice(0, 200)}`,
+        shortRetryAfter(response.headers.get('Retry-After')));
     }
     throw new Error(`${label} API error: ${response.status} ${detail}`);
   }
@@ -558,7 +578,7 @@ async function tryModels<T extends ClassifiedCompletion>(
 ): Promise<T | string> {
   const models = opts.models ?? GROQ_MODELS;
   const provider = opts.providerName ?? 'groq';
-  let lastRateLimit: GroqRateLimitError | null = null;
+  const rateLimits: GroqRateLimitError[] = [];
   let lastInvalid: InvalidLlmResponseError | null = null;
 
   for (const model of models) {
@@ -580,7 +600,7 @@ async function tryModels<T extends ClassifiedCompletion>(
       }
       if (err instanceof GroqRateLimitError) {
         if (!protocol) console.warn('[chat]', err.message);
-        lastRateLimit = err;
+        rateLimits.push(err);
         continue; // try the next model
       }
       if (err instanceof GroqEmptyCompletionError) {
@@ -596,7 +616,9 @@ async function tryModels<T extends ClassifiedCompletion>(
     }
   }
 
-  throw lastRateLimit ?? lastInvalid ?? new GroqRateLimitError('All Groq models rate limited');
+  const lastRateLimit = rateLimits.at(-1);
+  if (lastRateLimit) throw completeRetryHint(lastRateLimit, rateLimits, models.length);
+  throw lastInvalid ?? new GroqRateLimitError('All Groq models rate limited');
 }
 
 /**
@@ -638,7 +660,7 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
     throw new Error('No LLM provider configured — set GROQ_API_KEY, CEREBRAS_API_KEY or both');
   }
 
-  let lastRateLimit: GroqRateLimitError | null = null;
+  const rateLimits: GroqRateLimitError[] = [];
   let lastInvalid:   InvalidLlmResponseError | null = null;
   let lastError:     unknown                   = null;
 
@@ -655,14 +677,16 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
         ? await tryModels(systemPrompt, userMessage, options, opts.protocol)
         : await tryModels(systemPrompt, userMessage, options);
     } catch (err) {
-      if (err instanceof GroqRateLimitError) lastRateLimit = err;
+      if (err instanceof GroqRateLimitError) rateLimits.push(err);
       else if (err instanceof InvalidLlmResponseError) lastInvalid = err;
       else if (!opts.protocol) console.warn(`[chat] provider ${provider.name} failed:`, (err as Error).message);
       lastError = err;
     }
   }
 
-  throw lastRateLimit ?? lastInvalid ?? lastError ?? new GroqRateLimitError('Every provider failed');
+  const lastRateLimit = rateLimits.at(-1);
+  if (lastRateLimit) throw completeRetryHint(lastRateLimit, rateLimits, opts.providers.length);
+  throw lastInvalid ?? lastError ?? new GroqRateLimitError('Every provider failed');
 }
 
 // ─── Retrieval ────────────────────────────────────────────────────────────────

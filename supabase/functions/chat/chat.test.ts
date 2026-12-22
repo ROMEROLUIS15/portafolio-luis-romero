@@ -459,6 +459,21 @@ Deno.test('callLlmWithFallback — a rate limit outranks a later hard failure', 
   );
 });
 
+Deno.test('callLlmWithFallback — a retry hint reflects the full provider chain', async () => {
+  for (const [laterStatus, expectedWait] of [[429, 5], [503, undefined]] as const) {
+    const error = await assertRejects(
+      () => callLlmWithFallback('sys', 'msg', {
+        providers: buildProviders({ groq: 'g', cerebras: 'c' }),
+        fetchImpl: (url) => Promise.resolve(String(url) === GROQ_URL
+          ? new Response(null, { status: 429, headers: { 'Retry-After': '5' } })
+          : new Response(null, { status: laterStatus, headers: { 'Retry-After': '2' } })),
+      }),
+      GroqRateLimitError,
+    );
+    assertEquals(error.retryAfterSeconds, expectedWait);
+  }
+});
+
 Deno.test('callLlmWithFallback — no provider configured is a clear error, not a silent hang', async () => {
   await assertRejects(
     () => callLlmWithFallback('sys', 'msg', { providers: [] }),
