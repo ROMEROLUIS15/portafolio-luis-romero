@@ -330,32 +330,40 @@ async function runRagPipeline(
       retrievedCount: chunks.length, citedCount: 0 });
   }
 
-  const generation = { route: 'generation', cache: 'miss', retrievedCount: chunks.length } as const;
+  // Correlate only these provider attempts and their terminal decision, never visitor sessions.
+  const diagnosticId = crypto.randomUUID();
+  const generation = { route: 'generation', cache: 'miss', retrievedCount: chunks.length, diagnosticId } as const;
   try {
     const result = await generateStructuredChatAnswer(message, chunks, lang, {
       providers: LLM_PROVIDERS,
       observeAttempt: event => {
         lastAttempt = event;
-        emitChatModelAttempt(event);
+        emitChatModelAttempt({ ...event, diagnosticId });
       },
     });
     if (shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
     }
-    return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount });
+    return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount,
+      retryDecision: 'not_needed' });
   } catch (err) {
     if (err instanceof GroqRateLimitError) {
-      // Soft-degrade: every model is momentarily rate-limited. Return a friendly,
-      // retryable message with 200 so the widget shows it instead of a hard error.
+      // At least one model reported a rate limit. Keep the busy response even
+      // when other outcomes or unusable waits make a retry offer unsafe.
       // Not cached — this is a transient state, not a real answer.
-      return finish({ answer: BUSY_MESSAGE[lang], sources: [], providerRetryAfterSeconds: err.retryAfterSeconds },
-        { ...generation, outcome: 'rate_limited', citedCount: 0 });
+      const retryAfterSeconds = err.retryAfterSeconds;
+      const retryDecision = retryAfterSeconds !== undefined ? 'offered'
+        : err.retryChainIncomplete ? 'suppressed_incomplete_chain' : 'suppressed_unusable_hint';
+      return finish({ answer: BUSY_MESSAGE[lang], sources: [], providerRetryAfterSeconds: retryAfterSeconds },
+        { ...generation, outcome: 'rate_limited', citedCount: 0, retryDecision, retryAfterSeconds });
     }
     if (err instanceof InvalidLlmResponseError) {
-      return finish({ answer: FALLBACK[lang], sources: [] }, { ...generation, outcome: err.outcome, citedCount: 0 });
+      return finish({ answer: FALLBACK[lang], sources: [] }, { ...generation, outcome: err.outcome, citedCount: 0,
+        retryDecision: 'not_eligible' });
     }
-    emitChatTelemetry({ ...generation, outcome: 'provider_error', citedCount: 0, elapsedMs: Date.now() - startTime });
+    emitChatTelemetry({ ...generation, outcome: 'provider_error', citedCount: 0, elapsedMs: Date.now() - startTime,
+      retryDecision: 'not_eligible' });
     throw err;
   }
 }

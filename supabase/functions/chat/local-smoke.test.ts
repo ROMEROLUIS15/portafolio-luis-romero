@@ -27,7 +27,8 @@ const GEN_BEFORE = '3468ac41-0e47-43f6-a842-d62b56440367';
 const GEN_AFTER = '6ba46004-9a50-424f-bac7-3ece94be5aff';
 type Answer = { answer: string; sources: string[] };
 type Telemetry = { event: string; outcome: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
-  provider?: string; model?: string };
+  provider?: string; model?: string; diagnosticId?: string; httpStatus?: number;
+  retryAfterClass?: string; retryDecision?: string; retryAfterSeconds?: number };
 type Handler = (request: Request) => Response | Promise<Response>;
 type Sample = { status: number; clientMs: number; serverMs: number; cache: 'hit' | 'miss'; answer: Answer;
   provider: string | null; model: string | null };
@@ -74,7 +75,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   let retrievalLanguage: unknown;
   let systemPrompt: string | undefined;
   let handler: Handler | undefined;
-  let providerErrors: Array<{ status: number; wait?: string }> = [];
+  let providerErrors: Array<{ status?: number; wait?: string }> = [];
 
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info };
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -134,9 +135,12 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       case `POST ${GROQ_URL}`: {
         calls.models++;
         const error = providerErrors.shift();
-        if (error) return new Response(null, {
-          status: error.status, headers: error.wait === undefined ? {} : { 'Retry-After': error.wait },
-        });
+        if (error) {
+          if (error.status === undefined) throw new Error('synthetic-private-transport-detail');
+          return new Response('synthetic-private-provider-body', {
+            status: error.status, headers: error.wait === undefined ? {} : { 'Retry-After': error.wait },
+          });
+        }
         const { messages } = await request.json();
         assert.equal(messages.at(-1)?.content, activeMessage);
         systemPrompt = messages.find((message: { role: string }) => message.role === 'system')?.content;
@@ -301,17 +305,29 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       ['Mixed query retains Spanish page language',
         { ...cronixEs, message: '¿Cuántas pruebas tiene Cronix and how many are passing?' }, 'es'],
     ] as const;
-    await t.step('provider busy exposes only reliable waits and never caches the busy response', async () => {
+    await t.step('provider retry diagnostics explain each decision without leaking request data', async () => {
       const scenarios = [
-        { errors: [{ status: 429, wait: '2' }, { status: 429, wait: '5' }], expected: 5 },
-        { errors: [{ status: 429, wait: '2' }, { status: 429 }] },
-        { errors: [{ status: 429, wait: '5s' }, { status: 429, wait: '2' }] },
-        { errors: [{ status: 429, wait: '60' }, { status: 429, wait: '2' }] },
-        { errors: [{ status: 429, wait: '5' }, { status: 200 }] },
+        { errors: [{ status: 429, wait: '2' }, { status: 429, wait: '5' }], expected: 5,
+          decision: 'offered', classes: ['valid', 'valid'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '2' }, { status: 429 }],
+          decision: 'suppressed_unusable_hint', classes: ['valid', 'missing'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: 'synthetic-private-header-fragment' }, { status: 429, wait: '2' }],
+          decision: 'suppressed_unusable_hint', classes: ['unsupported_format', 'valid'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '601234567890123' }, { status: 429, wait: '2' }],
+          decision: 'suppressed_unusable_hint', classes: ['out_of_range', 'valid'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '5' }, { status: 200 }],
+          decision: 'suppressed_incomplete_chain', classes: ['valid', undefined], statuses: [429, 200] },
+        { errors: [{ status: 429, wait: '5' }, { status: 503 }],
+          decision: 'not_eligible', classes: ['valid', undefined], statuses: [429, 503] },
+        { errors: [{ status: 429, wait: '5' }, {}],
+          decision: 'not_eligible', classes: ['valid', undefined], statuses: [429, undefined] },
+        { errors: [{ status: 429, wait: '5' }], answered: true,
+          decision: 'not_needed', classes: ['valid', undefined], statuses: [429, 200] },
       ];
-      fixture = FIXTURES[0];
+      fixture = { ...FIXTURES[1], message: 'What is the professional profile? synthetic-private-question' };
       activeMessage = fixture.message;
-      for (const { errors, expected } of scenarios) {
+      const diagnosticIds = new Set<string>();
+      for (const { errors, expected, answered, decision, classes, statuses } of scenarios) {
         cache.clear();
         providerErrors = [...errors];
         const token = crypto.randomUUID();
@@ -324,13 +340,33 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
           headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
           body: JSON.stringify({ message: fixture.message, lang: fixture.lang }),
         }));
-        await completed.promise;
-        assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { answer: BUSY_MESSAGE.en, sources: [],
-          ...(expected === undefined ? {} : { providerRetryAfterSeconds: expected }) });
-        assert.equal(cache.size, 0);
+        const hardFailure = decision === 'not_eligible';
+        assert.equal(response.status, hardFailure ? 500 : 200);
+        assert.deepEqual(await response.json(), hardFailure ? { error: 'internal_error' }
+          : { answer: answered ? fixture.answer : BUSY_MESSAGE.en, sources: answered ? [fixture.source] : [],
+            ...(expected === undefined ? {} : { providerRetryAfterSeconds: expected }) });
+        if (!hardFailure) await completed.promise;
+        assert.equal(cache.size, answered ? 1 : 0);
         assert.equal(calls.models - beforeModels, 2);
-        assert.equal(events.slice(before).at(-1)?.outcome, 'rate_limited');
+        const generationEvents = events.slice(before);
+        const attempts = generationEvents.filter(event => event.event === 'chat_model_attempt');
+        const terminal = generationEvents.at(-1);
+        assert.equal(attempts.length, 2);
+        assert.deepEqual(attempts.map(event => event.httpStatus), statuses);
+        assert.deepEqual(attempts.map(event => event.retryAfterClass), classes);
+        assert.equal(terminal?.outcome, hardFailure ? 'provider_error' : answered ? 'answered' : 'rate_limited');
+        assert.equal(terminal?.retryDecision, decision);
+        assert.equal(terminal?.retryAfterSeconds, expected);
+        const diagnosticId = terminal?.diagnosticId;
+        assert.ok(diagnosticId);
+        assert.match(diagnosticId, /^[0-9a-f-]{36}$/i);
+        assert.equal(diagnosticIds.has(diagnosticId), false);
+        diagnosticIds.add(diagnosticId);
+        assert.deepEqual(attempts.map(event => event.diagnosticId), [diagnosticId, diagnosticId]);
+        const serialized = JSON.stringify(generationEvents);
+        for (const forbidden of [token, 'synthetic-private-', 'synthetic-groq-key', '601234567890123']) {
+          assert.equal(serialized.includes(forbidden), false);
+        }
         logged.delete(token);
       }
     });

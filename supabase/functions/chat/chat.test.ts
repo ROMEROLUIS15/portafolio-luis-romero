@@ -24,6 +24,7 @@ import {
 } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 
 import {
+  CEREBRAS_MODELS,
   GROQ_MAX_TOKENS,
   GROQ_URL,
   buildProviders,
@@ -54,7 +55,7 @@ import {
   stripMetaPrefix,
   type ChunkResult,
 } from './lib.ts';
-import { generateStructuredChatAnswer } from './structured-answer.ts';
+import { emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -471,7 +472,24 @@ Deno.test('callLlmWithFallback — a retry hint reflects the full provider chain
       GroqRateLimitError,
     );
     assertEquals(error.retryAfterSeconds, expectedWait);
+    assertEquals(error.retryChainIncomplete, laterStatus !== 429);
   }
+});
+
+Deno.test('provider diagnostics retain every configured model attempt but exclude unknown models', async () => {
+  const diagnosticId = crypto.randomUUID();
+  const events: unknown[] = [];
+  const write = (line: string) => { events.push(JSON.parse(line)); };
+  const fetchImpl = () => Promise.resolve(new Response(null, { status: 429 }));
+  const provider = buildProviders({ cerebras: 'synthetic-key' });
+  await assertRejects(() => generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], 'en', {
+    providers: provider,
+    fetchImpl,
+    observeAttempt: attempt => emitChatModelAttempt({ ...attempt, diagnosticId }, write),
+  }), GroqRateLimitError);
+  emitChatModelAttempt({ provider: 'cerebras', model: 'unconfigured-model', outcome: 'provider_error' }, write);
+  assertEquals(events, CEREBRAS_MODELS.map(model => ({ event: 'chat_model_attempt', provider: 'cerebras', model,
+    outcome: 'rate_limited', httpStatus: 429, retryAfterClass: 'missing', diagnosticId })));
 });
 
 Deno.test('callLlmWithFallback — no provider configured is a clear error, not a silent hang', async () => {
