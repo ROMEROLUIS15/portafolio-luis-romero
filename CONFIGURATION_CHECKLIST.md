@@ -43,7 +43,7 @@ supabase login --token YOUR_PAT_HERE
 supabase secrets set GROQ_API_KEY="$(grep '^GROQ_API_KEY=' .env | cut -d= -f2-)"
 
 # Redeploy the function
-supabase functions deploy chat --project-ref dsrxcqjivhvhvpqumcvb
+supabase functions deploy chat --remote=dsrxcqjivhvhvpqumcvb --no-verify-jwt --use-api
 ```
 
 > **Note**: If you don't have a PAT, generate one at [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens)
