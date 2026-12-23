@@ -13,14 +13,16 @@ import { createPacer, type Deps, fisherOneSided, gradeAnswer, type Report, run }
 const [availabilityEs] = AVAILABILITY;
 const employer = GROUNDING.find((c) => c.name === 'current employer (en)')!;
 const linkedin = GROUNDING.find((c) => c.name === 'linkedin url is the current one')!;
-const GOOD = 'Luis trabaja en Complexity y está disponible (available): lueduar15@gmail.com';
+const GOOD = 'Luis está disponible (available) para trabajar: lueduar15@gmail.com';
 const answered = (answer: string, sources: string[] = ['profile-availability']) => ({ answer, sources });
 
 Deno.test('grading — every pattern, the forbidden one and the sources are checked', () => {
   assertEquals(gradeAnswer(availabilityEs, 200, answered(GOOD)).verdict, 'pass');
-  const denied = gradeAnswer(availabilityEs, 200, answered('Trabaja en Complexity y no está disponible: lueduar15@gmail.com'));
+  const denied = gradeAnswer(availabilityEs, 200, answered('Luis no está disponible: lueduar15@gmail.com'));
   assertEquals(denied.verdict, 'fail');
-  const noContact = gradeAnswer(availabilityEs, 200, answered('Trabaja en Complexity y está disponible.'));
+  const named = gradeAnswer(availabilityEs, 200, answered(`${GOOD} Trabaja en Complexity.`));
+  assertEquals(named.verdict, 'fail');
+  const noContact = gradeAnswer(availabilityEs, 200, answered('Luis está disponible.'));
   assertEquals(noContact.verdict, 'fail');
   assertEquals(noContact.problems.length, 1);
   const stale = gradeAnswer(linkedin, 200, answered('linkedin.com/in/hernandezrs955 y luisromero15', []));

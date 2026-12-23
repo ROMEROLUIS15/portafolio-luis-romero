@@ -16,8 +16,8 @@ const ALL_CASES: EvalCase[] = [...GROUNDING, ...AVAILABILITY];
 const RECRUITER_CASES = [
   'current employer (en)',
   'location, asked in the second person',
-  'availability: current work, openness and contact (es)',
-  'availability: current work, openness and contact (en)',
+  'availability and contact (es)',
+  'availability and contact (en)',
   'linkedin url, asked in the second person (es)',
   'knows full backend and AI skills without truncation',
   'Cronix test count cites statistics (en)',
