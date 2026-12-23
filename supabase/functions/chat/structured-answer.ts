@@ -1,7 +1,6 @@
 import {
   buildSystemPrompt,
   callLlmWithFallback,
-  CEREBRAS_MODELS,
   FALLBACK,
   GROQ_MODELS,
   InvalidLlmResponseError,
@@ -35,8 +34,8 @@ const EXPLICIT_REFUSALS = [
 ];
 
 /**
- * Unwraps an outer markdown JSON code fence (common on non-strict models such
- * as Cerebras llama-3.3-70b) without accepting surrounding free-form prose.
+ * Unwraps an outer markdown JSON code fence (common on models that do not
+ * enforce a schema) without accepting surrounding free-form prose.
  */
 export function unwrapJsonFence(raw: string): string {
   const trimmed = raw.trim();
@@ -155,7 +154,6 @@ export function emitChatModelAttempt(
 ): void {
   const { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
-    && !(provider === 'cerebras' && CEREBRAS_MODELS.some(id => id === model))
     && !(provider === 'openrouter' && OPENROUTER_MODELS.some(id => id === model))) return;
   try {
     write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome,

@@ -2,7 +2,7 @@
 
 The portfolio chat uses Supabase Edge Functions, pgvector, and Supabase's
 `gte-small` model for 384-dimensional embeddings. Groq generates answers, with
-Cerebras available as an optional fallback.
+OpenRouter available as an optional paid fallback.
 
 ---
 
@@ -42,12 +42,11 @@ the Supabase Dashboard. Use a comma-separated list for multiple origins.
 ALLOWED_ORIGINS=https://your-portfolio.vercel.app,https://your-custom-domain.com
 ```
 
-`CEREBRAS_API_KEY` is optional. The agent uses only Groq when no fallback key is set.
-
-`OPENROUTER_API_KEY` is also optional, and unlike the rest of the setup it is
+`OPENROUTER_API_KEY` is optional, and unlike the rest of the setup it is
 **paid** (OpenRouter bills the same `openai/gpt-oss-120b` per token). Create the
 key with a spending limit in OpenRouter. When it is set, the chain is Groq
-`gpt-oss-120b`, OpenRouter, Groq `gpt-oss-20b`, then Cerebras if its key is set.
+`gpt-oss-120b`, OpenRouter, Groq `gpt-oss-20b`. Without it the agent uses only
+Groq.
 The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 `SUPABASE_SERVICE_ROLE_KEY`. Keep the root `.env` file for local tooling.
 
@@ -138,7 +137,7 @@ Visitor clicks bubble
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
-    → Groq generates an answer from context chunks, with optional Cerebras fallback (unwraps JSON fences and expanded false refusals)
+    → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
     → Caches only answered responses with sources; logs SHA-256 hash + outcome/provider/model/cited_count to chat_logs (never plaintext)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips

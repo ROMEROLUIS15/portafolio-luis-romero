@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cacheKey, CEREBRAS_MODELS, CEREBRAS_URL, GROQ_MODELS, GROQ_URL } from './lib.ts';
+import { cacheKey, GROQ_MODELS, GROQ_URL, OPENROUTER_MODELS, OPENROUTER_URL } from './lib.ts';
 
 const ORIGIN = 'https://portfolio.fixture.invalid';
 const DATABASE = 'https://supabase.fixture.invalid';
@@ -10,7 +10,7 @@ const ENV: Record<string, string> = {
   SUPABASE_ANON_KEY: 'fixture-anon',
   SUPABASE_SERVICE_ROLE_KEY: 'fixture-service',
   GROQ_API_KEY: 'fixture-groq',
-  CEREBRAS_API_KEY: 'fixture-cerebras',
+  OPENROUTER_API_KEY: 'fixture-openrouter',
   ALLOWED_ORIGINS: ORIGIN,
 };
 
@@ -51,7 +51,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
   const writes = new Map<string, PromiseWithResolvers<void>>();
   const responses: Telemetry[] = [];
   const unexpected: string[] = [];
-  const counts = { rateLimit: 0, cacheRead: 0, generationRead: 0, embedding: 0, retrieval: 0, groq: 0, cerebras: 0, timeout: 0 };
+  const counts = { rateLimit: 0, cacheRead: 0, generationRead: 0, embedding: 0, retrieval: 0, groq: 0, openrouter: 0, timeout: 0 };
   const warmMessage = 'What is the Cronix test count in the warm fixture?';
   const timeoutMessage = 'What is the Cronix test count in the timeout fixture?';
   const allowedIp = '192.0.2.10';
@@ -111,7 +111,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         counts.retrieval++;
         return Response.json([{ id: 1, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 }]);
       case `POST ${GROQ_URL}`:
-      case `POST ${CEREBRAS_URL}`: {
+      case `POST ${OPENROUTER_URL}`: {
         const { messages, model } = await request.json();
         const message = messages.at(-1)?.content;
         if (route === `POST ${GROQ_URL}`) {
@@ -122,9 +122,9 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
             throw new DOMException('Synthetic provider timeout', 'TimeoutError');
           }
         } else {
-          counts.cerebras++;
+          counts.openrouter++;
           assert.equal(message, timeoutMessage);
-          assert.equal(model, CEREBRAS_MODELS[0]);
+          assert.equal(model, OPENROUTER_MODELS[0]);
         }
         return Response.json({ choices: [{ message: { content: JSON.stringify({
           status: 'answered', answer: answer.answer, sourceIds: ['chunk-1'],
@@ -175,8 +175,8 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         const fallback = outcome === 'timeout-fallback';
         assert.equal(audit.outcome, hit ? 'cache_hit' : 'answered', question);
         assert.equal(audit.cited_count, hit ? null : 1);
-        assert.equal(audit.provider, hit ? null : fallback ? 'cerebras' : 'groq');
-        assert.equal(audit.model, hit ? null : fallback ? CEREBRAS_MODELS[0] : GROQ_MODELS[0]);
+        assert.equal(audit.provider, hit ? null : fallback ? 'openrouter' : 'groq');
+        assert.equal(audit.model, hit ? null : fallback ? OPENROUTER_MODELS[0] : GROQ_MODELS[0]);
         assert.ok(Number.isFinite(audit.response_time_ms) && audit.response_time_ms >= 0);
         if (key) await settle(written.promise, 'cache');
         return { status: response.status, clientMs, serverMs: audit.response_time_ms, outcome };
@@ -213,7 +213,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         [key, value - before[key as keyof typeof counts]]));
       assert.equal(peak, concurrency, name);
       assert.deepEqual(measured, { rateLimit: samples.length, cacheRead: hits + misses, generationRead: misses, embedding: misses,
-        retrieval: misses, groq: misses, cerebras: fallback, timeout: fallback }, name);
+        retrieval: misses, groq: misses, openrouter: fallback, timeout: fallback }, name);
       const events = responses.slice(eventStart);
       const eventsFor = (event: string, outcome: string, cache?: string) =>
         events.filter(row => row.event === event && row.outcome === outcome && row.cache === cache).length;
@@ -271,7 +271,6 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
 // A second module instance (the query string) boots index.ts with its own provider chain.
 Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async () => {
   const original = { serve: Deno.serve, env: Deno.env.get, fetch: globalThis.fetch, info: console.info };
-  const env: Record<string, string> = { ...ENV, CEREBRAS_API_KEY: '', OPENROUTER_API_KEY: 'fixture-openrouter' };
   const answer = { answer: 'The fixture lists 42 Cronix tests.', sources: [SOURCE] };
   const audit = Promise.withResolvers<Audit>();
   const written = Promise.withResolvers<void>();
@@ -280,7 +279,7 @@ Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async (
   let handler: Handler | undefined;
 
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
-  Deno.env.get = (name: string) => env[name];
+  Deno.env.get = (name: string) => ENV[name];
   console.info = (line?: unknown) => {
     const event: Telemetry = JSON.parse(String(line));
     if (event.event === 'chat_model_attempt') attempts.push(event);
