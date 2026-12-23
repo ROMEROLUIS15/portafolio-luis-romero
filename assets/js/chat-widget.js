@@ -30,6 +30,7 @@
     maxMessages:       20,
     requestTimeoutMs:  20000,
     retryDelaysMs:     [1000, 2000],
+    maxPendingReports: 5,
   });
 
   /**
@@ -70,6 +71,7 @@
       providerWaitMsg: (secs) => `Please wait ${secs}s before trying again.`,
       providerRetryLabel: 'Try again',
       errorInvalidMsg: 'Invalid message. Please keep it under 1000 characters.',
+      privacyNotice:   "Questions are stored for up to 90 days to improve this assistant. Please don't share sensitive data.",
       sendAriaLabel:   'Send message',
       waLabel:         'WhatsApp',
       waAria:          'Message Luis on WhatsApp',
@@ -102,6 +104,7 @@
       providerWaitMsg: (secs) => `Podrás reintentar en ${secs}s.`,
       providerRetryLabel: 'Reintentar',
       errorInvalidMsg: 'Mensaje inválido. Mantenlo bajo 1000 caracteres.',
+      privacyNotice:   'Las preguntas se guardan hasta 90 días para mejorar este asistente. No compartas datos sensibles.',
       sendAriaLabel:   'Enviar mensaje',
       waLabel:         'WhatsApp',
       waAria:          'Escribir a Luis por WhatsApp',
@@ -313,7 +316,8 @@
       dom.messages,
       dom.suggestions,
       dom.rateLimitBar,
-      inputArea
+      inputArea,
+      el('p', { className: 'cw-privacy', textContent: t('privacyNotice') })
     );
 
     document.body.appendChild(dom.bubble);
@@ -619,6 +623,54 @@
     startRateLimitCountdown(seconds, button);
   }
 
+  // ─── Failure reports ───────────────────────────────────────────────────────
+  // Timeouts, dropped connections and unreadable responses are invisible to the
+  // server, so the widget tells it the kind of failure and the question that
+  // failed. Best effort: nothing waits for it and the visitor sees nothing.
+
+  /** Reports that could not leave, waiting for the connection. */
+  const pendingReports = [];
+
+  function requestHeaders() {
+    const headers = { 'Content-Type': 'application/json', 'X-Session-Token': state.sessionToken };
+    if (ANON_KEY) {
+      headers['Authorization'] = `Bearer ${ANON_KEY}`;
+    }
+    return headers;
+  }
+
+  function holdReport(report) {
+    if (pendingReports.length < CONFIG.maxPendingReports) pendingReports.push(report);
+    window.addEventListener('online', flushReports, { once: true });
+  }
+
+  /**
+   * @param {{report: string, message: string}} report
+   * @param {boolean} [deferred] A deferred report is not held again.
+   */
+  async function sendReport(report, deferred = false) {
+    try {
+      await fetch(ENDPOINT, {
+        method:    'POST',
+        headers:   requestHeaders(),
+        body:      JSON.stringify(report),
+        keepalive: true,
+      });
+    } catch {
+      if (!deferred) holdReport(report);
+    }
+  }
+
+  function flushReports() {
+    for (const report of pendingReports.splice(0)) void sendReport(report, true);
+  }
+
+  function reportFailure(kind, message) {
+    const report = { report: kind, message };
+    if (navigator.onLine === false) holdReport(report);
+    else void sendReport(report);
+  }
+
   // ─── Send & retry — Requirements 5.1, 5.3, 5.4 ───────────────────────────
 
   async function handleSend() {
@@ -655,13 +707,11 @@
 
     const controller = new AbortController();
     const timeoutId  = setTimeout(() => controller.abort(), CONFIG.requestTimeoutMs);
+    let responded    = false; // a 2xx arrived, so a later error means it was unreadable
 
     try {
       const lang     = getLang(); // read at exact send moment — Requirement 6.3
-      const headers = { 'Content-Type': 'application/json', 'X-Session-Token': state.sessionToken };
-      if (ANON_KEY) {
-        headers['Authorization'] = `Bearer ${ANON_KEY}`;
-      }
+      const headers  = requestHeaders();
       const response = await fetch(ENDPOINT, {
         method:  'POST',
         headers,
@@ -692,12 +742,14 @@
 
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
+      responded  = true;
       const data = await response.json();
       dom.typing?.remove(); dom.typing = null;
 
       addMessage('assistant', data.answer, { sources: data.sources ?? [] });
       state.hasHadExchange = true;
       state.isLoading      = false;
+      flushReports(); // the connection works again
       const wait = data.providerRetryAfterSeconds;
       if (!providerRetry && Number.isInteger(wait) && wait >= 1 && wait <= 8) {
         offerProviderRetry(text, wait);
@@ -732,6 +784,7 @@
       addMessage('assistant', isHttpError ? t('fallback') : t('errorNetwork'), { error: true });
       state.isLoading = false;
       setInputDisabled(false);
+      reportFailure(isTimeout ? 'timeout' : isHttpError ? 'http_error' : responded ? 'bad_response' : 'network', text);
     }
   }
 

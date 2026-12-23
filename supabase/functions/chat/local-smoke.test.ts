@@ -484,7 +484,8 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.deepEqual(answered.body, { answer: ANSWER, sources: ['profile-overview'] });
     assert.deepEqual(Object.keys(answered.row).sort(), ['attempts', 'chunks_retrieved', 'cited_count',
       'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash', 'model', 'outcome', 'provider',
-      'response_time_ms', 'retrieval_ms', 'session_token']);
+      'question', 'response_time_ms', 'retrieval_ms',
+      'session_token', 'traffic']);
     assert.deepEqual(observed(answered.row), { outcome: 'answered', provider: 'openrouter', embedding_ms: 10,
       retrieval_ms: 20, generation_ms: 70, attempts: [limited, { provider: 'openrouter', upstream: 'DeepInfra',
         model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, promptTokens: 900,
@@ -531,8 +532,9 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       assert.deepEqual(result.body, cached);
     }
 
-    // S4
-    const stored = JSON.stringify(rows.map(({ session_token: _token, ...row }) => row));
+    // S4, S13: the question is kept in its own column, on every row, and nowhere else.
+    assert.deepEqual(rows.map(row => row.question), rows.map(() => QUESTION));
+    const stored = JSON.stringify(rows.map(({ session_token: _token, question: _question, ...row }) => row));
     for (const forbidden of ['synthetic-private', 'synthetic-groq-key', 'synthetic-openrouter-key',
       'synthetic-service-key', IP, 'chunk-1', 'ABOUT LUIS']) {
       assert.equal(stored.includes(forbidden), false, forbidden);
@@ -545,5 +547,237 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     globalThis.fetch = restore.fetch;
     console.info = restore.info;
     console.warn = restore.warn;
+  }
+});
+
+// chat-observability spec S9, S10, S11: failures, widget reports and traffic, through the real handler.
+Deno.test('local failure capture: errors, widget reports and traffic leave chat_logs rows', async (t) => {
+  const QUESTION = 'What is the profile? synthetic-private-question';
+  const IP = '192.0.2.77';
+  const env: Record<string, string> = { ...ENV_FIXTURE };
+  const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
+    warn: console.warn, error: console.error, now: Date.now, digest: crypto.subtle.digest };
+  const runtimeHost = globalThis as { EdgeRuntime?: unknown };
+  const lines: string[] = [];
+  const rows: Array<Record<string, unknown>> = [];
+  const background: Array<Promise<unknown>> = [];
+  const limits = new Map<string, number>();
+  const calls: string[] = [];
+  let handler: Handler | undefined;
+  let time = restore.now();
+  let retrieval: () => Response;
+  let groq: () => Response;
+  let logWrite: () => Response;
+
+  const healthy = () => {
+    retrieval = () => Response.json([{ id: 1, content: 'synthetic-private-retrieved', source: 'profile-overview',
+      lang: 'en', similarity: 0.99 }]);
+    groq = () => Response.json({ choices: [{ message: { content: JSON.stringify({ status: 'answered',
+      answer: 'synthetic-private-answer.', sourceIds: ['chunk-1'] }) } }] });
+    logWrite = () => new Response(null, { status: 201 });
+    limits.clear();
+    calls.length = 0;
+    rows.length = 0;
+    background.length = 0;
+  };
+
+  Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+  Deno.env.get = (name: string) => env[name];
+  Date.now = () => time;
+  runtimeHost.EdgeRuntime = { waitUntil: (task: Promise<unknown>) => { background.push(task); } };
+  console.info = console.warn = console.error = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    calls.push(path.split('/').at(-1)!);
+    if (request.url === GROQ_URL) { time += 30; return groq(); }
+    if (path.endsWith('/check_rate_limit')) {
+      const { p_ip, p_max } = await request.json();
+      const count = (limits.get(p_ip) ?? 0) + 1;
+      limits.set(p_ip, count);
+      return Response.json([{ allowed: count <= p_max, retry_after: count <= p_max ? 0 : 60 }]);
+    }
+    if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) { time += 10; return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] }); }
+    if (path.endsWith('/match_documents_hybrid')) { time += 20; return retrieval(); }
+    if (path.endsWith('/chat_cache')) {
+      return request.method === 'GET' ? Response.json([]) : new Response(null, { status: 201 });
+    }
+    if (path.endsWith('/chat_logs')) { rows.push(await request.json()); return logWrite(); }
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  async function send(body: unknown, headers: Record<string, string> = {}) {
+    const token = crypto.randomUUID();
+    const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-real-ip': IP,
+        'x-session-token': token, ...headers },
+      body: JSON.stringify(body),
+    }));
+    const text = await response.text();
+    await Promise.all(background);
+    return { status: response.status, body: text ? JSON.parse(text) : null, token,
+      origin: response.headers.get('access-control-allow-origin') };
+  }
+  const ask = (headers?: Record<string, string>) => send({ message: QUESTION, lang: 'en' }, headers);
+  const onlyRow = () => { assert.equal(rows.length, 1); return rows[0]; };
+  const assertNoContent = () => {
+    const stored = JSON.stringify(rows.map(({ session_token: _token, question, ...row }) => {
+      assert.ok(question === null || question === QUESTION, String(question));
+      return row;
+    })) + lines.join('\n');
+    for (const forbidden of ['synthetic-private', 'synthetic-groq-key', 'synthetic-service-key', IP]) {
+      assert.equal(stored.includes(forbidden), false, forbidden);
+    }
+  };
+
+  try {
+    await import('./index.ts?failures');
+
+    await t.step('S9: a retrieval error stores a row and keeps the same 500', async () => {
+      healthy();
+      retrieval = () => Response.json({ code: 'XX000', message: 'synthetic-private-db-error' }, { status: 500 });
+      const result = await ask();
+      assert.deepEqual([result.status, result.body], [500, { error: 'internal_error' }]);
+      const row = onlyRow();
+      assert.deepEqual([row.outcome, row.session_token, row.lang, row.chunks_retrieved, row.embedding_ms,
+        row.retrieval_ms, row.generation_ms, row.attempts, row.response_time_ms, row.traffic],
+        ['retrieval_error', result.token, 'en', 0, 10, 20, null, null, 30, 'visitor']);
+      assert.match(row.message_hash as string, /^[0-9a-f]{64}$/);
+      assert.equal(row.question, QUESTION);
+      assert.equal(background.length, 1, 'the insert outlives the response');
+      assertNoContent();
+    });
+
+    await t.step('S9: a provider error stores its attempts', async () => {
+      healthy();
+      groq = () => new Response('synthetic-private-body', { status: 503 });
+      const result = await ask();
+      assert.deepEqual([result.status, result.body], [500, { error: 'internal_error' }]);
+      const row = onlyRow();
+      assert.deepEqual([row.outcome, row.chunks_retrieved, row.generation_ms, row.provider],
+        ['provider_error', 1, 30, 'groq']);
+      assert.equal(row.question, QUESTION);
+      assert.deepEqual((row.attempts as Array<{ httpStatus: number }>).map(a => a.httpStatus), [503]);
+      assert.match(row.diagnostic_id as string, /^[0-9a-f-]{36}$/);
+      assertNoContent();
+    });
+
+    await t.step('S9: an unhandled error stores a row', async () => {
+      healthy();
+      // The first digest builds the cache key; the log row's own digest must still work.
+      crypto.subtle.digest = (() => {
+        crypto.subtle.digest = restore.digest;
+        return Promise.reject(new Error('synthetic-private-crash'));
+      }) as typeof crypto.subtle.digest;
+      const result = await ask();
+      assert.deepEqual([result.status, result.body], [500, { error: 'internal_error' }]);
+      assert.deepEqual([onlyRow().outcome, onlyRow().question], ['unhandled_error', QUESTION]);
+      assertNoContent();
+    });
+
+    await t.step('S5/S9: a failed insert changes nothing for the visitor', async () => {
+      for (const write of [
+        () => Response.json({ message: 'synthetic-private-db-error' }, { status: 400 }),
+        () => { throw new Error('synthetic-private-network-error'); },
+      ]) {
+        healthy();
+        retrieval = () => Response.json({ code: 'XX000' }, { status: 500 });
+        logWrite = write;
+        const result = await ask();
+        assert.deepEqual([result.status, result.body], [500, { error: 'internal_error' }]);
+      }
+      assertNoContent();
+    });
+
+    await t.step('S10: a widget report stores a row without touching the pipeline', async () => {
+      for (const kind of ['timeout', 'network', 'http_error', 'bad_response']) {
+        healthy();
+        const result = await send({ report: kind });
+        assert.deepEqual([result.status, result.body, result.origin], [204, null, PORTFOLIO_ORIGIN]);
+        assert.deepEqual(onlyRow(), { session_token: result.token, lang: null, message_hash: null,
+          chunks_retrieved: null, response_time_ms: null, outcome: `client_${kind}`, provider: null, model: null,
+          cited_count: null, diagnostic_id: null, attempts: null, embedding_ms: null, retrieval_ms: null,
+          generation_ms: null, traffic: 'visitor', question: null });
+        assert.deepEqual(calls.sort(), ['chat_logs', 'check_rate_limit']);
+      }
+    });
+
+    await t.step('S13: a report may carry the question, stored as typed and only in its column', async () => {
+      healthy();
+      assert.equal((await send({ report: 'timeout', message: QUESTION })).status, 204);
+      const row = onlyRow();
+      assert.deepEqual([row.question, row.outcome, row.lang], [QUESTION, 'client_timeout', null]);
+      assert.match(row.message_hash as string, /^[0-9a-f]{64}$/);
+      assertNoContent();
+
+      rows.length = 0;
+      for (const message of ['', 'a'.repeat(1001), 1, null, ['x']]) {
+        assert.equal((await send({ report: 'timeout', message })).status, 422);
+      }
+      assert.equal(rows.length, 0);
+
+      const typed = '  ¿Dónde vive?\n' + 'a'.repeat(900) + '  ';
+      assert.equal((await send({ report: 'network', message: typed })).status, 204);
+      assert.equal(onlyRow().question, typed);
+      // Postgres text cannot hold NUL; keeping it would lose the whole row.
+      rows.length = 0;
+      await send({ report: 'network', message: 'a\u0000b' });
+      assert.equal(onlyRow().question, 'ab');
+      assert.equal(lines.join('\n').includes('Dónde'), false);
+    });
+
+    await t.step('S10: unknown kinds, forbidden origins and bad tokens store nothing', async () => {
+      healthy();
+      for (const report of ['synthetic-private-kind', 'client_timeout', '', null, 1, ['timeout']]) {
+        assert.equal((await send({ report })).status, 422);
+      }
+      assert.equal((await send({ report: 'timeout' }, { origin: 'https://evil.invalid' })).status, 403);
+      assert.equal((await send({ report: 'timeout' }, { 'x-session-token': 'nope' })).status, 400);
+      assert.equal(rows.length, 0);
+      assertNoContent();
+    });
+
+    await t.step('S10: reports have their own small limit and leave the question limit alone', async () => {
+      healthy();
+      const statuses = [];
+      for (let i = 0; i < 7; i++) statuses.push((await send({ report: 'network' })).status);
+      assert.deepEqual(statuses, [204, 204, 204, 204, 204, 429, 429]);
+      assert.equal(rows.length, 5);
+      assert.deepEqual([...limits.keys()], [`report:${IP}`]);
+      for (let i = 0; i < 10; i++) assert.equal((await ask()).status, 200, `question ${i + 1}`);
+      assert.equal((await ask()).status, 429);
+    });
+
+    await t.step('S11: the evaluation header marks the row and grants nothing', async () => {
+      healthy();
+      for (const [header, traffic] of [['eval', 'eval'], ['visitor', 'visitor'], ['EVAL', 'visitor'],
+        ['synthetic-private-traffic', 'visitor']]) {
+        rows.length = 0;
+        assert.equal((await ask({ 'x-chat-traffic': header })).status, 200);
+        assert.equal(onlyRow().traffic, traffic, header);
+      }
+      rows.length = 0;
+      retrieval = () => Response.json({ code: 'XX000' }, { status: 500 });
+      await ask({ 'x-chat-traffic': 'eval' });
+      assert.equal(onlyRow().traffic, 'eval');
+      const headers = { 'x-chat-traffic': 'eval' };
+      assert.equal((await ask({ ...headers, origin: 'https://evil.invalid' })).status, 403);
+      assert.equal((await ask({ ...headers, 'x-session-token': 'nope' })).status, 400);
+      limits.set(IP, 10);
+      assert.equal((await ask(headers)).status, 429);
+      assertNoContent();
+    });
+  } finally {
+    Deno.serve = restore.serve;
+    Deno.env.get = restore.getEnv;
+    Date.now = restore.now;
+    crypto.subtle.digest = restore.digest;
+    delete runtimeHost.EdgeRuntime;
+    globalThis.fetch = restore.fetch;
+    console.info = restore.info;
+    console.warn = restore.warn;
+    console.error = restore.error;
   }
 });

@@ -41,12 +41,15 @@ import {
   cacheKey,
   callGroqWithFallback,
   checkRateLimitWithRpc,
+  isClientReportKind,
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
   normalizeLang,
   normalizeMessage,
   resolveEmbedding,
+  resolveTraffic,
+  runInBackground,
   retrieveHybridChunks,
   sha256hex,
   shouldCacheAnswer,
@@ -1182,4 +1185,28 @@ Deno.test('attempt console event carries the new fields and nothing else', () =>
   assertEquals(JSON.parse(line), { event: 'chat_model_attempt', provider: 'openrouter', upstream: 'DeepInfra',
     model: OPENROUTER_MODELS[0], outcome: 'invalid_output', reason: 'invalid_json', httpStatus: 200, latencyMs: 5,
     promptTokens: 1, completionTokens: 2, costUsd: 0.5 });
+});
+
+// ─── Failure capture — chat-observability spec S9, S10, S11 ──────────────────
+
+Deno.test('S10 — only the listed widget report kinds are accepted', () => {
+  for (const kind of ['timeout', 'network', 'http_error', 'bad_response']) assert(isClientReportKind(kind), kind);
+  for (const kind of ['client_timeout', 'Timeout', '', null, undefined, 1, ['timeout'], 'toString']) {
+    assert(!isClientReportKind(kind), String(kind));
+  }
+});
+
+Deno.test('S11 — only the exact evaluation value marks a row as eval', () => {
+  assertEquals(resolveTraffic('eval'), 'eval');
+  for (const header of [null, '', 'EVAL', 'eval ', 'visitor', 'admin']) assertEquals(resolveTraffic(header), 'visitor');
+});
+
+Deno.test('S9 — background work is handed to the runtime when it can keep it alive', async () => {
+  const kept: Array<Promise<unknown>> = [];
+  runInBackground(Promise.resolve(), { waitUntil: (promise) => { kept.push(promise); } });
+  assertEquals(kept.length, 1);
+  // Locally there is no EdgeRuntime, and a rejected task or a broken runtime must not surface.
+  runInBackground(Promise.reject(new Error('synthetic')), undefined);
+  runInBackground(Promise.resolve(), { waitUntil: () => { throw new Error('synthetic'); } });
+  await Promise.all(kept);
 });

@@ -15,7 +15,7 @@ Más allá de un portafolio estático, el asistente embebido resuelve un pipelin
 
 - **Sin frameworks de orquestación:** sin LangChain ni LlamaIndex; todo el pipeline corre en TypeScript/Deno sobre Supabase Edge Functions (`gte-small` 384 dims en proceso + Groq + respaldo opcional de pago en OpenRouter).
 - **Búsqueda híbrida real en SQL (`pgvector` + FTS + RRF):** combina similitud coseno (HNSW) y búsqueda léxica bilingüe (`tsvector` + GIN) mediante *Reciprocal Rank Fusion* (`k = 60`), preservando siempre el mejor candidato vectorial y un umbral de abstención `0.75`.
-- **Grounding estricto y cero PII:** salida estructurada con allowlist de citas reales, chips verificables en la UI, caché selectiva (`213 ms` promedio en hit vs `1066 ms` en inferencia primaria en telemetría de producción) y logs anonimizados vía SHA-256.
+- **Grounding estricto:** salida estructurada con allowlist de citas reales, chips verificables en la UI, caché selectiva (`213 ms` promedio en hit vs `1066 ms` en inferencia primaria en telemetría de producción) y registro privado de preguntas, borrado a los 90 días.
 - **Consistencia transaccional en vivo:** sincronización automática por webhook desde el repo de Cronix con RPCs atómicas en Postgres (`READ COMMITTED` + *advisory locks*) y tokens de generación (`012`) que rechazan escrituras tardías en caché.
 - **Verificación multi-capa:** 13 propiedades formales (Spec-Driven Development), *property-based testing* (`fast-check`), pruebas SQL reales en Postgres (`pgTAP`), smoke/carga offline y evaluación E2E desplegada con *LLM-as-judge*.
 
@@ -73,8 +73,9 @@ Más allá de un portafolio estático, el asistente embebido resuelve un pipelin
   vector store
 - **Rate limiting**: 10 req/min por IP con ventana deslizante
 - **Retry exponencial**: 2 reintentos (1s, 2s) ante errores 5xx o timeout
-- **Privacy-first**: solo se almacena el hash SHA-256 del mensaje, nunca el
-  texto plano
+- **Privacidad**: la pregunta se guarda hasta 90 días, visible solo para quien
+  administra el proyecto, y el widget lo avisa; las respuestas no se guardan en
+  el registro
 - **Fallback graceful**: mensaje de contacto directo si el agente no está
   disponible
 
@@ -109,7 +110,7 @@ flowchart TD
     H --> T{"max similarity >= 0.75?"}
     T -->|"No"| FB["Abstencion limpia sin llamar al LLM"]
     T -->|"Si"| LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
-    LLM --> W["Cache selectiva con fencing 012 + Log SHA-256 sin PII"]
+    LLM --> W["Cache selectiva con fencing 012 + Registro privado de la pregunta"]
     W --> R2["Respuesta + chips de fuentes verificadas"]
 ```
 
@@ -135,7 +136,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
-  ├─ Log (async)        ← SHA-256 + outcome/provider/model/cited_count, sin PII
+  ├─ Log (async)        ← pregunta + SHA-256 + outcome/provider/model/cited_count en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
 ```
 
@@ -170,7 +171,7 @@ verificadas con property-based testing (fast-check):
 | 4  | Si max(similarity) < 0.75 → fallback sin invocar LLM                                      | Req 3.2, 3.3 |
 | 5  | System prompt refleja el idioma de la petición                                            | Req 6.1, 6.2 |
 | 6  | System prompt siempre contiene instrucciones de restricción sobre Luis Romero             | Req 3.4      |
-| 7  | Solo hash SHA-256 almacenado, nunca texto plano                                           | Req 8.2      |
+| 7  | El texto de la pregunta solo en `chat_logs.question`, hasta 90 días                       | Req 8.2      |
 | 10 | Sugerencias ocultas tras primer intercambio                                               | Req 7.5      |
 | 11 | Exactamente 3 intentos antes de mostrar fallback definitivo                               | Req 5.1, 5.4 |
 | 13 | `lang` transmitido refleja `document.documentElement.lang` en el momento exacto del envío | Req 6.3      |
@@ -245,7 +246,8 @@ portafolio_lerh/
 │   │   ├── 011_replace_cronix_stats.sql      # Reemplazo atómico de Cronix + invalidación selectiva
 │   │   ├── 012_fence_cronix_cache_writes.sql # Token cronix_generation y trigger anti-escritura tardía
 │   │   ├── 013_fence_profile_metrics_cache_writes.sql # Fencing de caché de métricas del perfil
-│   │   └── 014_chat_attempt_observability.sql # Intentos por modelo y tiempos por fase en chat_logs
+│   │   ├── 014_chat_attempt_observability.sql # Intentos por modelo y tiempos por fase en chat_logs
+│   │   └── 015_chat_failure_capture.sql      # Pregunta, origen del tráfico, fallas del widget y borrado a 90 días
 │   ├── queries/
 │   │   └── chat-health.sql                   # Consultas de solo lectura sobre la salud del chat
 │   └── tests/
@@ -326,7 +328,7 @@ portafolio_lerh/
 | Vector DB       | PostgreSQL + pgvector, índice HNSW                                                     |
 | LLM             | Groq `openai/gpt-oss-120b` y `openai/gpt-oss-20b`, con OpenRouter como respaldo opcional de pago |
 | Rate limiting   | PostgreSQL `rate_limits` — ventana deslizante 60s vía RPC atómica `check_rate_limit()` |
-| Logging         | PostgreSQL `chat_logs` — SHA-256, RLS                                                  |
+| Logging         | PostgreSQL `chat_logs` — pregunta (90 días), SHA-256, RLS                              |
 | Ingesta         | Script Deno — CV en Markdown y estadísticas en JSON, con `@supabase/supabase-js`       |
 
 ### Automatización
@@ -605,10 +607,10 @@ secrets de la función.
 
 ### 4. Deploy de la Edge Function
 
-Aplique las migraciones hasta la `014` (incluyendo búsqueda híbrida `008`, rate
-limit atómico `010`, fencing de caché `012` y observabilidad `014`) antes de
-desplegar `chat`. Si despliega la función sin la `014`, el chat responde igual,
-pero no se guarda ninguna fila en `chat_logs`. El
+Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rate
+limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
+fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
+el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
 despliegue actual usa el espacio de caché `chat-answer-v6` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
@@ -619,25 +621,44 @@ supabase functions deploy chat --remote=TU_PROJECT_REF --no-verify-jwt
 
 #### Qué se registra en `chat_logs`
 
-Cada respuesta del pipeline guarda una fila: hash SHA-256 de la pregunta,
-idioma, token de sesión, resultado, cantidad de fragmentos y de citas, tiempo
-total y tiempos de `embedding_ms`, `retrieval_ms` y `generation_ms` (nulos si la
-fase no se ejecutó). Las respuestas generadas guardan además `diagnostic_id`
-(el mismo de los eventos de consola) y `attempts`: un elemento por cada llamada
-a un modelo, en orden, con `provider`, `upstream` (el host que informa
-OpenRouter), `model`, `outcome`, `reason` (motivo del rechazo, de una lista
-cerrada), `httpStatus`, `latencyMs`, `promptTokens`, `completionTokens` y
-`costUsd`. Los valores ausentes se omiten. Las solicitudes que terminan en error
-(HTTP 500) no guardan fila, igual que antes.
+Cada pregunta que pasa el límite de solicitudes guarda una fila: el texto de la
+pregunta (`question`) y su hash SHA-256, idioma, token de sesión, origen
+(`traffic`: `visitor`, o `eval` para nuestra evaluación), resultado, cantidad de
+fragmentos y de citas, tiempo total y tiempos de `embedding_ms`, `retrieval_ms`
+y `generation_ms` (nulos si la fase no se ejecutó). Las respuestas generadas
+guardan además `diagnostic_id` (el mismo de los eventos de consola) y
+`attempts`: un elemento por cada llamada a un modelo, en orden, con `provider`,
+`upstream` (el host que informa OpenRouter), `model`, `outcome`, `reason`
+(motivo del rechazo, de una lista cerrada), `httpStatus`, `latencyMs`,
+`promptTokens`, `completionTokens` y `costUsd`. Los valores ausentes se omiten.
 
-Nunca se guarda ni se imprime el texto de la pregunta o de la respuesta, el
-contenido recuperado, los prompts, los cuerpos de los proveedores, los mensajes
-de error, las claves, las direcciones IP ni los ID citados.
+También quedan registradas las fallas:
+
+- Del servidor (HTTP 500): `retrieval_error`, `provider_error` y
+  `unhandled_error`.
+- Sin respuesta útil: `rate_limited`, `invalid_output`, `invalid_evidence`,
+  `abstained` y `no_evidence`.
+- Las que solo ve el navegador, informadas por el widget: `client_timeout`,
+  `client_network`, `client_http_error` y `client_bad_response`. Estos informes
+  tienen su propio límite (5 por minuto por IP) y no consumen preguntas. Sin
+  conexión, el widget los envía una vez cuando vuelve.
+
+**Privacidad.** El texto de la pregunta se guarda solo en la base de datos y
+únicamente puede leerlo quien administra el proyecto (panel de Supabase o clave
+`service_role`); los visitantes no pueden leerlo. A los 90 días se borra el texto
+y la fila se conserva. El borrado es oportunista (se ejecuta junto con la limpieza
+del rate limit), así que con poco tráfico puede demorarse. Para forzarlo, ejecute
+`SELECT * FROM public.cleanup_expired_chat_state();`. El widget lo avisa junto al
+campo de texto. En `chat_logs` no se guardan las respuestas, el contenido recuperado, los
+prompts, los cuerpos de los proveedores, los mensajes de error, las claves, las
+direcciones IP en `chat_logs` ni los ID citados, y la pregunta nunca se imprime
+en la consola.
 
 En [`supabase/queries/chat-health.sql`](supabase/queries/chat-health.sql) hay
-consultas de solo lectura para las últimas 24 horas: intentos rechazados,
-proporción respondida por cada paso, tasa de saturación, p50/p95 por fase y
-costo por día. Ejecútelas en el editor SQL de Supabase.
+consultas de solo lectura: intentos rechazados, proporción respondida por cada
+paso, tasa de saturación, p50/p95 por fase, costo por día, fallas por tipo y
+origen, preguntas sin respuesta y preguntas más repetidas. Ejecútelas en el
+editor SQL de Supabase.
 
 ### 5. Ingesta y actualización del knowledge base
 
