@@ -40,6 +40,18 @@ export const GROQ_REASONING_EFFORT = 'low';
 // primary is throttled we fall back to a second model on the same account.
 export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 
+// Paid fallback, same weights as the primary Groq model.
+export const OPENROUTER_MODELS = ['openai/gpt-oss-120b'] as const;
+
+// The widget aborts at 20 s. The structured chain therefore shares one deadline
+// that leaves room for embedding and retrieval, and caps each attempt so a
+// single hung provider cannot spend all of it. Production max is 3.7 s end to
+// end, so the per-attempt cap does not cut normal answers.
+export const STRUCTURED_CHAIN_DEADLINE_MS = 15_000;
+export const STRUCTURED_ATTEMPT_TIMEOUT_MS = 6_000;
+// With less than this left an attempt cannot realistically answer.
+export const STRUCTURED_MIN_ATTEMPT_MS = 1_000;
+
 export const CACHE_TTL_DAYS = 7;
 const CHAT_CACHE_NAMESPACE = 'chat-answer-v6';
 
@@ -427,10 +439,35 @@ export interface LlmProvider {
   url:    string;
   apiKey: string;
   models: readonly string[];
+  /** Request body fields specific to this provider; see DEFAULT_REQUEST_FIELDS. */
+  requestFields?: Readonly<Record<string, unknown>>;
 }
 
 export const GROQ_URL     = 'https://api.groq.com/openai/v1/chat/completions';
 export const CEREBRAS_URL = 'https://api.cerebras.ai/v1/chat/completions';
+export const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+// What Groq and Cerebras receive.
+const DEFAULT_REQUEST_FIELDS = {
+  max_completion_tokens: GROQ_MAX_TOKENS,
+  reasoning_effort:      GROQ_REASONING_EFFORT,
+};
+
+// OpenRouter spells reasoning differently and routes between upstream hosts.
+// max_price is USD per million tokens: without it a price rise would spend the
+// account's credit silently. Its hosts list `max_tokens`, not
+// `max_completion_tokens`, and require_parameters skips a host that does not
+// list every parameter sent.
+const OPENROUTER_REQUEST_FIELDS = {
+  max_tokens: GROQ_MAX_TOKENS,
+  reasoning: { effort: GROQ_REASONING_EFFORT },
+  provider: {
+    require_parameters: true,
+    data_collection: 'deny',
+    sort: 'throughput',
+    max_price: { prompt: 0.5, completion: 1 },
+  },
+};
 
 /** Cerebras drops the `openai/` prefix Groq uses for the same weights. */
 export const CEREBRAS_MODELS = ['gpt-oss-120b', 'llama-3.3-70b'] as const;
@@ -438,13 +475,30 @@ export const CEREBRAS_MODELS = ['gpt-oss-120b', 'llama-3.3-70b'] as const;
 /**
  * Pure: takes the keys, never reads the environment (that is `index.ts`'s job).
  * A provider with no key is left out entirely rather than called and failed, so
- * the chain still works before `CEREBRAS_API_KEY` is ever set.
+ * the chain still works before an optional key is ever set.
+ *
+ * With an OpenRouter key, Groq is split in two steps so the same 120b model is
+ * tried on OpenRouter before dropping to Groq's smaller one. Both steps keep
+ * the name `groq`.
  */
-export function buildProviders(keys: { groq?: string; cerebras?: string }): LlmProvider[] {
+export function buildProviders(keys: { groq?: string; cerebras?: string; openrouter?: string }): LlmProvider[] {
+  const openrouter: LlmProvider[] = keys.openrouter
+    ? [{
+      name:          'openrouter',
+      url:           OPENROUTER_URL,
+      apiKey:        keys.openrouter,
+      models:        OPENROUTER_MODELS,
+      requestFields: OPENROUTER_REQUEST_FIELDS,
+    }]
+    : [];
   const providers: LlmProvider[] = [];
   if (keys.groq) {
-    providers.push({ name: 'groq', url: GROQ_URL, apiKey: keys.groq, models: GROQ_MODELS });
-  }
+    const groq = { name: 'groq', url: GROQ_URL, apiKey: keys.groq, models: GROQ_MODELS };
+    if (openrouter.length) {
+      providers.push({ ...groq, models: GROQ_MODELS.slice(0, 1) }, ...openrouter,
+        { ...groq, models: GROQ_MODELS.slice(1) });
+    } else providers.push(groq);
+  } else providers.push(...openrouter);
   if (keys.cerebras) {
     providers.push({
       name:   'cerebras',
@@ -456,6 +510,22 @@ export function buildProviders(keys: { groq?: string; cerebras?: string }): LlmP
   return providers;
 }
 
+/** Injected so deadline tests run without real waiting. */
+export interface LlmClock {
+  now: () => number;
+  timeout: (ms: number) => { signal: AbortSignal; clear: () => void };
+}
+
+// A cleared timer instead of AbortSignal.timeout, so none outlives its attempt.
+const SYSTEM_CLOCK: LlmClock = {
+  now: () => performance.now(),
+  timeout: (ms) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException('Signal timed out.', 'TimeoutError')), ms);
+    return { signal: controller.signal, clear: () => clearTimeout(timer) };
+  },
+};
+
 export interface GroqOptions {
   apiKey: string;
   models?: readonly string[];
@@ -463,9 +533,12 @@ export interface GroqOptions {
   url?: string;
   /** Names the provider in log lines and error messages. */
   providerName?: string;
+  requestFields?: Readonly<Record<string, unknown>>;
   /** Injected so tests can drive the fallback chain without hitting the network. */
   fetchImpl?: typeof fetch;
-  structured?: { responseFormat?: JsonSchemaResponseFormat };
+  structured?: { responseFormat?: JsonSchemaResponseFormat; signal?: AbortSignal };
+  /** Shared by the structured chain; `at` is in `clock.now()` time. */
+  deadline?: { at: number; clock: LlmClock };
 }
 
 export interface JsonSchemaResponseFormat {
@@ -516,16 +589,15 @@ export async function callGroq(
 
   const response = await doFetch(opts.url ?? GROQ_URL, {
     method: 'POST',
-    ...(opts.structured && { redirect: 'error', signal: AbortSignal.timeout(12_000) }),
+    ...(opts.structured && { redirect: 'error', signal: opts.structured.signal }),
     headers: {
       Authorization:  `Bearer ${opts.apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
       model,
-      temperature:           0.3,
-      max_completion_tokens: GROQ_MAX_TOKENS,
-      reasoning_effort:      GROQ_REASONING_EFFORT,
+      temperature: 0.3,
+      ...(opts.requestFields ?? DEFAULT_REQUEST_FIELDS),
       ...(opts.structured?.responseFormat && { response_format: opts.structured.responseFormat }),
       messages: [
         { role: 'system', content: systemPrompt },
@@ -594,7 +666,8 @@ function observeAttempt(observer: ((event: LlmAttempt) => void) | undefined, eve
 
 function supportsStrictJson(provider: string, model: string): boolean {
   return (provider === 'groq' && GROQ_MODELS.some(id => id === model))
-    || (provider === 'cerebras' && model === CEREBRAS_MODELS[0]);
+    || (provider === 'cerebras' && model === CEREBRAS_MODELS[0])
+    || (provider === 'openrouter' && model === OPENROUTER_MODELS[0]);
 }
 
 function tryModels(systemPrompt: string, userMessage: string, opts: GroqOptions): Promise<string>;
@@ -608,13 +681,26 @@ async function tryModels<T extends ClassifiedCompletion>(
   const provider = opts.providerName ?? 'groq';
   const rateLimits: GroqRateLimitError[] = [];
   let lastInvalid: InvalidLlmResponseError | null = null;
+  let outOfTime = false;
 
   for (const model of models) {
     let httpStatus: number | undefined;
+    let timeout: ReturnType<LlmClock['timeout']> | undefined;
+    if (opts.deadline) {
+      const remaining = opts.deadline.at - opts.deadline.clock.now();
+      if (remaining < STRUCTURED_MIN_ATTEMPT_MS) {
+        outOfTime = true;
+        break;
+      }
+      timeout = opts.deadline.clock.timeout(Math.min(STRUCTURED_ATTEMPT_TIMEOUT_MS, remaining));
+    }
     try {
       const raw = await callGroq(systemPrompt, userMessage, model, protocol ? {
         ...opts,
-        structured: { responseFormat: supportsStrictJson(provider, model) ? protocol.responseFormat : undefined },
+        structured: {
+          responseFormat: supportsStrictJson(provider, model) ? protocol.responseFormat : undefined,
+          signal: timeout?.signal,
+        },
       } : opts, protocol ? status => { httpStatus = status; } : undefined);
       if (!protocol) return raw;
       const result = protocol.decode(raw);
@@ -644,12 +730,16 @@ async function tryModels<T extends ClassifiedCompletion>(
         continue;
       }
       throw err;
+    } finally {
+      timeout?.clear();
     }
   }
 
   const lastRateLimit = rateLimits.at(-1);
   if (lastRateLimit) throw completeRetryHint(lastRateLimit, rateLimits, models.length);
-  throw lastInvalid ?? new GroqRateLimitError('All Groq models rate limited');
+  if (lastInvalid) throw lastInvalid;
+  if (outOfTime) throw new Error('LLM chain deadline exceeded');
+  throw new GroqRateLimitError('All Groq models rate limited');
 }
 
 /**
@@ -670,6 +760,8 @@ async function tryModels<T extends ClassifiedCompletion>(
 interface LlmFallbackOptions {
   providers: LlmProvider[];
   fetchImpl?: typeof fetch;
+  /** Only the structured chain is timed. */
+  clock?: LlmClock;
 }
 
 export function callLlmWithFallback<T extends ClassifiedCompletion>(
@@ -688,14 +780,18 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
   opts: LlmFallbackOptions & { protocol?: StructuredProtocol<T> },
 ): Promise<T | string> {
   if (opts.providers.length === 0) {
-    throw new Error('No LLM provider configured — set GROQ_API_KEY, CEREBRAS_API_KEY or both');
+    throw new Error('No LLM provider configured — set GROQ_API_KEY, OPENROUTER_API_KEY or CEREBRAS_API_KEY');
   }
 
   const rateLimits: GroqRateLimitError[] = [];
   let lastInvalid:   InvalidLlmResponseError | null = null;
   let lastError:     unknown                   = null;
+  const clock = opts.clock ?? SYSTEM_CLOCK;
+  const deadline = opts.protocol ? { at: clock.now() + STRUCTURED_CHAIN_DEADLINE_MS, clock } : undefined;
 
   for (const provider of opts.providers) {
+    // Steps left untried keep the retry hint incomplete, so none is offered.
+    if (deadline && deadline.at - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) break;
     try {
       const options = {
         apiKey:       provider.apiKey,
@@ -703,6 +799,8 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
         url:          provider.url,
         providerName: provider.name,
         fetchImpl:    opts.fetchImpl,
+        requestFields: provider.requestFields,
+        deadline,
       };
       return opts.protocol
         ? await tryModels(systemPrompt, userMessage, options, opts.protocol)
