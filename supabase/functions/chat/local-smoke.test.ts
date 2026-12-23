@@ -781,3 +781,277 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
     console.error = restore.error;
   }
 });
+
+// chat-observability spec S8, S5: what the real handler sends to Langfuse, and that it changes nothing else.
+Deno.test('local langfuse: one trace per chat_logs row, without text, that changes nothing else', async (t) => {
+  const QUESTION = 'What is the profile? synthetic-private-question';
+  const ANSWER = 'synthetic-private-answer about a software engineer.';
+  const IP = '192.0.2.88';
+  const LANGFUSE_URL = 'https://langfuse.fixture.invalid/api/public/otel/v1/traces';
+  const START = 1_700_000_000_000;
+  const env: Record<string, string> = { ...ENV_FIXTURE, OPENROUTER_API_KEY: 'synthetic-openrouter-key' };
+  const langfuseEnv = { LANGFUSE_PUBLIC_KEY: 'synthetic-langfuse-public', LANGFUSE_SECRET_KEY: 'synthetic-langfuse-secret',
+    LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid/' };
+  const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
+    warn: console.warn, error: console.error, now: Date.now, perf: performance.now };
+  const runtimeHost = globalThis as { EdgeRuntime?: unknown };
+  const lines: string[] = [];
+  let time = START;
+  let calls: string[] = [];
+  let rows: Array<Record<string, unknown>> = [];
+  let exports: Array<{ headers: Headers; body: string }> = [];
+  let background: Array<Promise<unknown>> = [];
+  let scenario = { cached: false, evidence: true, retrievalFails: false };
+  let langfuse: (signal: AbortSignal) => Promise<Response> = () => Promise.resolve(new Response('{}'));
+
+  Deno.env.get = (name: string) => env[name];
+  Date.now = () => time;
+  performance.now = () => time;
+  runtimeHost.EdgeRuntime = { waitUntil: (task: Promise<unknown>) => { background.push(task); } };
+  console.info = console.warn = console.error = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.url === LANGFUSE_URL) {
+      exports.push({ headers: request.headers, body: await request.text() });
+      return await langfuse(init!.signal!);
+    }
+    const body = request.method === 'GET' ? '' : await request.text();
+    calls.push(`${request.method} ${request.url} ${body}`
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'uuid')
+      .replace(/"created_at":"[^"]*"|created_at=gt\.[^& ]*/g, 'created_at'));
+    if (request.url === GROQ_URL) { time += 30; return new Response('synthetic-private-body', { status: 429 }); }
+    if (request.url === OPENROUTER_URL) {
+      time += 40;
+      return Response.json({ provider: 'DeepInfra', usage: { prompt_tokens: 900, completion_tokens: 40, cost: 0.0002 },
+        choices: [{ message: { content: JSON.stringify({ status: 'answered', answer: ANSWER, sourceIds: ['chunk-1'] }) } }] });
+    }
+    if (path.endsWith('/check_rate_limit')) { time += 5; return Response.json({ allowed: true }); }
+    if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) { time += 10; return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] }); }
+    if (path.endsWith('/match_documents_hybrid')) {
+      time += 20;
+      if (scenario.retrievalFails) return Response.json({ code: 'XX000', message: 'synthetic-private-db' }, { status: 500 });
+      return Response.json(scenario.evidence ? [{ id: 1, content: 'synthetic-private-retrieved',
+        source: 'profile-overview', lang: 'en', similarity: 0.99 }] : []);
+    }
+    if (path.endsWith('/chat_cache')) {
+      if (request.method !== 'GET') return new Response(null, { status: 201 });
+      time += 7;
+      return Response.json(scenario.cached ? [{ answer: ANSWER, sources: ['profile-overview'] }] : []);
+    }
+    if (path.endsWith('/chat_logs')) { rows.push(JSON.parse(body)); return new Response(null, { status: 201 }); }
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  async function boot(load: () => Promise<unknown>, extra: Record<string, string> = {}): Promise<Handler> {
+    let handler: Handler | undefined;
+    Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+    Object.assign(env, { LANGFUSE_PUBLIC_KEY: '', LANGFUSE_SECRET_KEY: '', LANGFUSE_BASE_URL: '' }, extra);
+    await load();
+    return handler!;
+  }
+
+  // Answers as soon as the handler does; `settle` then drains the background work.
+  async function send(handler: Handler, body: unknown, headers: Record<string, string> = {}) {
+    time = START;
+    calls = [];
+    rows = [];
+    exports = [];
+    background = [];
+    lines.length = 0;
+    const token = crypto.randomUUID();
+    const response = await handler(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-real-ip': IP,
+        'x-session-token': token, ...headers },
+      body: JSON.stringify(body),
+    }));
+    return { status: response.status, body: await response.text(), token, settle: () => Promise.all(background) };
+  }
+
+  type Attribute = { key: string; value: { stringValue: string } };
+  type Span = { traceId: string; spanId: string; parentSpanId?: string; name: string; kind: number;
+    startTimeUnixNano: string; endTimeUnixNano: string; attributes: Attribute[] };
+  const offset = (nano: string) => Number(BigInt(nano) / 1_000_000n) - START;
+
+  // Checks the envelope and ids, and returns the spans in a comparable shape.
+  async function trace(token: string) {
+    assert.equal(exports.length, 1, 'one export per row');
+    assert.equal(rows.length, 1);
+    const { headers, body } = exports[0];
+    assert.equal(headers.get('authorization'),
+      `Basic ${btoa('synthetic-langfuse-public:synthetic-langfuse-secret')}`);
+    assert.equal(headers.get('x-langfuse-ingestion-version'), '4');
+    const forbidden = ['synthetic-private', 'synthetic-groq-key', 'synthetic-openrouter-key', 'synthetic-service-key',
+      'synthetic-anon-key', 'synthetic-langfuse', IP, token, 'chunk-1', 'ABOUT LUIS', await cacheKey(QUESTION, 'en')];
+    if (rows[0].message_hash) forbidden.push(rows[0].message_hash as string);
+    for (const text of forbidden) assert.equal(body.includes(text), false, text);
+
+    const payload = JSON.parse(body);
+    assert.deepEqual(Object.keys(payload), ['resourceSpans']);
+    assert.equal(payload.resourceSpans.length, 1);
+    const [{ resource, scopeSpans }] = payload.resourceSpans;
+    assert.deepEqual(resource, { attributes: [{ key: 'service.name', value: { stringValue: 'portfolio-chat' } }] });
+    assert.deepEqual(scopeSpans.map((scope: { scope: unknown }) => scope.scope), [{ name: 'portfolio-chat' }]);
+    const spans: Span[] = scopeSpans[0].spans;
+    const [root] = spans;
+    assert.match(root.traceId, /^[0-9a-f]{32}$/);
+    if (rows[0].diagnostic_id) assert.equal(root.traceId, (rows[0].diagnostic_id as string).replaceAll('-', ''));
+    assert.equal(new Set(spans.map(span => span.spanId)).size, spans.length);
+    return spans.map((span, index) => {
+      assert.match(span.spanId, /^[0-9a-f]{16}$/);
+      assert.equal(span.traceId, root.traceId);
+      assert.equal(span.kind, 1);
+      assert.equal(span.parentSpanId, index ? root.spanId : undefined);
+      return { name: span.name, at: [offset(span.startTimeUnixNano), offset(span.endTimeUnixNano)],
+        attributes: Object.fromEntries(span.attributes.map(({ key, value }) => [key, value.stringValue])) };
+    });
+  }
+  const names = (spans: Array<{ name: string }>) => spans.map(span => span.name);
+  const question = { message: QUESTION, lang: 'en' };
+
+  try {
+    const plain = await boot(() => import('./index.ts?langfuse-off'));
+    const traced = await boot(() => import('./index.ts?langfuse-on'), langfuseEnv);
+
+    await t.step('answered with a fallback attempt: the full payload', async () => {
+      const result = await send(traced, question);
+      await result.settle();
+      assert.equal(result.status, 200);
+      const spans = await trace(result.token);
+      const common = {
+        'langfuse.environment': 'production', 'langfuse.trace.name': 'chat',
+        'langfuse.trace.metadata.traffic': 'visitor', 'langfuse.trace.metadata.outcome': 'answered',
+        'langfuse.trace.metadata.lang': 'en',
+        'langfuse.trace.metadata.diagnostic_id': rows[0].diagnostic_id as string,
+        'langfuse.trace.metadata.chunks_retrieved': '1', 'langfuse.trace.metadata.cited_count': '1',
+      };
+      const step = (name: string, from: number, to: number) =>
+        ({ name, at: [from, to], attributes: { ...common, 'langfuse.observation.type': 'span' } });
+      const attempt = (from: number, to: number, attributes: Record<string, string>) => ({ name: 'model_attempt',
+        at: [from, to], attributes: { ...common, 'langfuse.observation.type': 'generation',
+          'langfuse.observation.model.name': 'openai/gpt-oss-120b', ...attributes } });
+      assert.deepEqual(spans, [
+        step('chat', 0, 112),
+        step('rate_limit', 0, 5),
+        step('cache_lookup', 5, 12),
+        step('embedding', 12, 22),
+        step('retrieval', 22, 42),
+        attempt(42, 72, { 'langfuse.observation.level': 'WARNING',
+          'langfuse.observation.status_message': 'rate_limited', 'langfuse.observation.metadata.provider': 'groq',
+          'langfuse.observation.metadata.outcome': 'rate_limited',
+          'langfuse.observation.metadata.http_status': '429' }),
+        attempt(72, 112, { 'langfuse.observation.usage_details': '{"input":900,"output":40}',
+          'langfuse.observation.cost_details': '{"total":0.0002}',
+          'langfuse.observation.metadata.provider': 'openrouter',
+          'langfuse.observation.metadata.upstream': 'DeepInfra', 'langfuse.observation.metadata.outcome': 'answered',
+          'langfuse.observation.metadata.http_status': '200' }),
+      ]);
+    });
+
+    await t.step('cache hit', async () => {
+      scenario = { cached: true, evidence: true, retrievalFails: false };
+      const result = await send(traced, question);
+      await result.settle();
+      const spans = await trace(result.token);
+      assert.deepEqual(names(spans), ['chat', 'rate_limit', 'cache_lookup']);
+      assert.equal(spans[0].attributes['langfuse.trace.metadata.outcome'], 'cache_hit');
+      assert.equal(spans[0].attributes['langfuse.observation.level'], undefined);
+    });
+
+    await t.step('no evidence', async () => {
+      scenario = { cached: false, evidence: false, retrievalFails: false };
+      const result = await send(traced, question);
+      await result.settle();
+      const spans = await trace(result.token);
+      assert.deepEqual(names(spans), ['chat', 'rate_limit', 'cache_lookup', 'embedding', 'retrieval']);
+      assert.equal(spans[0].attributes['langfuse.trace.metadata.outcome'], 'no_evidence');
+    });
+
+    await t.step('HTTP 500 is an ERROR', async () => {
+      scenario = { cached: false, evidence: true, retrievalFails: true };
+      const result = await send(traced, question);
+      await result.settle();
+      assert.equal(result.status, 500);
+      const [root, ...children] = await trace(result.token);
+      assert.deepEqual(names(children), ['rate_limit', 'cache_lookup', 'embedding', 'retrieval']);
+      assert.deepEqual([root.attributes['langfuse.observation.level'],
+        root.attributes['langfuse.observation.status_message']], ['ERROR', 'retrieval_error']);
+    });
+
+    await t.step('widget report is an ERROR', async () => {
+      const result = await send(traced, { report: 'timeout', message: QUESTION });
+      await result.settle();
+      assert.equal(result.status, 204);
+      const spans = await trace(result.token);
+      assert.deepEqual(names(spans), ['chat', 'rate_limit']);
+      assert.equal(spans[0].attributes['langfuse.observation.level'], 'ERROR');
+      assert.equal(spans[0].attributes['langfuse.trace.metadata.outcome'], 'client_timeout');
+      assert.equal(spans[0].attributes['langfuse.trace.metadata.lang'], undefined);
+    });
+
+    await t.step('evaluation traffic goes to its own environment', async () => {
+      scenario = { cached: true, evidence: true, retrievalFails: false };
+      const result = await send(traced, question, { 'x-chat-traffic': 'eval' });
+      await result.settle();
+      for (const span of await trace(result.token)) {
+        assert.equal(span.attributes['langfuse.environment'], 'evaluation');
+      }
+    });
+
+    await t.step('keys absent send nothing; provider and Supabase calls are identical', async () => {
+      for (const next of [
+        { cached: false, evidence: true, retrievalFails: false },
+        { cached: true, evidence: true, retrievalFails: false },
+        { cached: false, evidence: true, retrievalFails: true },
+      ]) {
+        scenario = next;
+        const off = await send(plain, question);
+        await off.settle();
+        const before = { status: off.status, body: off.body, calls: [...calls].sort() };
+        assert.equal(exports.length, 0);
+        const on = await send(traced, question);
+        await on.settle();
+        assert.equal(exports.length, 1);
+        assert.deepEqual({ status: on.status, body: on.body, calls: [...calls].sort() }, before);
+      }
+    });
+
+    await t.step('a failing, unauthorised or hung Langfuse changes neither the response nor the row', async () => {
+      scenario = { cached: false, evidence: true, retrievalFails: false };
+      const observe = async (handler: Handler) => {
+        const result = await send(handler, question);
+        const answeredAt = time - START;
+        const response = [result.status, result.body, answeredAt];
+        await result.settle();
+        const { session_token: _token, diagnostic_id: _id, ...row } = rows[0];
+        return { response, row };
+      };
+      const baseline = await observe(plain);
+      for (const [fake, reason] of [
+        [() => Promise.reject(new Error('synthetic-private-network')), 'network'],
+        [() => Promise.resolve(new Response('synthetic-private-body', { status: 401 })), '401'],
+        // Never answers: only the 3 s limit ends it, after the response.
+        [(signal: AbortSignal) => new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }), 'timeout'],
+      ] as const) {
+        langfuse = fake;
+        assert.deepEqual(await observe(traced), baseline, reason);
+        assert.deepEqual(lines.filter(line => line.includes('langfuse')), [`[chat] langfuse export failed: ${reason}`]);
+        assert.equal(lines.join('\n').includes('synthetic-private'), false);
+      }
+    });
+  } finally {
+    Deno.serve = restore.serve;
+    Deno.env.get = restore.getEnv;
+    Date.now = restore.now;
+    performance.now = restore.perf;
+    delete runtimeHost.EdgeRuntime;
+    globalThis.fetch = restore.fetch;
+    console.info = restore.info;
+    console.warn = restore.warn;
+    console.error = restore.error;
+  }
+});

@@ -8,7 +8,7 @@
     "dev": "npx serve -l 5502 .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:edge": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/chat.test.ts scripts/ingest.test.ts",
+    "test:edge": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/chat.test.ts supabase/functions/chat/langfuse.test.ts scripts/ingest.test.ts",
     "test:db": "supabase test db",
     "test:load:local": "deno test --cached-only --no-prompt --deny-net --deny-env --config supabase/functions/deno.json supabase/functions/chat/local-load.test.ts",
     "test:smoke:local": "deno test --cached-only --no-prompt --deny-net --deny-env --allow-read=index.html,spanish/index.html --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts",

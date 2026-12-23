@@ -176,6 +176,28 @@ phase, cost per day, failures, unanswered and most repeated questions) are in
 [`supabase/queries/chat-health.sql`](supabase/queries/chat-health.sql). Run them in the
 Supabase SQL editor.
 
+### Langfuse export (optional)
+
+Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (`https://`)
+under **Edge Functions → Secrets**. To turn it off, delete any of the three and
+redeploy `chat`.
+
+- **Sent:** one trace per `chat_logs` row, with timed spans for the rate limit, cache
+  lookup, embedding, retrieval and each model attempt (model, tokens, cost, provider,
+  upstream, outcome, reason), plus outcome, traffic, language and chunk and citation
+  counts. Visitors land in environment `production`, evaluation in `evaluation`.
+- **Never sent:** question, answer, prompts, retrieved content, session token, message
+  hash, IP addresses or keys.
+- It runs after the response, with a 3 s limit and no retries. A failure prints
+  `[chat] langfuse export failed:` with the HTTP status, `timeout` or `network`, and
+  changes nothing else.
+
+**From a trace to its row:** take `diagnostic_id` from the trace metadata (it is also
+the trace id, with dashes) and run
+`SELECT * FROM public.chat_logs WHERE diagnostic_id = '<id>';`. Traces without one
+(cache hits, no evidence, widget reports, failures before generation) share no id with
+their row: match on `created_at`, `outcome` and `traffic`.
+
 ---
 
 ## Troubleshooting
