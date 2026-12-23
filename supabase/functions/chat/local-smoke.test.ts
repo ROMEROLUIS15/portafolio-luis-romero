@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL } from './lib.ts';
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -399,5 +399,151 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
     Deno.env.get = restore.getEnv;
     globalThis.fetch = restore.fetch;
     console.info = restore.info;
+  }
+});
+
+// chat-observability spec S3, S4, S5: the row the real handler sends to chat_logs.
+Deno.test('local observability: chat_logs rows carry attempts and phase times, and no content', async () => {
+  const QUESTION = 'What is the profile? synthetic-private-question';
+  const ANSWER = 'synthetic-private-answer about a software engineer.';
+  const CONTENT = 'synthetic-private-retrieved content';
+  const IP = '192.0.2.55';
+  const env: Record<string, string> = { ...ENV_FIXTURE, OPENROUTER_API_KEY: 'synthetic-openrouter-key' };
+  const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
+    warn: console.warn, now: Date.now };
+  const lines: string[] = [];
+  const rows: Array<Record<string, unknown>> = [];
+  let handler: Handler | undefined;
+  let time = restore.now();
+  let cached: Answer | undefined;
+  let evidence = true;
+  let groq: () => Response = () => new Response('synthetic-private-body', { status: 429 });
+  let openrouter: () => Response = () => Response.json({
+    provider: 'DeepInfra', usage: { prompt_tokens: 900, completion_tokens: 40, cost: 0.0002 },
+    choices: [{ message: { content: JSON.stringify({ status: 'answered', answer: ANSWER, sourceIds: ['chunk-1'] }) } }],
+  });
+  let logWrite: () => Promise<Response> = () => Promise.resolve(new Response(null, { status: 201 }));
+  let logged = Promise.withResolvers<void>();
+
+  Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+  Deno.env.get = (name: string) => env[name];
+  Date.now = () => time;
+  console.info = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  console.warn = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.url === GROQ_URL) { time += 30; return groq(); }
+    if (request.url === OPENROUTER_URL) { time += 40; return openrouter(); }
+    if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
+    if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) { time += 10; return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] }); }
+    if (path.endsWith('/match_documents_hybrid')) {
+      time += 20;
+      return Response.json(evidence
+        ? [{ id: 1, content: CONTENT, source: 'profile-overview', lang: 'en', similarity: 0.99 }] : []);
+    }
+    if (path.endsWith('/chat_cache')) {
+      return request.method === 'GET' ? Response.json(cached ? [cached] : []) : new Response(null, { status: 201 });
+    }
+    if (path.endsWith('/chat_logs')) {
+      rows.push(await request.json());
+      logged.resolve();
+      return await logWrite();
+    }
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  async function ask() {
+    logged = Promise.withResolvers<void>();
+    const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-real-ip': IP,
+        'x-session-token': crypto.randomUUID() },
+      body: JSON.stringify({ message: QUESTION, lang: 'en' }),
+    }));
+    const body = await response.json();
+    const timer = setTimeout(() => logged.reject(new Error('Missing chat audit write')), 1000);
+    try { await logged.promise; } finally { clearTimeout(timer); }
+    return { status: response.status, body, row: rows.at(-1)! };
+  }
+  const observed = (row: Record<string, unknown>) => ({
+    outcome: row.outcome, provider: row.provider, embedding_ms: row.embedding_ms, retrieval_ms: row.retrieval_ms,
+    generation_ms: row.generation_ms,
+    attempts: (row.attempts as Array<Record<string, unknown>> | null)?.map(({ latencyMs, ...attempt }) => {
+      assert.ok(Number.isInteger(latencyMs) && (latencyMs as number) >= 0);
+      return attempt;
+    }) ?? row.attempts,
+  });
+
+  try {
+    await import('./index.ts?observability');
+    const limited = { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'rate_limited', httpStatus: 429 };
+
+    const answered = await ask();
+    assert.deepEqual(answered.body, { answer: ANSWER, sources: ['profile-overview'] });
+    assert.deepEqual(Object.keys(answered.row).sort(), ['attempts', 'chunks_retrieved', 'cited_count',
+      'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash', 'model', 'outcome', 'provider',
+      'response_time_ms', 'retrieval_ms', 'session_token']);
+    assert.deepEqual(observed(answered.row), { outcome: 'answered', provider: 'openrouter', embedding_ms: 10,
+      retrieval_ms: 20, generation_ms: 70, attempts: [limited, { provider: 'openrouter', upstream: 'DeepInfra',
+        model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, promptTokens: 900,
+        completionTokens: 40, costUsd: 0.0002 }] });
+    const attemptLines = lines.filter(line => line.includes('chat_model_attempt')).map(line => JSON.parse(line));
+    assert.deepEqual(attemptLines.map(event => event.diagnosticId),
+      [answered.row.diagnostic_id, answered.row.diagnostic_id]);
+
+    openrouter = () => new Response('synthetic-private-body', { status: 429 });
+    const busy = await ask();
+    assert.equal(busy.body.answer, BUSY_MESSAGE.en);
+    assert.equal(busy.row.outcome, 'rate_limited');
+    assert.equal((busy.row.attempts as unknown[]).length, 3);
+    assert.equal(busy.row.generation_ms, 100);
+
+    groq = () => Response.json({ choices: [{ message: { content: 'synthetic-private-prose' } }] });
+    openrouter = groq;
+    const invalid = await ask();
+    assert.equal(invalid.body.answer, FALLBACK.en);
+    assert.equal(invalid.row.outcome, 'invalid_output');
+    assert.deepEqual((invalid.row.attempts as Array<{ reason: string }>).map(a => a.reason),
+      ['invalid_json', 'invalid_json', 'invalid_json']);
+
+    const empty = { provider: null, generation_ms: null, attempts: null };
+    evidence = false;
+    const noEvidence = await ask();
+    assert.deepEqual(observed(noEvidence.row), { ...empty, outcome: 'no_evidence', embedding_ms: 10, retrieval_ms: 20 });
+    assert.equal(noEvidence.row.diagnostic_id, null);
+
+    cached = { answer: ANSWER, sources: ['profile-overview'] };
+    const hit = await ask();
+    assert.deepEqual(observed(hit.row), { ...empty, outcome: 'cache_hit', embedding_ms: null, retrieval_ms: null });
+    assert.equal(hit.row.diagnostic_id, null);
+
+    // S5: a rejected, broken or hung write changes neither the answer nor its timing.
+    for (const write of [
+      () => Promise.resolve(Response.json({ message: 'synthetic-private-db-error' }, { status: 400 })),
+      () => Promise.reject(new Error('synthetic-private-network-error')),
+      () => new Promise<Response>(() => {}),
+    ]) {
+      logWrite = write;
+      const result = await ask();
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body, cached);
+    }
+
+    // S4
+    const stored = JSON.stringify(rows.map(({ session_token: _token, ...row }) => row));
+    for (const forbidden of ['synthetic-private', 'synthetic-groq-key', 'synthetic-openrouter-key',
+      'synthetic-service-key', IP, 'chunk-1', 'ABOUT LUIS']) {
+      assert.equal(stored.includes(forbidden), false, forbidden);
+      assert.equal(lines.join('\n').includes(forbidden), false, forbidden);
+    }
+  } finally {
+    Deno.serve = restore.serve;
+    Deno.env.get = restore.getEnv;
+    Date.now = restore.now;
+    globalThis.fetch = restore.fetch;
+    console.info = restore.info;
+    console.warn = restore.warn;
   }
 });

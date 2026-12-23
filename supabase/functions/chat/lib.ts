@@ -537,23 +537,44 @@ export interface JsonSchemaResponseFormat {
   json_schema: { name: string; strict: true; schema: Record<string, unknown> };
 }
 
+/** Why an attempt was rejected. A closed list: never free text from a provider. */
+export type LlmRejectionReason = 'unreadable_body' | 'truncated' | 'content_filter' | 'empty_content'
+  | 'invalid_json' | 'wrong_shape' | 'empty_answer' | 'refusal_text' | 'missing_source_ids'
+  | 'unknown_source_id' | 'no_citation' | 'timeout';
+
 export class InvalidLlmResponseError extends Error {
   readonly outcome: 'invalid_output' | 'invalid_evidence';
+  readonly reason: LlmRejectionReason;
 
-  constructor(outcome: 'invalid_output' | 'invalid_evidence') {
+  constructor(outcome: 'invalid_output' | 'invalid_evidence', reason: LlmRejectionReason) {
     super(outcome);
     this.outcome = outcome;
+    this.reason = reason;
   }
+}
+
+// A timed-out fetch or body read rejects with the signal's DOMException.
+function isTimeout(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
 }
 
 export type LlmAttemptOutcome = 'answered' | 'abstained' | 'invalid_output' | 'invalid_evidence'
   | 'empty_completion' | 'rate_limited' | 'provider_error';
 
+/** Privacy-safe facts about one model call. Absent values are omitted. */
 export interface LlmAttempt {
   provider: string;
+  /** The host OpenRouter routed to. */
+  upstream?: string;
   model: string;
   outcome: LlmAttemptOutcome;
+  reason?: LlmRejectionReason;
   httpStatus?: number;
+  latencyMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  /** OpenRouter only. */
+  costUsd?: number;
   retryAfterClass?: RetryAfterClass;
   retryAfterRange?: RetryAfterRange;
 }
@@ -568,12 +589,34 @@ interface StructuredProtocol<T extends ClassifiedCompletion> {
   observeAttempt?: (event: LlmAttempt) => void;
 }
 
+type AttemptMeta = Pick<LlmAttempt, 'upstream' | 'httpStatus' | 'promptTokens' | 'completionTokens' | 'costUsd'>;
+
+// The response body comes from outside: keep only a short plain name and
+// finite, non-negative numbers.
+const UPSTREAM_NAME = /^[A-Za-z0-9 ._-]{1,40}$/;
+
+function readResponseMeta(data: unknown, provider: string): AttemptMeta {
+  const body = data as { provider?: unknown; usage?: Record<string, unknown> | null } | null;
+  const count = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const meta: AttemptMeta = {
+    promptTokens: count(body?.usage?.prompt_tokens),
+    completionTokens: count(body?.usage?.completion_tokens),
+  };
+  if (provider === 'openrouter') {
+    const upstream = body?.provider;
+    if (typeof upstream === 'string' && UPSTREAM_NAME.test(upstream) && upstream.trim()) meta.upstream = upstream;
+    meta.costUsd = count(body?.usage?.cost);
+  }
+  return meta;
+}
+
 export async function callGroq(
   systemPrompt: string,
   userMessage: string,
   model: string,
   opts: GroqOptions,
-  captureStatus?: (status: number) => void,
+  capture?: (meta: AttemptMeta) => void,
 ): Promise<string> {
   const doFetch = opts.fetchImpl ?? fetch;
   const label   = opts.providerName ?? 'groq';
@@ -596,7 +639,7 @@ export async function callGroq(
       ],
     }),
   });
-  captureStatus?.(response.status);
+  capture?.({ httpStatus: response.status });
 
   if (!response.ok) {
     const detail = opts.structured ? '' : await response.text();
@@ -609,12 +652,19 @@ export async function callGroq(
   }
 
   const data = opts.structured
-    ? await response.json().catch(() => { throw new InvalidLlmResponseError('invalid_output'); })
+    ? await response.json().catch(err => {
+      throw new InvalidLlmResponseError('invalid_output', isTimeout(err) ? 'timeout' : 'unreadable_body');
+    })
     : await response.json();
+  if (opts.structured) capture?.(readResponseMeta(data, label));
   const completion = (opts.structured ? data?.choices : data.choices)?.[0];
   const raw = completion?.message?.content;
-  if (opts.structured && (typeof raw !== 'string' || completion.finish_reason === 'length'
-    || completion.finish_reason === 'content_filter')) throw new InvalidLlmResponseError('invalid_output');
+  if (opts.structured) {
+    const finish = completion?.finish_reason;
+    const rejected = finish === 'length' ? 'truncated' : finish === 'content_filter' ? 'content_filter'
+      : typeof raw !== 'string' ? 'empty_content' : undefined;
+    if (rejected) throw new InvalidLlmResponseError('invalid_output', rejected);
+  }
   const content = (raw ?? '').trim();
 
   // A reasoning model can burn the whole token budget on its chain-of-thought
@@ -674,7 +724,8 @@ async function tryModels<T extends ClassifiedCompletion>(
   let outOfTime = false;
 
   for (const model of models) {
-    let httpStatus: number | undefined;
+    let meta: AttemptMeta = {};
+    let startedAt: number | undefined;
     let timeout: ReturnType<LlmClock['timeout']> | undefined;
     if (opts.deadline) {
       const remaining = opts.deadline.at - opts.deadline.clock.now();
@@ -684,26 +735,36 @@ async function tryModels<T extends ClassifiedCompletion>(
       }
       timeout = opts.deadline.clock.timeout(Math.min(STRUCTURED_ATTEMPT_TIMEOUT_MS, remaining));
     }
+    // Only structured attempts are recorded, and those always carry a deadline.
+    const record = (outcome: LlmAttemptOutcome, extra: Partial<LlmAttempt> = {}) => {
+      const latencyMs = startedAt === undefined ? undefined
+        : Math.max(0, Math.round(opts.deadline!.clock.now() - startedAt));
+      observeAttempt(protocol?.observeAttempt, { provider, model, outcome, latencyMs, ...meta, ...extra });
+    };
     try {
+      startedAt = opts.deadline?.clock.now();
       const raw = await callGroq(systemPrompt, userMessage, model, protocol ? {
         ...opts,
         structured: {
           responseFormat: supportsStrictJson(provider, model) ? protocol.responseFormat : undefined,
           signal: timeout?.signal,
         },
-      } : opts, protocol ? status => { httpStatus = status; } : undefined);
+      } : opts, protocol ? update => { meta = { ...meta, ...update }; } : undefined);
       if (!protocol) return raw;
       const result = protocol.decode(raw);
-      observeAttempt(protocol.observeAttempt, { provider, model, outcome: result.outcome, httpStatus });
+      record(result.outcome);
       return result;
     } catch (err) {
       if (protocol) {
         const outcome = err instanceof InvalidLlmResponseError ? err.outcome
           : err instanceof GroqRateLimitError ? 'rate_limited'
           : err instanceof GroqEmptyCompletionError ? 'empty_completion' : 'provider_error';
+        const reason = err instanceof InvalidLlmResponseError ? err.reason
+          : err instanceof GroqEmptyCompletionError ? 'empty_content'
+          : isTimeout(err) ? 'timeout' : undefined;
         const retryAfterClass = err instanceof GroqRateLimitError ? err.retryAfterClass : undefined;
         const retryAfterRange = err instanceof GroqRateLimitError ? err.retryAfterRange : undefined;
-        observeAttempt(protocol.observeAttempt, { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange });
+        record(outcome, { reason, retryAfterClass, retryAfterRange });
       }
       if (err instanceof GroqRateLimitError) {
         if (!protocol) console.warn('[chat]', err.message);
@@ -711,7 +772,7 @@ async function tryModels<T extends ClassifiedCompletion>(
         continue; // try the next model
       }
       if (err instanceof GroqEmptyCompletionError) {
-        if (protocol) lastInvalid = new InvalidLlmResponseError('invalid_output');
+        if (protocol) lastInvalid = new InvalidLlmResponseError('invalid_output', 'empty_content');
         else console.warn('[chat]', err.message);
         continue; // try the next model
       }
