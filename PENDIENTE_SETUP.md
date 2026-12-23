@@ -71,7 +71,7 @@ supabase secrets set \
 ## Paso 6 — Desplegar la Edge Function
 
 ```bash
-supabase functions deploy chat --project-ref TU_PROJECT_REF
+supabase functions deploy chat --remote=TU_PROJECT_REF --no-verify-jwt --use-api
 ```
 
 La URL de la función quedará:

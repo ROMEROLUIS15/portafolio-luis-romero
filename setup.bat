@@ -83,7 +83,7 @@ if %ERRORLEVEL% NEQ 0 (
 
 echo.
 echo [4/5] Desplegando Edge Function...
-call supabase functions deploy chat --project-ref %SUPABASE_PROJECT_REF%
+call supabase functions deploy chat --remote=%SUPABASE_PROJECT_REF% --no-verify-jwt --use-api
 if %ERRORLEVEL% NEQ 0 (
     echo ERROR: Fallo al desplegar la Edge Function.
     pause
