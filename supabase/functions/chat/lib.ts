@@ -35,6 +35,9 @@ export const GROQ_MAX_TOKENS = 1024;
 // gpt-oss only. Keeps the hidden chain-of-thought short so the token budget
 // above is spent on the answer rather than on reasoning.
 export const GROQ_REASONING_EFFORT = 'low';
+// Low, because answers restate retrieved facts. Not 0: that does not guarantee
+// identical answers, and it can make reasoning models repeat themselves.
+export const LLM_TEMPERATURE = 0.1;
 
 // Tried in order. Each Groq model has its own rate-limit bucket, so if the
 // primary is throttled we fall back to a second model on the same account.
@@ -584,7 +587,7 @@ export async function callGroq(
     },
     body: JSON.stringify({
       model,
-      temperature: 0.3,
+      temperature: LLM_TEMPERATURE,
       ...(opts.requestFields ?? DEFAULT_REQUEST_FIELDS),
       ...(opts.structured?.responseFormat && { response_format: opts.structured.responseFormat }),
       messages: [

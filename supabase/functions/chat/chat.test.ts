@@ -600,7 +600,7 @@ Deno.test('OpenRouter request — routing, reasoning and strict schema, with no 
   assertEquals(init.headers, { Authorization: 'Bearer o', 'Content-Type': 'application/json' });
   const body = JSON.parse(String(init.body));
   assertEquals(body.model, 'openai/gpt-oss-120b');
-  assertEquals(body.temperature, 0.3);
+  assertEquals(body.temperature, 0.1);
   assertEquals(body.max_tokens, GROQ_MAX_TOKENS);
   assertEquals('max_completion_tokens' in body, false);
   assertEquals(body.reasoning, { effort: 'low' });
@@ -619,7 +619,7 @@ Deno.test('Groq request bodies are byte-identical to what they were', async () =
     providers: buildProviders(ALL_KEYS), fetchImpl,
   }), GroqRateLimitError);
   const expected = (model: string) =>
-    `{"model":"${model}","temperature":0.3,"max_completion_tokens":1024,"reasoning_effort":"low",` +
+    `{"model":"${model}","temperature":0.1,"max_completion_tokens":1024,"reasoning_effort":"low",` +
     '"messages":[{"role":"system","content":"sys"},{"role":"user","content":"msg"}]}';
   assertEquals(requests.filter((r) => r.url !== OR_URL).map((r) => r.init.body), [
     'openai/gpt-oss-120b', 'openai/gpt-oss-20b',
@@ -901,7 +901,7 @@ Deno.test('callGroqWithFallback — sends reasoning params gpt-oss needs', async
 
   assertEquals(sent.max_completion_tokens, GROQ_MAX_TOKENS);
   assertEquals(sent.reasoning_effort, 'low');
-  assertEquals(sent.temperature, 0.3);
+  assertEquals(sent.temperature, 0.1);
   assertEquals((sent as { max_tokens?: number }).max_tokens, undefined);
 });
 
