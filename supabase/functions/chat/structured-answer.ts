@@ -146,12 +146,12 @@ export function emitChatModelAttempt(
   input: LlmAttempt & { diagnosticId?: string },
   write: (line: string) => void = console.info,
 ): void {
-  const { provider, model, outcome, httpStatus, retryAfterClass, diagnosticId } = input;
+  const { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
     && !(provider === 'cerebras' && CEREBRAS_MODELS.some(id => id === model))) return;
   try {
     write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome,
-      httpStatus, retryAfterClass, diagnosticId }));
+      httpStatus, retryAfterClass, retryAfterRange, diagnosticId }));
   } catch {
     // Console failures must not affect model fallback.
   }
