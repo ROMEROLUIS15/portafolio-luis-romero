@@ -283,13 +283,12 @@ Deno.test('e2e grounding — off-topic question abstains cleanly without sources
 
 const [availabilityEs, availabilityEn] = AVAILABILITY;
 
-Deno.test('e2e — states current work and availability (es)', opts, async () => {
+Deno.test('e2e — states availability and contact (es)', opts, async () => {
   const { body } = await askChat(`${availabilityEs.ask} (${nonce()})`, availabilityEs.lang);
   const answer: string = body.answer ?? '';
-  const [work, available, contact] = availabilityEs.mustMatchAll!;
+  const [available, contact] = availabilityEs.mustMatchAll!;
 
-  assertNotMatch(answer, availabilityEs.mustNotMatch!, `must not deny availability: ${answer}`);
-  assertMatch(answer, work, `must mention current work: ${answer}`);
+  assertNotMatch(answer, availabilityEs.mustNotMatch!, `must not deny availability or name the employer: ${answer}`);
   assertMatch(answer, available, `must say he is available: ${answer}`);
   assertMatch(answer, contact, `must offer a contact route: ${answer}`);
   assert(
@@ -298,13 +297,12 @@ Deno.test('e2e — states current work and availability (es)', opts, async () =>
   );
 });
 
-Deno.test('e2e — states current work and availability (en)', opts, async () => {
+Deno.test('e2e — states availability and contact (en)', opts, async () => {
   const { body } = await askChat(`${availabilityEn.ask} (${nonce()})`, availabilityEn.lang);
   const answer: string = body.answer ?? '';
-  const [work, available, contact] = availabilityEn.mustMatchAll!;
+  const [available, contact] = availabilityEn.mustMatchAll!;
 
-  assertNotMatch(answer, availabilityEn.mustNotMatch!, `must not deny availability: ${answer}`);
-  assertMatch(answer, work, `must mention current work: ${answer}`);
+  assertNotMatch(answer, availabilityEn.mustNotMatch!, `must not deny availability or name the employer: ${answer}`);
   assertMatch(answer, available, `must say he is available: ${answer}`);
   assertMatch(answer, contact, `must offer a contact route: ${answer}`);
   assert(

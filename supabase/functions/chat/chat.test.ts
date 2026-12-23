@@ -209,6 +209,7 @@ Deno.test('Property 6 — System prompt says Luis is available and spells out bo
   assertMatch(buildSystemPrompt([chunk(0.9)], 'es'), /está disponible para trabajar y abierto a nuevos proyectos y ofertas/);
   assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /is available for work and open to new projects and offers/);
   for (const lang of ['es', 'en'] as const) {
+    assertMatch(buildSystemPrompt([], lang), /(No menciones|Do not mention).*(empleo actual|current job)/);
     assertMatch(buildSystemPrompt([], lang), /lueduar15@gmail\.com.*\+58 424 709 2980/);
   }
 });
