@@ -175,6 +175,9 @@ async function retrieveChunks(embedding: number[], queryText: string, lang: Lang
 
 // ─── Logging (fire-and-forget, never blocks the response) ─────────────────────
 
+// Retry-After classification stays in the console event only.
+type StoredAttempt = Omit<LlmAttempt, 'retryAfterClass' | 'retryAfterRange'>;
+
 async function logRequest(opts: {
   sessionToken:    string;
   lang:            Lang;
@@ -185,6 +188,11 @@ async function logRequest(opts: {
   provider:        string | null;
   model:           string | null;
   citedCount:      number | null;
+  diagnosticId:    string | null;
+  attempts:        StoredAttempt[] | null;
+  embeddingMs:     number | null;
+  retrievalMs:     number | null;
+  generationMs:    number | null;
 }): Promise<void> {
   const { error } = await supabaseAdmin.from('chat_logs').insert({
     session_token:    opts.sessionToken,
@@ -196,6 +204,11 @@ async function logRequest(opts: {
     provider:         opts.provider,
     model:            opts.model,
     cited_count:      opts.citedCount,
+    diagnostic_id:    opts.diagnosticId,
+    attempts:         opts.attempts,
+    embedding_ms:     opts.embeddingMs,
+    retrieval_ms:     opts.retrievalMs,
+    generation_ms:    opts.generationMs,
   });
 
   if (error) {
@@ -277,6 +290,11 @@ async function runRagPipeline(
   corsHeaders: Record<string, string>
 ): Promise<Response> {
   let lastAttempt: LlmAttempt | null = null;
+  // Filled as each phase runs; a phase that did not run stays null.
+  let attempts: StoredAttempt[] | null = null;
+  let embeddingMs: number | null = null;
+  let retrievalMs: number | null = null;
+  let generationMs: number | null = null;
   const finish = (result: ChatResponse, event: Omit<Parameters<typeof emitChatTelemetry>[0], 'elapsedMs'>) => {
     const elapsedMs = Date.now() - startTime;
     void logRequest({
@@ -289,6 +307,11 @@ async function runRagPipeline(
       provider:        lastAttempt?.provider ?? null,
       model:           lastAttempt?.model ?? null,
       citedCount:      event.citedCount,
+      diagnosticId:    event.diagnosticId ?? null,
+      attempts,
+      embeddingMs,
+      retrievalMs,
+      generationMs,
     }).catch(() => {});
     emitChatTelemetry({ ...event, elapsedMs });
     return jsonResponse({
@@ -311,13 +334,20 @@ async function runRagPipeline(
   let chunks: ChunkResult[];
   try {
     const [embedding, cronixToken, profileMetricsToken] = await Promise.all([
-      generateEmbedding(message),
+      (async () => {
+        const start = Date.now();
+        const vector = await generateEmbedding(message);
+        embeddingMs = Date.now() - start;
+        return vector;
+      })(),
       readCacheGeneration('get_cronix_cache_generation'),
       readCacheGeneration('get_profile_metrics_cache_generation'),
     ]);
     cronixGeneration = cronixToken;
     profileMetricsGeneration = profileMetricsToken;
+    const retrievalStart = Date.now();
     chunks = await retrieveChunks(embedding, message, lang);
+    retrievalMs = Date.now() - retrievalStart;
   } catch (err) {
     emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
       citedCount: 0, elapsedMs: Date.now() - startTime });
@@ -333,14 +363,20 @@ async function runRagPipeline(
   // Correlate only these provider attempts and their terminal decision, never visitor sessions.
   const diagnosticId = crypto.randomUUID();
   const generation = { route: 'generation', cache: 'miss', retrievedCount: chunks.length, diagnosticId } as const;
+  const recorded: StoredAttempt[] = [];
+  attempts = recorded;
+  const generationStart = Date.now();
   try {
     const result = await generateStructuredChatAnswer(message, chunks, lang, {
       providers: LLM_PROVIDERS,
       observeAttempt: event => {
         lastAttempt = event;
+        const { retryAfterClass: _class, retryAfterRange: _range, ...stored } = event;
+        recorded.push(stored);
         emitChatModelAttempt({ ...event, diagnosticId });
       },
     });
+    generationMs = Date.now() - generationStart;
     if (shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
@@ -348,6 +384,7 @@ async function runRagPipeline(
     return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount,
       retryDecision: 'not_needed' });
   } catch (err) {
+    generationMs = Date.now() - generationStart;
     if (err instanceof GroqRateLimitError) {
       // At least one model reported a rate limit. Keep the busy response even
       // when other outcomes or unusable waits make a retry offer unsafe.

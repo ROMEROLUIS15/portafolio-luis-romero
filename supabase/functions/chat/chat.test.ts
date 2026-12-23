@@ -54,6 +54,7 @@ import {
   stripMarkdown,
   stripMetaPrefix,
   type ChunkResult,
+  type LlmAttempt,
 } from './lib.ts';
 import { emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
@@ -488,12 +489,13 @@ Deno.test('provider diagnostics retain every configured model attempt but exclud
   await assertRejects(() => generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], 'en', {
     providers: provider,
     fetchImpl,
+    clock: fakeClock().clock,
     observeAttempt: attempt => emitChatModelAttempt({ ...attempt, diagnosticId }, write),
   }), GroqRateLimitError);
   emitChatModelAttempt({ provider: 'openrouter', model: 'unconfigured-model', outcome: 'provider_error' }, write);
   const configured = [['groq', GROQ_MODELS[0]], ['openrouter', OPENROUTER_MODELS[0]], ['groq', GROQ_MODELS[1]]];
   assertEquals(events, configured.map(([provider, model]) => ({ event: 'chat_model_attempt', provider, model,
-    outcome: 'rate_limited', httpStatus: 429, retryAfterClass: 'missing', diagnosticId })));
+    outcome: 'rate_limited', httpStatus: 429, latencyMs: 0, retryAfterClass: 'missing', diagnosticId })));
 });
 
 Deno.test('callLlmWithFallback — no provider configured is a clear error, not a silent hang', async () => {
@@ -528,6 +530,8 @@ const OR_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const ALL_KEYS = { groq: 'g', openrouter: 'o' };
 
 const structuredOk = () => respond(JSON.stringify({ status: 'answered', answer: 'Yes.', sourceIds: ['chunk-1'] }));
+
+const respondRaw = (body: string) => new Response(body, { status: 200 });
 
 /** Records each request as "provider model" and replies through `reply`. */
 function recordingFetch(reply: (step: string, call: number) => Response | Promise<Response>) {
@@ -719,11 +723,12 @@ Deno.test('OpenRouter attempts are logged; unknown models are not', async () => 
   await assertRejects(() => ask({
     providers: buildProviders({ openrouter: 'o' }),
     fetchImpl,
+    clock: fakeClock().clock,
     observeAttempt: (attempt) => emitChatModelAttempt(attempt, write),
   }));
   emitChatModelAttempt({ provider: 'openrouter', model: 'unconfigured-model', outcome: 'provider_error' }, write);
   assertEquals(events, [{ event: 'chat_model_attempt', provider: 'openrouter', model: 'openai/gpt-oss-120b',
-    outcome: 'provider_error', httpStatus: 402 }]);
+    outcome: 'provider_error', httpStatus: 402, latencyMs: 0 }]);
 });
 
 Deno.test('no provider configured — the error names every key that would fix it', async () => {
@@ -1061,4 +1066,120 @@ Deno.test('shouldCacheAnswer — caches only answered responses backed by source
   assertEquals(shouldCacheAnswer('abstained', []), false);
   assertEquals(shouldCacheAnswer('abstained', ['profile-overview']), false);
   assertEquals(shouldCacheAnswer('no_evidence', []), false);
+});
+
+// ─── Attempt observability (chat-observability spec S1, S2, S4) ──────────────
+
+function collectAttempts(reply: (step: string, call: number) => Response | Promise<Response>,
+  keys: { groq?: string; openrouter?: string } = ALL_KEYS) {
+  const attempts: LlmAttempt[] = [];
+  const { state, clock } = fakeClock();
+  const { fetchImpl } = recordingFetch((step, call) => {
+    state.time += call * 100;
+    return reply(step, call);
+  });
+  const result = ask({ providers: buildProviders(keys), fetchImpl, clock,
+    observeAttempt: attempt => { attempts.push(JSON.parse(JSON.stringify(attempt))); } });
+  return { attempts, result };
+}
+
+const completion = (content: unknown, extra: Record<string, unknown> = {}, finishReason = 'stop') =>
+  Response.json({ choices: [{ finish_reason: finishReason, message: { content } }], ...extra });
+const answerJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({ status: 'answered', answer: 'Yes.', sourceIds: ['chunk-1'], ...overrides });
+
+Deno.test('attempt record — latency, usage, upstream and cost of every attempt, absent values omitted', async () => {
+  const { attempts, result } = collectAttempts((_step, call) => call === 1 ? status(429) : completion(answerJson(), {
+    provider: 'Deep Infra_v2.1-x',
+    usage: { prompt_tokens: 812, completion_tokens: 64, cost: 0.000123 },
+  }));
+  await result;
+  assertEquals(attempts, [
+    { provider: 'groq', model: GROQ_MODELS[0], outcome: 'rate_limited', httpStatus: 429, latencyMs: 100,
+      retryAfterClass: 'missing' },
+    { provider: 'openrouter', upstream: 'Deep Infra_v2.1-x', model: OPENROUTER_MODELS[0], outcome: 'answered',
+      httpStatus: 200, latencyMs: 200, promptTokens: 812, completionTokens: 64, costUsd: 0.000123 },
+  ]);
+});
+
+Deno.test('attempt record — upstream and cost are only taken from OpenRouter', async () => {
+  const { attempts, result } = collectAttempts(() => completion(answerJson(), {
+    provider: 'Somebody', usage: { prompt_tokens: 0, completion_tokens: 3, cost: 4 },
+  }), { groq: 'g' });
+  await result;
+  assertEquals(attempts, [{ provider: 'groq', model: GROQ_MODELS[0], outcome: 'answered', httpStatus: 200,
+    latencyMs: 100, promptTokens: 0, completionTokens: 3 }]);
+});
+
+Deno.test('attempt record — odd upstream names and numbers are omitted and change nothing', async () => {
+  const odd = [
+    { provider: 'x'.repeat(41), usage: { prompt_tokens: -1, completion_tokens: '7', cost: null } },
+    { provider: 'evil\nname', usage: 'nothing' },
+    { provider: 'Ünicode', usage: null },
+    { provider: '   ' },
+    { provider: { name: 'x' }, usage: { prompt_tokens: {}, cost: -0.1 } },
+  ];
+  for (const extra of odd) {
+    const { attempts, result } = collectAttempts(() => completion(answerJson(), extra), { openrouter: 'o' });
+    assertEquals((await result).answer, 'Yes.');
+    assertEquals(attempts, [{ provider: 'openrouter', model: OPENROUTER_MODELS[0], outcome: 'answered',
+      httpStatus: 200, latencyMs: 100 }]);
+  }
+  // 1e999 parses to Infinity.
+  const body = `{"choices":[{"message":{"content":${JSON.stringify(answerJson())}}}],` +
+    `"provider":"${'x'.repeat(40)}","usage":{"prompt_tokens":1e999,"cost":1e999}}`;
+  const { attempts, result } = collectAttempts(() => new Response(body), { openrouter: 'o' });
+  await result;
+  assertEquals(attempts, [{ provider: 'openrouter', upstream: 'x'.repeat(40), model: OPENROUTER_MODELS[0],
+    outcome: 'answered', httpStatus: 200, latencyMs: 100 }]);
+});
+
+const failingBody = (name: string) => new Response(new ReadableStream({
+  start(controller) { controller.error(new DOMException('synthetic', name)); },
+}));
+
+const REJECTIONS: Array<[string, () => Response | Promise<Response>, string, string]> = [
+  ['unreadable body', () => respondRaw('not an HTTP JSON body'), 'invalid_output', 'unreadable_body'],
+  ['truncated', () => completion(answerJson(), {}, 'length'), 'invalid_output', 'truncated'],
+  ['content filter', () => completion(answerJson(), {}, 'content_filter'), 'invalid_output', 'content_filter'],
+  ['no content', () => completion(null), 'invalid_output', 'empty_content'],
+  ['blank content', () => completion('  '), 'empty_completion', 'empty_content'],
+  ['not JSON', () => completion('prose'), 'invalid_output', 'invalid_json'],
+  ['not an object', () => completion('[]'), 'invalid_output', 'wrong_shape'],
+  ['extra key', () => completion(answerJson({ extra: 1 })), 'invalid_output', 'wrong_shape'],
+  ['empty answer', () => completion(answerJson({ answer: ' ' })), 'invalid_output', 'empty_answer'],
+  ['refusal', () => completion(answerJson({ answer: "I don't have that detail on hand." })), 'invalid_output',
+    'refusal_text'],
+  ['no sourceIds', () => completion(answerJson({ sourceIds: undefined })), 'invalid_evidence', 'missing_source_ids'],
+  ['unknown id', () => completion(answerJson({ sourceIds: ['chunk-9'] })), 'invalid_evidence', 'unknown_source_id'],
+  ['no citation', () => completion(answerJson({ sourceIds: [] })), 'invalid_evidence', 'no_citation'],
+  ['body timeout', () => failingBody('TimeoutError'), 'invalid_output', 'timeout'],
+  ['request timeout', () => Promise.reject(new DOMException('synthetic', 'TimeoutError')), 'provider_error',
+    'timeout'],
+];
+
+for (const [name, reply, outcome, reason] of REJECTIONS) {
+  Deno.test(`rejection reason — ${name} is ${reason}, outcome and fallback unchanged`, async () => {
+    const { attempts, result } = collectAttempts((_step, call) => call === 1 ? reply() : completion(answerJson()));
+    assertEquals((await result).answer, 'Yes.');
+    assertEquals(attempts.map(a => [a.provider, a.outcome, a.reason]),
+      [['groq', outcome, reason], ['openrouter', 'answered', undefined]]);
+  });
+}
+
+Deno.test('rejection reason — an HTTP error has none', async () => {
+  const { attempts, result } = collectAttempts((_step, call) => call === 1 ? status(503) : completion(answerJson()));
+  await result;
+  assertEquals(attempts[0], { provider: 'groq', model: GROQ_MODELS[0], outcome: 'provider_error', httpStatus: 503,
+    latencyMs: 100 });
+});
+
+Deno.test('attempt console event carries the new fields and nothing else', () => {
+  let line = '';
+  emitChatModelAttempt({ provider: 'openrouter', upstream: 'DeepInfra', model: OPENROUTER_MODELS[0],
+    outcome: 'invalid_output', reason: 'invalid_json', httpStatus: 200, latencyMs: 5, promptTokens: 1,
+    completionTokens: 2, costUsd: 0.5 }, written => { line = written; });
+  assertEquals(JSON.parse(line), { event: 'chat_model_attempt', provider: 'openrouter', upstream: 'DeepInfra',
+    model: OPENROUTER_MODELS[0], outcome: 'invalid_output', reason: 'invalid_json', httpStatus: 200, latencyMs: 5,
+    promptTokens: 1, completionTokens: 2, costUsd: 0.5 });
 });

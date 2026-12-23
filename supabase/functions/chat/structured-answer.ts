@@ -55,32 +55,33 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
   try {
     value = JSON.parse(unwrapJsonFence(raw));
   } catch {
-    throw new InvalidLlmResponseError('invalid_output');
+    throw new InvalidLlmResponseError('invalid_output', 'invalid_json');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new InvalidLlmResponseError('invalid_output');
+    throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
   const { status, answer, sourceIds } = value as Record<string, unknown>;
   if ((status !== 'answered' && status !== 'abstained') || typeof answer !== 'string'
     || Object.keys(value).some(key => key !== 'status' && key !== 'answer' && key !== 'sourceIds')) {
-    throw new InvalidLlmResponseError('invalid_output');
+    throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
-  if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence');
+  if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence', 'missing_source_ids');
   if (status === 'abstained') return { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0 };
 
   const text = stripMarkdown(stripMetaPrefix(answer)).trim();
-  if (!text || EXPLICIT_REFUSALS.some(pattern => pattern.test(text))) {
-    throw new InvalidLlmResponseError('invalid_output');
+  if (!text) throw new InvalidLlmResponseError('invalid_output', 'empty_answer');
+  if (EXPLICIT_REFUSALS.some(pattern => pattern.test(text))) {
+    throw new InvalidLlmResponseError('invalid_output', 'refusal_text');
   }
   const cited = new Set<string>();
   const sources = new Set<string>();
   for (const id of sourceIds) {
     const source = typeof id === 'string' ? sourceById.get(id) : undefined;
-    if (!source) throw new InvalidLlmResponseError('invalid_evidence');
+    if (!source) throw new InvalidLlmResponseError('invalid_evidence', 'unknown_source_id');
     cited.add(id);
     sources.add(source);
   }
-  if (!cited.size) throw new InvalidLlmResponseError('invalid_evidence');
+  if (!cited.size) throw new InvalidLlmResponseError('invalid_evidence', 'no_citation');
   return { outcome: 'answered', answer: text, sources: [...sources], citedCount: cited.size };
 }
 
@@ -152,12 +153,13 @@ export function emitChatModelAttempt(
   input: LlmAttempt & { diagnosticId?: string },
   write: (line: string) => void = console.info,
 ): void {
-  const { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange, diagnosticId } = input;
+  const { provider, upstream, model, outcome, reason, httpStatus, latencyMs, promptTokens, completionTokens,
+    costUsd, retryAfterClass, retryAfterRange, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
     && !(provider === 'openrouter' && OPENROUTER_MODELS.some(id => id === model))) return;
   try {
-    write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome,
-      httpStatus, retryAfterClass, retryAfterRange, diagnosticId }));
+    write(JSON.stringify({ event: 'chat_model_attempt', provider, upstream, model, outcome, reason, httpStatus,
+      latencyMs, promptTokens, completionTokens, costUsd, retryAfterClass, retryAfterRange, diagnosticId }));
   } catch {
     // Console failures must not affect model fallback.
   }
