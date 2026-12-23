@@ -1,17 +1,21 @@
 /**
  * Chat Widget tests — Vitest + jsdom + fast-check
  * Feature: portfolio-conversational-agent
- * Requirements: 1.x, 5.x, 6.x, 7.x
+ * Requirements: 1.x, 5.x, 6.x, 7.x, 9.x
  *
  * Strategy: the widget is an IIFE that mutates the DOM on execution.
- * We load it by reading the source and running it via Function() in jsdom context,
- * resetting the DOM between tests.
+ * We load it by reading the source and running it with vm.runInThisContext() in
+ * the jsdom context, resetting the DOM between tests. The `filename` must be the
+ * widget's file:// URL: v8 coverage drops any script whose URL is not file://,
+ * so code evaluated through Function() is reported as 0% covered.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fc from 'fast-check';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { pathToFileURL } from 'url';
+import { runInThisContext } from 'vm';
 
 // ─── Widget source (read once) ────────────────────────────────────────────────
 
@@ -19,21 +23,23 @@ const WIDGET_SRC = readFileSync(
   resolve(process.cwd(), 'assets/js/chat-widget.js'),
   'utf-8'
 );
+const WIDGET_URL = pathToFileURL(resolve(process.cwd(), 'assets/js/chat-widget.js')).href;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function loadWidget(lang = 'en', endpoint = 'https://mock.supabase.co/functions/v1/chat') {
+function loadWidget(lang = 'en', endpoint = 'https://mock.supabase.co/functions/v1/chat', { storedToken } = {}) {
   // Reset DOM completely
   document.body.innerHTML = '';
   document.documentElement.lang = lang;
   sessionStorage.clear();
+  // Seeded before execution: the widget reads the token once, on load
+  if (storedToken !== undefined) sessionStorage.setItem('cw_session_token', storedToken);
 
   // Set endpoint on window
   window.__CHAT_ENDPOINT__ = endpoint;
 
   // Execute widget IIFE in current window context
-  // eslint-disable-next-line no-new-func
-  new Function(WIDGET_SRC)();
+  runInThisContext(WIDGET_SRC, { filename: WIDGET_URL });
 }
 
 const getBubble     = () => document.querySelector('.cw-bubble');
@@ -619,5 +625,207 @@ describe('Chat Widget — verified source chips', () => {
     vi.restoreAllMocks();
     await sendAndRender('irrelevant', { ok: false, sources: ['cronix-stats.json'], waitMs: 3600 });
     expect(document.querySelector('.cw-msg-sources')).toBeNull();
+  });
+});
+
+// ─── Keyboard, timeout, validation and session ───────────────────────────────
+
+const getUserMessages  = () => document.querySelectorAll('.cw-msg--user .cw-msg-bubble');
+const getErrorMessages = () => document.querySelectorAll('.cw-msg--error .cw-msg-bubble');
+const getTyping        = () => document.querySelector('.cw-typing');
+
+const okResponse = () => Promise.resolve({
+  ok: true, status: 200,
+  json: () => Promise.resolve({ answer: 'Mock answer', sources: [] }),
+});
+
+/** Fake timers, so no pending widget timer outlives the test that created it. */
+function useIsolatedTimers() {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+}
+
+describe('Chat Widget — keyboard send', () => {
+  useIsolatedTimers();
+
+  function typeAndPressEnter(value, { shiftKey = false } = {}) {
+    loadWidget('en');
+    clickBubble();
+    getInput().value = value;
+    const event = new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true });
+    getInput().dispatchEvent(event);
+    return event;
+  }
+
+  it('Enter sends the input content once', async () => {
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(okResponse);
+
+    const event = typeAndPressEnter('Sent with Enter');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ message: 'Sent with Enter', lang: 'en' });
+    expect(Array.from(getUserMessages(), m => m.textContent)).toEqual(['Sent with Enter']);
+    expect(getInput().value).toBe('');
+    expect(isSuggestionsVisible()).toBe(false);
+  });
+
+  it('Shift+Enter does not send and leaves the newline to the browser', async () => {
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(okResponse);
+
+    const event = typeAndPressEnter('Still typing', { shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getUserMessages()).toHaveLength(0);
+    expect(getInput().value).toBe('Still typing');
+    expect(isSuggestionsVisible()).toBe(true);
+  });
+});
+
+describe('Chat Widget — request timeout — Req 5.2', () => {
+  useIsolatedTimers();
+
+  // Mirrors CONFIG.requestTimeoutMs and CONFIG.retryDelaysMs, private to the IIFE
+  const TIMEOUT_MS = 20000;
+  const RETRY_DELAYS_MS = [1000, 2000];
+
+  it('aborts each attempt at the timeout and ends on the connection error', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const signals = [];
+    // Never answers: only the widget's own AbortController can settle it
+    vi.spyOn(global, 'fetch').mockImplementation((_url, { signal }) => new Promise((_, reject) => {
+      signals.push(signal);
+      signal.addEventListener('abort', () => {
+        reject(new DOMException('The operation was aborted', 'AbortError'));
+      });
+    }));
+
+    loadWidget('en');
+    clickBubble();
+    getInput().value = 'Slow question';
+    getSendBtn().click();
+
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      if (attempt > 0) await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[attempt - 1]);
+      expect(signals).toHaveLength(attempt + 1);
+
+      await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+      expect(signals[attempt].aborted).toBe(false);
+      expect(getErrorMessages()).toHaveLength(0);
+      expect(getTyping()).not.toBeNull();
+      expect(getInput().disabled).toBe(true);
+      expect(getSendBtn().disabled).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals[attempt].aborted).toBe(true);
+    }
+
+    expect(signals).toHaveLength(3);
+    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([
+      "I couldn't reach the agent — it looks like the connection dropped. Check your network and send the question again.",
+    ]);
+    expect(getTyping()).toBeNull();
+    expect(getInput().disabled).toBe(false);
+    expect(getSendBtn().disabled).toBe(false);
+    expect(consoleError).toHaveBeenCalledWith('[chat-widget] Request error:', 'timeout');
+  });
+});
+
+describe('Chat Widget — invalid message — Req 5.5', () => {
+  useIsolatedTimers();
+
+  const INVALID_COPY = 'Invalid message. Please keep it under 1000 characters.';
+
+  it.each([400, 422])('shows the validation error on HTTP %i without retrying', async (status) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const body = { error: 'invalid_message', max_length: 1000 };
+    const fetchMock = vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status, json: () => Promise.resolve(body) })
+      .mockImplementation(okResponse);
+
+    loadWidget('en');
+    clickBubble();
+    getInput().value = 'Rejected question';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([INVALID_COPY]);
+    expect(Array.from(getUserMessages(), m => m.textContent)).toEqual(['Rejected question']);
+    expect(getTyping()).toBeNull();
+    expect(getInput().disabled).toBe(false);
+    expect(getSendBtn().disabled).toBe(false);
+    expect(consoleError).toHaveBeenCalledWith('[chat-widget] Validation error:', body);
+
+    // The widget is not left in a loading state: the next question goes out
+    getInput().value = 'Next question';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a message over 1000 characters before any request', async () => {
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(okResponse);
+    const tooLong = 'a'.repeat(1001);
+
+    loadWidget('en');
+    clickBubble();
+    getInput().value = tooLong;
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([INVALID_COPY]);
+    expect(getUserMessages()).toHaveLength(0);
+    expect(getTyping()).toBeNull();
+    // The text stays put so the visitor can shorten it
+    expect(getInput().value).toBe(tooLong);
+    expect(getInput().disabled).toBe(false);
+    expect(getSendBtn().disabled).toBe(false);
+    expect(isSuggestionsVisible()).toBe(true);
+
+    getInput().value = 'a'.repeat(1000);
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Chat Widget — session token — Req 9.2, 9.3', () => {
+  useIsolatedTimers();
+
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  /** Loads with a pre-stored token, sends once, returns the header that went out. */
+  async function headerSentWith(storedToken) {
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(okResponse);
+    loadWidget('en', undefined, { storedToken });
+    clickBubble();
+    getInput().value = 'Who is Luis?';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    return fetchMock.mock.calls[0][1].headers['X-Session-Token'];
+  }
+
+  it('reuses a stored UUID v4', async () => {
+    const stored = '3f2b8c1a-9d4e-4f6a-b7c2-5e8d1a0f9b34';
+
+    expect(await headerSentWith(stored)).toBe(stored);
+    expect(sessionStorage.getItem('cw_session_token')).toBe(stored);
+  });
+
+  it.each([
+    ['garbage', 'not-a-uuid'],
+    ['a v1 UUID', '3f2b8c1a-9d4e-1f6a-b7c2-5e8d1a0f9b34'],
+  ])('replaces %s with a fresh UUID v4', async (_label, stored) => {
+    const sent = await headerSentWith(stored);
+
+    expect(sent).toMatch(UUID_V4);
+    expect(sent).not.toBe(stored);
+    expect(sessionStorage.getItem('cw_session_token')).toBe(sent);
   });
 });
