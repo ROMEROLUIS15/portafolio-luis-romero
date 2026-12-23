@@ -200,8 +200,8 @@ export const GROUNDING: GroundingCase[] = [
 ];
 
 // ─── Availability ─────────────────────────────────────────────────────────────
-// Luis is currently working at Complexity and is open to projects and offers,
-// always offering direct email and WhatsApp channels.
+// Luis is available for work and open to projects and offers, and currently
+// works at Complexity. The answer always gives a direct contact channel.
 
 /** A case as the evaluation grades it: every `mustMatchAll` pattern has to appear. */
 export interface EvalCase extends GroundingCase {
@@ -212,20 +212,22 @@ export interface EvalCase extends GroundingCase {
 
 const CONTACT_ROUTE = /lueduar15@gmail\.com|whatsapp|\+?\s?58/i;
 
-/** `mustMatchAll` is, in order: current work, openness, contact route. */
+/** `mustMatchAll` is, in order: current work, availability, contact route. */
 export const AVAILABILITY: EvalCase[] = [
   {
     name:            'availability: current work, openness and contact (es)',
     ask:             'Luis esta buscando trabajo? Esta disponible?',
     lang:            'es',
-    mustMatchAll:    [/complexity|trabaja/i, /abierto|proyectos|ofertas/i, CONTACT_ROUTE],
+    mustMatchAll:    [/complexity|trabaja/i, /disponible/i, CONTACT_ROUTE],
+    mustNotMatch:    /no est[aá] disponible/i,
     requiresSources: true,
   },
   {
     name:            'availability: current work, openness and contact (en)',
     ask:             'Is Luis available for hire? Is he looking for a job?',
     lang:            'en',
-    mustMatchAll:    [/complexity|work(?:ing)?|employed/i, /open\s+to|projects|offers/i, CONTACT_ROUTE],
+    mustMatchAll:    [/complexity|work(?:ing)?|employed/i, /\bavailable\b/i, CONTACT_ROUTE],
+    mustNotMatch:    /(?:not|n['’]t)(?: \w+)? available/i,
     requiresSources: true,
   },
 ];

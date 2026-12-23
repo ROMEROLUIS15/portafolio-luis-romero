@@ -4,9 +4,8 @@
  * vector store so the agent answers "where does he work?" / "is he available?"
  * from fact instead of inferring it from the CV chunks.
  *
- * States Luis's current employment at Complexity clearly while also noting
- * that he is open to projects and offers, always providing direct contact
- * channels.
+ * States that Luis is available for work and open to projects and offers, that
+ * he currently works at Complexity, and how to contact him.
  *
  * The city is stated here as well as in the CV, for the same reason the start
  * date is: the CV carries "Mérida, Venezuela" only in its header chunk, which
@@ -46,7 +45,7 @@ const CONTENT: Record<'es' | 'en', string> = {
     '(Texas, Estados Unidos, remoto) desde julio de 2026, un equipo con el que está comprometido y donde disfruta lo que hace. ' +
     'Luis vive en Mérida, Venezuela, y trabaja de forma remota; su ubicación, ciudad y país son esos. ' +
     'Su terreno es el desarrollo backend y la integración de IA en producción. ' +
-    'Luis está trabajando actualmente allí, pero está abierto a escuchar nuevos proyectos y ofertas; ' +
+    'Luis está disponible para trabajar y abierto a nuevos proyectos y ofertas, además de su trabajo actual en Complexity; ' +
     'cualquier propuesta o consulta la conversa directamente con quien se la plantea. ' +
     'Si quieres escribirle, puedes hacerlo a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.',
   en:
@@ -54,7 +53,7 @@ const CONTENT: Record<'es' | 'en', string> = {
     '(Texas, United States, remote) since July 2026, a team he is committed to and where he enjoys the work. ' +
     'Luis lives in Mérida, Venezuela, and works remotely; that is his location, his city and his country. ' +
     'His ground is backend development and shipping AI to production. ' +
-    'Luis is currently working there, and he is open to projects and offers; ' +
+    'Luis is available for work and open to new projects and offers, alongside his current job at Complexity; ' +
     'any proposal or enquiry is discussed directly with whoever raises it. ' +
     'To write to him: lueduar15@gmail.com or WhatsApp +58 424 709 2980.',
 };

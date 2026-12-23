@@ -49,13 +49,15 @@ key with a spending limit in OpenRouter. When it is set, the chain is Groq
 Groq.
 The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 `SUPABASE_SERVICE_ROLE_KEY`. Keep the root `.env` file for local tooling.
+OpenRouter requests skip the Google host (`google-vertex`), which returned answers
+outside the schema or with invalid citations.
 
 ---
 
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v6` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v7` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the

@@ -599,6 +599,8 @@ En el dashboard, en **Edge Functions → Secrets**, configure `GROQ_API_KEY` y
 `openai/gpt-oss-120b`, facturado por token). Cree la clave en OpenRouter con un
 límite de gasto. Si la configura, el orden es Groq `gpt-oss-120b`, OpenRouter,
 Groq `gpt-oss-20b`. Si no la configura, el agente solo usa Groq.
+Las solicitudes a OpenRouter excluyen el host Google (`google-vertex`), que devolvía
+respuestas fuera del esquema o con citas inválidas.
 
 Supabase inyecta `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 `SUPABASE_SERVICE_ROLE_KEY` en las funciones alojadas. Reserve el archivo `.env`
@@ -611,7 +613,7 @@ Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rat
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
 el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
-despliegue actual usa el espacio de caché `chat-answer-v6` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v7` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
