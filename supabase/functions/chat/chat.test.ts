@@ -24,7 +24,6 @@ import {
 } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 
 import {
-  CEREBRAS_MODELS,
   GROQ_MAX_TOKENS,
   GROQ_URL,
   buildProviders,
@@ -33,6 +32,7 @@ import {
   GroqEmptyCompletionError,
   GroqRateLimitError,
   MAX_MESSAGE_LENGTH,
+  OPENROUTER_MODELS,
   META_PREFIXES,
   SIMILARITY_THRESHOLD,
   buildAllowedOrigins,
@@ -386,13 +386,18 @@ function status(code: number, body = '{}'): Response {
 
 Deno.test('buildProviders — a provider with no key is left out, not called and failed', () => {
   assertEquals(buildProviders({ groq: 'g' }).map((p) => p.name), ['groq']);
-  assertEquals(buildProviders({ cerebras: 'c' }).map((p) => p.name), ['cerebras']);
-  assertEquals(buildProviders({ groq: 'g', cerebras: 'c' }).map((p) => p.name), ['groq', 'cerebras']);
+  assertEquals(buildProviders({ openrouter: 'o' }).map((p) => p.name), ['openrouter']);
+  assertEquals(buildProviders({ groq: 'g', openrouter: 'o' }).map((p) => p.name), ['groq', 'openrouter', 'groq']);
   assertEquals(buildProviders({}), []);
 });
 
+Deno.test('buildProviders — a key for an unsupported provider has no effect', () => {
+  const keys = { groq: 'g', retired: 'stale-key' };
+  assertEquals(buildProviders(keys), buildProviders({ groq: 'g' }));
+});
+
 Deno.test('buildProviders — Groq is always tried first', () => {
-  const [first] = buildProviders({ cerebras: 'c', groq: 'g' });
+  const [first] = buildProviders({ openrouter: 'o', groq: 'g' });
   assertEquals(first.name, 'groq');
   assertEquals(first.url, GROQ_URL);
 });
@@ -400,19 +405,18 @@ Deno.test('buildProviders — Groq is always tried first', () => {
 Deno.test('callLlmWithFallback — a rate-limited provider falls through to the next', async () => {
   const urls: string[] = [];
   const answer = await callLlmWithFallback('sys', 'msg', {
-    providers: buildProviders({ groq: 'g', cerebras: 'c' }),
+    providers: buildProviders({ groq: 'g', openrouter: 'o' }),
     fetchImpl: ((url: string) => {
       urls.push(String(url));
       return Promise.resolve(
-        String(url) === GROQ_URL ? status(429, '{"error":"rate limited"}') : respond('from cerebras'),
+        String(url) === GROQ_URL ? status(429, '{"error":"rate limited"}') : respond('from openrouter'),
       );
     }) as unknown as typeof fetch,
   });
 
-  assertEquals(answer, 'from cerebras');
-  // Both Groq models exhausted first, then the second provider.
-  assertEquals(urls.filter((u) => u === GROQ_URL).length, GROQ_MODELS.length);
-  assertStringIncludes(urls[urls.length - 1], 'cerebras');
+  assertEquals(answer, 'from openrouter');
+  // Groq's primary model first, then the second provider.
+  assertEquals(urls, [GROQ_URL, OR_URL]);
 });
 
 Deno.test('callLlmWithFallback — a non-429 failure also falls through to the next provider', async () => {
@@ -421,7 +425,7 @@ Deno.test('callLlmWithFallback — a non-429 failure also falls through to the n
   // revoked key at the first provider would otherwise sink a request the second
   // could answer, making the fallback a liability instead of insurance.
   const answer = await callLlmWithFallback('sys', 'msg', {
-    providers: buildProviders({ groq: 'g', cerebras: 'c' }),
+    providers: buildProviders({ groq: 'g', openrouter: 'o' }),
     fetchImpl: ((url: string) =>
       Promise.resolve(
         String(url) === GROQ_URL ? status(404, 'no such model') : respond('second provider'),
@@ -437,7 +441,7 @@ Deno.test('callLlmWithFallback — every provider rate-limited still throws the 
   await assertRejects(
     () =>
       callLlmWithFallback('sys', 'msg', {
-        providers: buildProviders({ groq: 'g', cerebras: 'c' }),
+        providers: buildProviders({ groq: 'g', openrouter: 'o' }),
         fetchImpl: (() => Promise.resolve(status(429, '{}'))) as unknown as typeof fetch,
       }),
     GroqRateLimitError,
@@ -445,16 +449,15 @@ Deno.test('callLlmWithFallback — every provider rate-limited still throws the 
 });
 
 Deno.test('callLlmWithFallback — a rate limit outranks a later hard failure', async () => {
-  // Groq out of budget, Cerebras misconfigured: the visitor should still get the
-  // retryable busy message rather than a 500.
+  // Groq out of budget, everything after it broken: the visitor should still get
+  // the retryable busy message rather than a 500.
+  let calls = 0;
   await assertRejects(
     () =>
       callLlmWithFallback('sys', 'msg', {
-        providers: buildProviders({ groq: 'g', cerebras: 'c' }),
-        fetchImpl: ((url: string) =>
-          Promise.resolve(
-            String(url) === GROQ_URL ? status(429, '{}') : status(500, 'boom'),
-          )) as unknown as typeof fetch,
+        providers: buildProviders({ groq: 'g', openrouter: 'o' }),
+        fetchImpl: (() =>
+          Promise.resolve(++calls === 1 ? status(429, '{}') : status(500, 'boom'))) as unknown as typeof fetch,
       }),
     GroqRateLimitError,
   );
@@ -464,7 +467,7 @@ Deno.test('callLlmWithFallback — a retry hint reflects the full provider chain
   for (const [laterStatus, expectedWait] of [[429, 5], [503, undefined]] as const) {
     const error = await assertRejects(
       () => callLlmWithFallback('sys', 'msg', {
-        providers: buildProviders({ groq: 'g', cerebras: 'c' }),
+        providers: buildProviders({ groq: 'g', openrouter: 'o' }),
         fetchImpl: (url) => Promise.resolve(String(url) === GROQ_URL
           ? new Response(null, { status: 429, headers: { 'Retry-After': '5' } })
           : new Response(null, { status: laterStatus, headers: { 'Retry-After': '2' } })),
@@ -481,14 +484,15 @@ Deno.test('provider diagnostics retain every configured model attempt but exclud
   const events: unknown[] = [];
   const write = (line: string) => { events.push(JSON.parse(line)); };
   const fetchImpl = () => Promise.resolve(new Response(null, { status: 429 }));
-  const provider = buildProviders({ cerebras: 'synthetic-key' });
+  const provider = buildProviders({ groq: 'synthetic-key', openrouter: 'synthetic-key' });
   await assertRejects(() => generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], 'en', {
     providers: provider,
     fetchImpl,
     observeAttempt: attempt => emitChatModelAttempt({ ...attempt, diagnosticId }, write),
   }), GroqRateLimitError);
-  emitChatModelAttempt({ provider: 'cerebras', model: 'unconfigured-model', outcome: 'provider_error' }, write);
-  assertEquals(events, CEREBRAS_MODELS.map(model => ({ event: 'chat_model_attempt', provider: 'cerebras', model,
+  emitChatModelAttempt({ provider: 'openrouter', model: 'unconfigured-model', outcome: 'provider_error' }, write);
+  const configured = [['groq', GROQ_MODELS[0]], ['openrouter', OPENROUTER_MODELS[0]], ['groq', GROQ_MODELS[1]]];
+  assertEquals(events, configured.map(([provider, model]) => ({ event: 'chat_model_attempt', provider, model,
     outcome: 'rate_limited', httpStatus: 429, retryAfterClass: 'missing', diagnosticId })));
 });
 
@@ -496,7 +500,7 @@ Deno.test('callLlmWithFallback — no provider configured is a clear error, not 
   await assertRejects(
     () => callLlmWithFallback('sys', 'msg', { providers: [] }),
     Error,
-    'No LLM provider configured',
+    'No LLM provider configured — set GROQ_API_KEY or OPENROUTER_API_KEY',
   );
 });
 
@@ -521,7 +525,7 @@ Deno.test('structured chat — an unknown fragment ID falls back to valid select
 // Values are literals on purpose: they pin what goes over the wire.
 
 const OR_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const ALL_KEYS = { groq: 'g', openrouter: 'o', cerebras: 'c' };
+const ALL_KEYS = { groq: 'g', openrouter: 'o' };
 
 const structuredOk = () => respond(JSON.stringify({ status: 'answered', answer: 'Yes.', sourceIds: ['chunk-1'] }));
 
@@ -530,7 +534,7 @@ function recordingFetch(reply: (step: string, call: number) => Response | Promis
   const steps: string[] = [];
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const fetchImpl = ((url: string | URL | Request, init: RequestInit) => {
-    const name = String(url) === GROQ_URL ? 'groq' : String(url) === OR_URL ? 'openrouter' : 'cerebras';
+    const name = String(url) === GROQ_URL ? 'groq' : String(url) === OR_URL ? 'openrouter' : 'unknown';
     const step = `${name} ${JSON.parse(String(init.body)).model}`;
     steps.push(step);
     requests.push({ url: String(url), init });
@@ -564,15 +568,13 @@ const FULL_CHAIN = [
   'groq openai/gpt-oss-120b',
   'openrouter openai/gpt-oss-120b',
   'groq openai/gpt-oss-20b',
-  'cerebras gpt-oss-120b',
-  'cerebras llama-3.3-70b',
 ];
 
-Deno.test('OpenRouter chain — Groq 120b, OpenRouter, Groq 20b, then Cerebras', async () => {
+Deno.test('OpenRouter chain — Groq 120b, OpenRouter, then Groq 20b', async () => {
   const { fetchImpl, steps } = recordingFetch(() => status(429));
   await assertRejects(() => ask({ providers: buildProviders(ALL_KEYS), fetchImpl }), GroqRateLimitError);
   assertEquals(steps, FULL_CHAIN);
-  assertEquals(buildProviders(ALL_KEYS).map((p) => p.name), ['groq', 'openrouter', 'groq', 'cerebras']);
+  assertEquals(buildProviders(ALL_KEYS).map((p) => p.name), ['groq', 'openrouter', 'groq']);
 });
 
 Deno.test('OpenRouter chain — works alone when it is the only key', async () => {
@@ -583,13 +585,10 @@ Deno.test('OpenRouter chain — works alone when it is the only key', async () =
 });
 
 Deno.test('provider chains without an OpenRouter key are unchanged', async () => {
-  for (const [keys, expected] of [
-    [{ groq: 'g', openrouter: '' }, [FULL_CHAIN[0], FULL_CHAIN[2]]],
-    [{ groq: 'g', cerebras: 'c' }, [FULL_CHAIN[0], FULL_CHAIN[2], FULL_CHAIN[3], FULL_CHAIN[4]]],
-  ] as const) {
+  for (const keys of [{ groq: 'g' }, { groq: 'g', openrouter: '' }]) {
     const { fetchImpl, steps } = recordingFetch(() => status(429));
     await assertRejects(() => ask({ providers: buildProviders(keys), fetchImpl }), GroqRateLimitError);
-    assertEquals(steps, [...expected]);
+    assertEquals(steps, [FULL_CHAIN[0], FULL_CHAIN[2]]);
   }
 });
 
@@ -614,7 +613,7 @@ Deno.test('OpenRouter request — routing, reasoning and strict schema, with no 
   assertEquals(body.response_format.json_schema.strict, true);
 });
 
-Deno.test('Groq and Cerebras request bodies are byte-identical to what they were', async () => {
+Deno.test('Groq request bodies are byte-identical to what they were', async () => {
   const { fetchImpl, requests } = recordingFetch(() => status(429));
   await assertRejects(() => callLlmWithFallback('sys', 'msg', {
     providers: buildProviders(ALL_KEYS), fetchImpl,
@@ -623,7 +622,7 @@ Deno.test('Groq and Cerebras request bodies are byte-identical to what they were
     `{"model":"${model}","temperature":0.3,"max_completion_tokens":1024,"reasoning_effort":"low",` +
     '"messages":[{"role":"system","content":"sys"},{"role":"user","content":"msg"}]}';
   assertEquals(requests.filter((r) => r.url !== OR_URL).map((r) => r.init.body), [
-    'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'gpt-oss-120b', 'llama-3.3-70b',
+    'openai/gpt-oss-120b', 'openai/gpt-oss-20b',
   ].map(expected));
 });
 

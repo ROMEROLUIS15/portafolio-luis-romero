@@ -424,15 +424,15 @@ export async function cacheKey(message: string, lang: Lang): Promise<string> {
 /**
  * An OpenAI-compatible chat-completions endpoint and the models to try on it.
  *
- * There is a second provider because the first one's *daily* ceiling is a single
- * point of failure: on 2026-08-03 both Groq models hit 200k tokens/day and every
+ * There can be a second provider because the first one's *daily* ceiling is a
+ * single point of failure: on 2026-08-03 both Groq models hit 200k tokens/day and every
  * uncached question degraded to BUSY_MESSAGE for the rest of the day. Model
  * fallback within one provider does not help there — the budget is per
  * organization, so both buckets empty together.
  *
- * Cerebras serves the same `gpt-oss-120b` from a separate free-tier budget, and
- * speaks the same request shape, so answers do not change character when the
- * chain falls through — only the bill-payer does.
+ * OpenRouter serves the same `gpt-oss-120b` on a separate, paid budget, so
+ * answers do not change character when the chain falls through to it — only the
+ * bill-payer does.
  */
 export interface LlmProvider {
   name:   string;
@@ -444,10 +444,9 @@ export interface LlmProvider {
 }
 
 export const GROQ_URL     = 'https://api.groq.com/openai/v1/chat/completions';
-export const CEREBRAS_URL = 'https://api.cerebras.ai/v1/chat/completions';
 export const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
-// What Groq and Cerebras receive.
+// What Groq receives.
 const DEFAULT_REQUEST_FIELDS = {
   max_completion_tokens: GROQ_MAX_TOKENS,
   reasoning_effort:      GROQ_REASONING_EFFORT,
@@ -469,9 +468,6 @@ const OPENROUTER_REQUEST_FIELDS = {
   },
 };
 
-/** Cerebras drops the `openai/` prefix Groq uses for the same weights. */
-export const CEREBRAS_MODELS = ['gpt-oss-120b', 'llama-3.3-70b'] as const;
-
 /**
  * Pure: takes the keys, never reads the environment (that is `index.ts`'s job).
  * A provider with no key is left out entirely rather than called and failed, so
@@ -481,7 +477,7 @@ export const CEREBRAS_MODELS = ['gpt-oss-120b', 'llama-3.3-70b'] as const;
  * tried on OpenRouter before dropping to Groq's smaller one. Both steps keep
  * the name `groq`.
  */
-export function buildProviders(keys: { groq?: string; cerebras?: string; openrouter?: string }): LlmProvider[] {
+export function buildProviders(keys: { groq?: string; openrouter?: string }): LlmProvider[] {
   const openrouter: LlmProvider[] = keys.openrouter
     ? [{
       name:          'openrouter',
@@ -499,14 +495,6 @@ export function buildProviders(keys: { groq?: string; cerebras?: string; openrou
         { ...groq, models: GROQ_MODELS.slice(1) });
     } else providers.push(groq);
   } else providers.push(...openrouter);
-  if (keys.cerebras) {
-    providers.push({
-      name:   'cerebras',
-      url:    CEREBRAS_URL,
-      apiKey: keys.cerebras,
-      models: CEREBRAS_MODELS,
-    });
-  }
   return providers;
 }
 
@@ -666,7 +654,6 @@ function observeAttempt(observer: ((event: LlmAttempt) => void) | undefined, eve
 
 function supportsStrictJson(provider: string, model: string): boolean {
   return (provider === 'groq' && GROQ_MODELS.some(id => id === model))
-    || (provider === 'cerebras' && model === CEREBRAS_MODELS[0])
     || (provider === 'openrouter' && model === OPENROUTER_MODELS[0]);
 }
 
@@ -780,7 +767,7 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
   opts: LlmFallbackOptions & { protocol?: StructuredProtocol<T> },
 ): Promise<T | string> {
   if (opts.providers.length === 0) {
-    throw new Error('No LLM provider configured — set GROQ_API_KEY, OPENROUTER_API_KEY or CEREBRAS_API_KEY');
+    throw new Error('No LLM provider configured — set GROQ_API_KEY or OPENROUTER_API_KEY');
   }
 
   const rateLimits: GroqRateLimitError[] = [];

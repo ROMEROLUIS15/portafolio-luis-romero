@@ -15,7 +15,7 @@ La prueba usa el handler real de Chat con `Request` y `Response` dentro del mism
 | --- | --- |
 | Caché caliente, consultas nuevas y tráfico mixto | Tres tandas de 1, 5 y 10 solicitudes concurrentes por escenario, con 144 solicitudes en total. |
 | Ráfaga y vuelta a la línea base | Una tanda mixta de 20 solicitudes y tres solicitudes mixtas de a una. |
-| Timeout y recuperación | Un error de timeout inyectado en el Groq simulado activa el fallback a Cerebras; la siguiente consulta nueva vuelve a Groq simulado. No se espera un timeout real. |
+| Timeout y recuperación | Un error de timeout inyectado en el Groq simulado activa el fallback a OpenRouter simulado; la siguiente consulta nueva vuelve a Groq simulado. No se espera un timeout real. |
 | Denegación del limitador | Una respuesta 429 con `retry_after` sintético y sin llamadas a caché, embeddings, recuperación ni modelos. |
 
 Son 170 solicitudes reportadas, además de una de calentamiento. En las respuestas exitosas, la prueba verifica el texto, la fuente y el estado de caché mediante la telemetría, el registro de auditoría y el recuento de llamadas a dependencias. Un hit no llama a embeddings, recuperación ni modelos.

@@ -11,9 +11,9 @@ repositorio via GitHub Actions.
 
 ## AI Engineering Highlights
 
-Más allá de un portafolio estático, el asistente embebido resuelve un pipeline RAG completo en producción a **$0/mes**:
+Más allá de un portafolio estático, el asistente embebido resuelve un pipeline RAG completo en producción sobre planes gratuitos, con un respaldo opcional de pago por uso:
 
-- **Sin frameworks de orquestación:** sin LangChain ni LlamaIndex; todo el pipeline corre en TypeScript/Deno sobre Supabase Edge Functions (`gte-small` 384 dims en proceso + Groq + fallback automático a Cerebras).
+- **Sin frameworks de orquestación:** sin LangChain ni LlamaIndex; todo el pipeline corre en TypeScript/Deno sobre Supabase Edge Functions (`gte-small` 384 dims en proceso + Groq + respaldo opcional de pago en OpenRouter).
 - **Búsqueda híbrida real en SQL (`pgvector` + FTS + RRF):** combina similitud coseno (HNSW) y búsqueda léxica bilingüe (`tsvector` + GIN) mediante *Reciprocal Rank Fusion* (`k = 60`), preservando siempre el mejor candidato vectorial y un umbral de abstención `0.75`.
 - **Grounding estricto y cero PII:** salida estructurada con allowlist de citas reales, chips verificables en la UI, caché selectiva (`213 ms` promedio en hit vs `1066 ms` en inferencia primaria en telemetría de producción) y logs anonimizados vía SHA-256.
 - **Consistencia transaccional en vivo:** sincronización automática por webhook desde el repo de Cronix con RPCs atómicas en Postgres (`READ COMMITTED` + *advisory locks*) y tokens de generación (`012`) que rechazan escrituras tardías en caché.
@@ -108,7 +108,7 @@ flowchart TD
     E --> H["Hybrid Search: pgvector HNSW + tsvector GIN + RRF top 6"]
     H --> T{"max similarity >= 0.75?"}
     T -->|"No"| FB["Abstencion limpia sin llamar al LLM"]
-    T -->|"Si"| LLM["Groq (120b/20b) o Cerebras fallback + allowlist citas"]
+    T -->|"Si"| LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
     LLM --> W["Cache selectiva con fencing 012 + Log SHA-256 sin PII"]
     W --> R2["Respuesta + chips de fuentes verificadas"]
 ```
@@ -133,7 +133,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6 con el mejor candidato vectorial)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
-  ├─ LLM                ← Groq, con Cerebras como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
+  ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
   ├─ Log (async)        ← SHA-256 + outcome/provider/model/cited_count, sin PII
   └─ Response           ← { answer: string, sources: string[] }
@@ -320,7 +320,7 @@ portafolio_lerh/
 | Edge Function   | Deno / TypeScript (Supabase) — pipeline RAG custom                                     |
 | Embeddings      | Supabase `gte-small` — 384 dims (**gratis**) en proceso en `chat` (con fallback HTTP a `embed`) y vía `fetch` en ingesta/seeds |
 | Vector DB       | PostgreSQL + pgvector, índice HNSW                                                     |
-| LLM             | Groq `openai/gpt-oss-120b` y `openai/gpt-oss-20b`, con Cerebras como respaldo opcional |
+| LLM             | Groq `openai/gpt-oss-120b` y `openai/gpt-oss-20b`, con OpenRouter como respaldo opcional de pago |
 | Rate limiting   | PostgreSQL `rate_limits` — ventana deslizante 60s vía RPC atómica `check_rate_limit()` |
 | Logging         | PostgreSQL `chat_logs` — SHA-256, RLS                                                  |
 | Ingesta         | Script Deno — CV en Markdown y estadísticas en JSON, con `@supabase/supabase-js`       |
@@ -587,13 +587,12 @@ durante la ejecución de la RPC no activan ese respaldo.
 ### 3. Secrets de la Edge Function
 
 En el dashboard, en **Edge Functions → Secrets**, configure `GROQ_API_KEY` y
-`ALLOWED_ORIGINS`. Agregue `CEREBRAS_API_KEY` para habilitar el proveedor de
-respaldo. Si no configura ninguna clave de respaldo, el agente solo usa Groq.
+`ALLOWED_ORIGINS`.
 
 `OPENROUTER_API_KEY` es un respaldo opcional **de pago** (mismo modelo
 `openai/gpt-oss-120b`, facturado por token). Cree la clave en OpenRouter con un
 límite de gasto. Si la configura, el orden es Groq `gpt-oss-120b`, OpenRouter,
-Groq `gpt-oss-20b` y, si tiene su clave, Cerebras.
+Groq `gpt-oss-20b`. Si no la configura, el agente solo usa Groq.
 
 Supabase inyecta `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 `SUPABASE_SERVICE_ROLE_KEY` en las funciones alojadas. Reserve el archivo `.env`
@@ -846,7 +845,7 @@ npm run test:load:local
 
 Ejecuta 170 solicitudes medidas contra el handler real en memoria (escalones
 `1 → 5 → 10` concurrentes para caché caliente, consultas nuevas y mezcla, ráfaga de
-`20`, retorno a `1`, timeout inyectado con fallback a Cerebras y denegación `429`).
+`20`, retorno a `1`, timeout inyectado con fallback a OpenRouter y denegación `429`).
 Ver detalles del reporte y sus límites en
 [RAG_LOAD_TESTING.md](./RAG_LOAD_TESTING.md).
 
@@ -981,7 +980,6 @@ las funciones con `supabase/functions/chat/.env.local`.
 | `SUPABASE_ANON_KEY`                  | Supabase | Dashboard → Settings → API → anon public                     |
 | `SUPABASE_SERVICE_ROLE_KEY`          | Supabase | Dashboard → Settings → API → service_role                    |
 | `GROQ_API_KEY`                       | Groq     | console.groq.com → API Keys                                  |
-| `CEREBRAS_API_KEY` (opcional)        | Cerebras | cloud.cerebras.ai → API Keys                                 |
 | `OPENROUTER_API_KEY` (opcional, de pago) | OpenRouter | openrouter.ai → Keys (defina un límite de gasto)         |
 | `ALLOWED_ORIGINS`                    | CORS     | Tu dominio de Vercel, e.g. `https://tu-portfolio.vercel.app` |
 | `SUPABASE_SESSION_DB_URL` (opcional) | Supabase | Dashboard → Connect → Session pooler                         |

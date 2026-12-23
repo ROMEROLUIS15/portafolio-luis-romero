@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  buildProviders, buildSystemPrompt, cacheKey, CEREBRAS_MODELS, CEREBRAS_URL,
-  FALLBACK, GROQ_MODELS, GROQ_URL, normalizeMessage, sha256hex,
+  buildProviders, buildSystemPrompt, cacheKey, FALLBACK, GROQ_MODELS, GROQ_URL,
+  normalizeMessage, OPENROUTER_MODELS, OPENROUTER_URL, sha256hex,
 } from './lib.ts';
 import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
 
@@ -11,7 +11,7 @@ const chunks = [
   { id: 92n, content: 'Cronix processes appointment requests.', source: 'profile.json', lang: 'es', similarity: 0.84 },
   { id: 93n, content: 'Cronix has real appointments.', source: 'cronix-stats.json', lang: 'en', similarity: 0.8 },
 ];
-const providers = buildProviders({ groq: 'secret-groq', cerebras: 'secret-cerebras' });
+const providers = buildProviders({ groq: 'secret-groq', openrouter: 'secret-openrouter' });
 const answered = { status: 'answered', answer: 'According to the context, **Cronix** has handled more than 250 appointments.', sourceIds: ['chunk-3', 'chunk-1', 'chunk-3'] };
 const modelResponse = value => Response.json({ choices: [{ message: { content: typeof value === 'string' ? value : JSON.stringify(value) } }] });
 
@@ -69,7 +69,6 @@ test('malformed and invalid evidence fail through models and providers in the ex
   const results = [
     '[[ANSWER]] Inline markers should never authorize sources.',
     { ...answered, sourceIds: ['chunk-1', 'unknown'] },
-    { status: 'answered', answer: 'The stats are available.' },
     answered,
   ];
   const result = await run(async (url, init) => {
@@ -78,17 +77,17 @@ test('malformed and invalid evidence fail through models and providers in the ex
   }, event => attempts.push(event));
   assert.deepEqual(requests.map(([url, b]) => [url, b.model, Boolean(b.response_format)]), [
     [GROQ_URL, GROQ_MODELS[0], true],
+    [OPENROUTER_URL, OPENROUTER_MODELS[0], true],
     [GROQ_URL, GROQ_MODELS[1], true],
-    [CEREBRAS_URL, CEREBRAS_MODELS[0], true],
-    [CEREBRAS_URL, CEREBRAS_MODELS[1], false],
   ]);
-  assert.deepEqual(attempts.map(event => event.outcome), ['invalid_output', 'invalid_evidence', 'invalid_evidence', 'answered']);
+  assert.deepEqual(attempts.map(event => event.outcome), ['invalid_output', 'invalid_evidence', 'answered']);
   assert.deepEqual(result.sources, ['cronix-stats.json']);
 });
 
 test('all unsuccessful structured attempts stay classified and bounded', async () => {
   const invalid = [
     [{ ...answered, sourceIds: [] }, 'invalid_evidence'],
+    [{ status: 'answered', answer: 'The stats are available.' }, 'invalid_evidence'],
     [{ ...answered, answer: ' ' }, 'invalid_output'],
     [{ ...answered, answer: 'I cannot answer that from available facts.' }, 'invalid_output'],
     [{ ...answered, answer: 'No dispongo de ese dato.' }, 'invalid_output'],
@@ -104,7 +103,7 @@ test('all unsuccessful structured attempts stay classified and bounded', async (
       calls++;
       return modelResponse(response);
     }), err => err.outcome === outcome);
-    assert.equal(calls, GROQ_MODELS.length + CEREBRAS_MODELS.length);
+    assert.equal(calls, GROQ_MODELS.length + OPENROUTER_MODELS.length);
   }
 });
 
@@ -132,7 +131,7 @@ test('structured attempts redact HTTP error bodies and observer exceptions never
   assert.equal(result.outcome, 'answered');
   assert.deepEqual(observed.map(({ provider, model, outcome }) => ({ provider, model, outcome })), [
     { provider: 'groq', model: GROQ_MODELS[0], outcome: 'provider_error' },
-    { provider: 'cerebras', model: CEREBRAS_MODELS[0], outcome: 'answered' },
+    { provider: 'openrouter', model: OPENROUTER_MODELS[0], outcome: 'answered' },
   ]);
   assert.ok(!JSON.stringify(observed).includes('PRIVATE'));
   await assert.rejects(run(async () => new Response('PRIVATE upstream body', { status: 401 })), err =>
@@ -158,7 +157,7 @@ test('production console telemetry selects bounded fields and ignores writer err
   assert.equal(unknownLogged, false);
 });
 
-test('unwrapJsonFence parses markdown-fenced JSON from non-strict fallback models', async () => {
+test('unwrapJsonFence parses markdown-fenced JSON from models that ignore the schema', async () => {
   const fenced = '```json\n' + JSON.stringify(answered) + '\n```';
   const result = await run(async () => modelResponse(fenced));
   assert.equal(result.outcome, 'answered');
