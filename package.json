@@ -21,8 +21,8 @@
     "seed:contact": "deno run --env-file=.env --allow-net --allow-env scripts/seed-contact.ts",
     "seed:profile": "deno run --env-file=.env --allow-net --allow-env scripts/seed-profile.ts",
     "dedupe": "deno run --env-file=.env --allow-net --allow-env scripts/dedupe-documents.ts",
-    "deploy:chat": "supabase functions deploy chat --project-ref dsrxcqjivhvhvpqumcvb --no-verify-jwt",
-    "deploy:embed": "supabase functions deploy embed --project-ref dsrxcqjivhvhvpqumcvb",
+    "deploy:chat": "supabase functions deploy chat --remote=dsrxcqjivhvhvpqumcvb --no-verify-jwt --use-api",
+    "deploy:embed": "supabase functions deploy embed --remote=dsrxcqjivhvhvpqumcvb --use-api",
     "metrics:unify:local": "node scripts/profile-metrics-unified.mjs",
     "metrics:publish:dry-run": "node scripts/profile-metrics-publication.mjs",
     "db:migrate": "supabase db push --remote=dsrxcqjivhvhvpqumcvb"
