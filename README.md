@@ -1027,25 +1027,28 @@ logs vencidos), el workflow emite un aviso, conserva `tests_total` y
 
 ```yaml
 - name: Notify portfolio
+  env:
+    PORTFOLIO_PAT: ${{ secrets.PORTFOLIO_PAT }}
+    COMMIT_MSG: ${{ github.event.head_commit.message }}
   run: |
-    curl -s -X POST \
-      -H "Authorization: Bearer ${{ secrets.PORTFOLIO_PAT }}" \
-      -H "Accept: application/vnd.github.v3+json" \
+    jq -n --arg msg "$COMMIT_MSG" '{
+      event_type: "cronix-stats-update",
+      client_payload: {
+        appointments_total: 251,
+        active_tenants: 4,
+        rls_policies: 59,
+        rls_tables: 32,
+        pgtap_asserts: 147,
+        edge_functions: 9,
+        last_commit_msg: $msg,
+        commit_type: "feat",
+        version: "1.0.0"
+      }
+    }' | curl -fsS -X POST \
+      -H "Authorization: Bearer $PORTFOLIO_PAT" \
+      -H "Accept: application/vnd.github+json" \
       https://api.github.com/repos/ROMEROLUIS15/portafolio-luis-romero/dispatches \
-      -d '{
-        "event_type": "cronix-stats-update",
-        "client_payload": {
-          "appointments_total": 251,
-          "active_tenants": 4,
-          "rls_policies": 59,
-          "rls_tables": 32,
-          "pgtap_asserts": 147,
-          "edge_functions": 9,
-          "last_commit_msg": "${{ github.event.head_commit.message }}",
-          "commit_type": "feat",
-          "version": "1.0.0"
-        }
-      }'
+      --data @-
 ```
 
 ---

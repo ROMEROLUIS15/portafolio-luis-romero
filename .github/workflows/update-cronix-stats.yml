@@ -22,7 +22,6 @@ on:
       last_commit_msg:
         description: 'Last commit message from Cronix'
         required: false
-        default: 'Manual update'
 
 # One run at a time: both JSON files and the vector store are rewritten.
 concurrency:
@@ -32,6 +31,7 @@ concurrency:
 jobs:
   update-stats:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
 
@@ -74,10 +74,11 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/cronix-evidence"
           mkdir -p "$dir"
-          if ! { npm ci --ignore-scripts --no-audit --no-fund &&
-                 deno cache --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts; } >"$dir/setup.log" 2>&1 ||
-             ! npm run --silent metrics:smoke:local >"$dir/rag.json"; then
+          if ! { timeout 180 npm ci --ignore-scripts --no-audit --no-fund &&
+                 timeout 120 deno cache --config supabase/functions/deno.json supabase/functions/chat/local-smoke.test.ts; } >"$dir/setup.log" 2>&1 ||
+             ! timeout 120 npm run --silent metrics:smoke:local >"$dir/rag.json"; then
             rm -f "$dir/rag.json"
+            tail -n 20 "$dir/setup.log"
             echo "::warning::Offline smoke evidence failed. tests_total and profile-metrics.json keep their stored values."
           fi
 
@@ -88,7 +89,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/cronix-evidence"
           if [ -f "$dir/rag.json" ] &&
-             ! node scripts/profile-metrics-preview.mjs "$dir/rag.json" profile-metrics.json --candidate-output "$dir/candidate.json"; then
+             ! timeout 120 node scripts/profile-metrics-preview.mjs "$dir/rag.json" profile-metrics.json --candidate-output "$dir/candidate.json"; then
             rm -f "$dir/candidate.json"
             echo "::warning::Cronix CI evidence failed. tests_total and profile-metrics.json keep their stored values."
           fi
@@ -167,7 +168,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add cronix-stats.json profile-metrics.json
           git diff --staged --quiet || git commit -m "chore: update Cronix metrics [skip ci]"
-          git push
+          # Another push may have landed since the checkout.
+          git push || { git pull --rebase && git push; }
 
       - name: Re-ingest cronix-stats.json and clear stale cache
         env:
