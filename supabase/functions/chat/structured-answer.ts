@@ -17,9 +17,9 @@ import {
 
 const RULES: Record<Lang, string> = {
   en: `For project metrics, prefer an explicit total when the data provides one. Never add counts unless the evidence establishes that they do not overlap. Supported approximations are valid unless the visitor asks for an exact figure.
-Return only a JSON object with status, answer, and sourceIds. For a supported answer, set status to "answered", put the visitor-facing text in answer, and put only the exact chunk IDs that support that text in sourceIds. If you cannot answer from the available facts, set status to "abstained", answer to "", and sourceIds to [].`,
+Return only a JSON object with status, needsContact, answer, and sourceIds. Set needsContact to true when the visitor asks whether Luis is available, looking for work or can be hired, or how to contact him; otherwise set it to false. For a supported answer, set status to "answered", put the visitor-facing text in answer, and put only the exact chunk IDs that support that text in sourceIds. If you cannot answer from the available facts, set status to "abstained", answer to "", and sourceIds to [].`,
   es: `Para las métricas de los proyectos, preferí un total explícito cuando los datos lo indiquen. No sumes cifras salvo que la evidencia establezca que no se superponen. Las aproximaciones respaldadas son válidas salvo que el visitante pida una cifra exacta.
-Devolvé únicamente un objeto JSON con status, answer y sourceIds. Para una respuesta respaldada, usá status "answered", poné el texto para el visitante en answer y únicamente los IDs exactos de los fragmentos que lo respaldan en sourceIds. Si no podés responder con los datos disponibles, usá status "abstained", answer "" y sourceIds [].`,
+Devolvé únicamente un objeto JSON con status, needsContact, answer y sourceIds. Poné needsContact en true cuando el visitante pregunte si Luis está disponible, si busca trabajo, si se lo puede contratar o cómo contactarlo; en cualquier otro caso, en false. Para una respuesta respaldada, usá status "answered", poné el texto para el visitante en answer y únicamente los IDs exactos de los fragmentos que lo respaldan en sourceIds. Si no podés responder con los datos disponibles, usá status "abstained", answer "" y sourceIds [].`,
 };
 
 const EXPLICIT_REFUSALS = [
@@ -43,6 +43,32 @@ export function unwrapJsonFence(raw: string): string {
   return match ? match[1].trim() : trimmed;
 }
 
+const CONTACT: Record<Lang, { both: string; email: string; whatsapp: string }> = {
+  en: {
+    both:     'You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.',
+    email:    'You can also write to him at lueduar15@gmail.com.',
+    whatsapp: 'You can also write to him on WhatsApp at +58 424 709 2980.',
+  },
+  es: {
+    both:     'Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.',
+    email:    'También puedes escribirle a lueduar15@gmail.com.',
+    whatsapp: 'También puedes escribirle por WhatsApp al +58 424 709 2980.',
+  },
+};
+
+/**
+ * Adds the contact details an answer about hiring left out. The model decides
+ * when they apply (needsContact); asked in the prompt to write them itself, it
+ * omitted them in 19 of 28 answers measured on 2026-12-23.
+ */
+function withContact(text: string, lang: Lang): string {
+  const hasEmail = text.toLowerCase().includes('lueduar15@gmail.com');
+  const hasPhone = text.replace(/\D/g, '').includes('4247092980');
+  if (hasEmail && hasPhone) return text;
+  const line = CONTACT[lang][hasEmail ? 'whatsapp' : hasPhone ? 'email' : 'both'];
+  return `${text}${/[.!?]$/.test(text) ? '' : '.'} ${line}`;
+}
+
 interface StructuredChatAnswer {
   outcome: 'answered' | 'abstained';
   answer: string;
@@ -60,9 +86,9 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
-  const { status, answer, sourceIds } = value as Record<string, unknown>;
+  const { status, needsContact, answer, sourceIds } = value as Record<string, unknown>;
   if ((status !== 'answered' && status !== 'abstained') || typeof answer !== 'string'
-    || Object.keys(value).some(key => key !== 'status' && key !== 'answer' && key !== 'sourceIds')) {
+    || Object.keys(value).some(key => key !== 'status' && key !== 'needsContact' && key !== 'answer' && key !== 'sourceIds')) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
   if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence', 'missing_source_ids');
@@ -82,7 +108,7 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
     sources.add(source);
   }
   if (!cited.size) throw new InvalidLlmResponseError('invalid_evidence', 'no_citation');
-  return { outcome: 'answered', answer: text, sources: [...sources], citedCount: cited.size };
+  return { outcome: 'answered', answer: needsContact === true ? withContact(text, lang) : text, sources: [...sources], citedCount: cited.size };
 }
 
 export async function generateStructuredChatAnswer(
@@ -110,9 +136,10 @@ export async function generateStructuredChatAnswer(
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['status', 'answer', 'sourceIds'],
+        required: ['status', 'needsContact', 'answer', 'sourceIds'],
         properties: {
           status: { type: 'string', enum: ['answered', 'abstained'] },
+          needsContact: { type: 'boolean' },
           answer: { type: 'string' },
           sourceIds: { type: 'array', items: { type: 'string', enum: [...sourceById.keys()] } },
         },

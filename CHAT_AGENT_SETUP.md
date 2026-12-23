@@ -57,7 +57,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v7` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v8` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the

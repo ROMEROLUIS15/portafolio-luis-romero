@@ -60,7 +60,7 @@ export const STRUCTURED_ATTEMPT_TIMEOUT_MS = 6_000;
 export const STRUCTURED_MIN_ATTEMPT_MS = 1_000;
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v7';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v8';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",

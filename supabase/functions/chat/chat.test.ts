@@ -761,7 +761,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v7:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v8:es:esta disponible'));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {
@@ -1218,4 +1218,31 @@ Deno.test('S9 — background work is handed to the runtime when it can keep it a
 Deno.test('skipsCache — only the exact value opts out of the answer cache', () => {
   assertEquals(skipsCache('skip'), true);
   for (const header of [null, '', 'SKIP', 'no-cache']) assertEquals(skipsCache(header), false);
+});
+
+Deno.test('contact — a hiring question always ends with the email and the WhatsApp number', async () => {
+  const reply = async (lang: 'es' | 'en', answer: string, needsContact?: unknown) =>
+    (await generateStructuredChatAnswer('q', [chunk(0.9)], lang, {
+      providers: buildProviders({ groq: 'k' }),
+      fetchImpl: () => Promise.resolve(respond(JSON.stringify(
+        { status: 'answered', needsContact, answer, sourceIds: ['chunk-1'] },
+      ))),
+    })).answer;
+
+  assertEquals(await reply('es', 'Sí, está disponible.', true),
+    'Sí, está disponible. Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.');
+  assertEquals(await reply('en', 'Yes, he is available.', true),
+    'Yes, he is available. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.');
+  // Only what is missing is added, whatever spacing the model used.
+  assertEquals(await reply('en', 'Yes: lueduar15@gmail.com.', true),
+    'Yes: lueduar15@gmail.com. You can also write to him on WhatsApp at +58 424 709 2980.');
+  assertEquals(await reply('es', 'Sí: WhatsApp +58 424-7092980.', true),
+    'Sí: WhatsApp +58 424-7092980. También puedes escribirle a lueduar15@gmail.com.');
+  const complete = 'Yes: lueduar15@gmail.com or +58 424 709 2980.';
+  assertEquals(await reply('en', complete, true), complete);
+  // Any other question keeps the answer as written; a missing flag does not discard it.
+  assertEquals(await reply('en', 'He built Cronix.', false), 'He built Cronix.');
+  assertEquals(await reply('en', 'He built Cronix.'), 'He built Cronix.');
+  assertEquals(await reply('en', 'He built Cronix', true),
+    'He built Cronix. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.');
 });
