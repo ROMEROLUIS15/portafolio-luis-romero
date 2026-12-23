@@ -26,6 +26,10 @@ export const MAX_MESSAGE_LENGTH   = 1000;
 export const RATE_LIMIT_MAX       = 10;
 export const RATE_LIMIT_WINDOW_S  = 60;
 export const RAG_MATCH_COUNT      = 6;
+// Widget failure reports are limited apart from questions, so they cost the
+// visitor none of them and still cannot fill the log table.
+export const REPORT_RATE_LIMIT_MAX = 5;
+export const CLIENT_REPORT_KINDS  = ['timeout', 'network', 'http_error', 'bad_response'] as const;
 export const MAX_CHUNK_CHARS      = 2100;  // safety bound; ingest chunks are ~1800-2000 chars
 
 // gpt-oss are reasoning models: reasoning tokens are billed against this budget
@@ -222,6 +226,37 @@ export function isOriginAllowed(origin: string | null, allowedOrigins: string[])
     }
     return origin === allowed;
   });
+}
+
+export type ClientReportKind = typeof CLIENT_REPORT_KINDS[number];
+
+export function isClientReportKind(value: unknown): value is ClientReportKind {
+  return (CLIENT_REPORT_KINDS as readonly unknown[]).includes(value);
+}
+
+/** Our evaluation names itself in a header. It only labels the log row, so a forged value gains nothing. */
+export function resolveTraffic(header: string | null): 'visitor' | 'eval' {
+  return header === 'eval' ? 'eval' : 'visitor';
+}
+
+interface BackgroundRuntime {
+  waitUntil(task: Promise<unknown>): void;
+}
+
+/**
+ * Lets work finish after the response: Supabase's Edge Runtime may end the
+ * isolate otherwise. Without that runtime (tests, local) the task just runs.
+ */
+export function runInBackground(
+  task: Promise<unknown>,
+  runtime: BackgroundRuntime | undefined = (globalThis as { EdgeRuntime?: BackgroundRuntime }).EdgeRuntime,
+): void {
+  const settled = task.then(() => {}, () => {});
+  try {
+    runtime?.waitUntil(settled);
+  } catch {
+    // Keeping the isolate alive is best effort.
+  }
 }
 
 export function buildCorsHeaders(

@@ -1136,3 +1136,15 @@ body:not(.dark) .project-image--placeholder {
   color: var(--text-muted);
   letter-spacing: 0.05em;
 }
+
+/* Chat widget: privacy notice under the input (the rest is in chat-widget.css) */
+.cw-privacy {
+  margin: 0;
+  padding: 0 14px 8px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: center;
+  flex-shrink: 0;
+}

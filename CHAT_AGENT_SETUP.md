@@ -19,7 +19,7 @@ OpenRouter available as an optional paid fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply migrations `001` through `014` with the CLI.
+Dashboard. Preview and apply migrations `001` through `015` with the CLI.
 
 ```bash
 supabase login
@@ -58,8 +58,8 @@ The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 `chat`. This version uses the `chat-answer-v6` cache namespace so old retrieval decisions are
 not reused.
 
-Apply migration `014` before deploying this `chat` version. Without it the chat still
-answers, but no `chat_logs` row is stored.
+Apply migrations `014` and `015` before deploying this `chat` version. Without them the
+chat still answers, but no `chat_logs` row is stored.
 
 ```bash
 supabase functions deploy embed --remote=YOUR_PROJECT_REF
@@ -141,7 +141,7 @@ Visitor clicks bubble
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
     → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
-    → Caches only answered responses with sources; logs SHA-256 hash + outcome/provider/model/cited_count to chat_logs (never plaintext)
+    → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
 ```
@@ -150,20 +150,29 @@ Visitor clicks bubble
 
 ## Observability
 
-Each pipeline response stores one `chat_logs` row: SHA-256 of the question, language,
-session token, outcome, chunk and citation counts, total time, and `embedding_ms`,
+Each question that passes the rate limit stores one `chat_logs` row: the question text
+(`question`) and its SHA-256, language, session token, `traffic` (`visitor`, or `eval`
+for our evaluation), outcome, chunk and citation counts, total time, and `embedding_ms`,
 `retrieval_ms`, `generation_ms` (null when the phase did not run). Generated responses
 also store `diagnostic_id` (the one in the console events) and `attempts`: one entry per
 model call, in order, with `provider`, `upstream` (the host OpenRouter reports), `model`,
 `outcome`, `reason` (why it was rejected, from a closed list), `httpStatus`, `latencyMs`,
-`promptTokens`, `completionTokens` and `costUsd`. Absent values are omitted. Requests
-that end in an error (HTTP 500) store no row, as before.
+`promptTokens`, `completionTokens` and `costUsd`. Absent values are omitted.
 
-Never stored or logged: question or answer text, retrieved content, prompts, raw provider
-bodies, error messages, keys, IPs or cited IDs.
+Failure outcomes: `retrieval_error`, `provider_error`, `unhandled_error` (HTTP 500);
+`rate_limited`, `invalid_output`, `invalid_evidence` (no usable answer); and, reported by
+the widget, `client_timeout`, `client_network`, `client_http_error`,
+`client_bad_response`. Reports have their own limit of 5 per minute per IP.
 
-Read-only queries for the last 24 hours (rejected attempts, share answered by each step,
-busy rate, p50/p95 per phase, cost per day) are in
+Question text lives only in the database, readable by the project owner (dashboard or
+`service_role` key), never by visitors. It is set to null after 90 days and the row
+stays. That cleanup is opportunistic, so on low traffic it can run late; run
+`SELECT * FROM public.cleanup_expired_chat_state();` to force it. `chat_logs` holds no answers, retrieved
+content, prompts, raw provider bodies, error messages, keys or cited IDs,
+and the question is never written to the console.
+
+Read-only queries (rejected attempts, share answered by each step, busy rate, p50/p95 per
+phase, cost per day, failures, unanswered and most repeated questions) are in
 [`supabase/queries/chat-health.sql`](supabase/queries/chat-health.sql). Run them in the
 Supabase SQL editor.
 

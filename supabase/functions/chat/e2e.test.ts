@@ -63,6 +63,9 @@ async function throttle(): Promise<void> {
   lastCallAt = Date.now();
 }
 
+/** Marks every evaluation row in chat_logs, so test failures never mix with visitors'. */
+const EVAL_HEADERS = { 'x-chat-traffic': 'eval' };
+
 /** Sends the request as-is. Callers are responsible for pacing. */
 async function rawAsk(message: string, lang: 'es' | 'en', origin = ORIGIN) {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/chat`, {
@@ -71,6 +74,7 @@ async function rawAsk(message: string, lang: 'es' | 'en', origin = ORIGIN) {
       'Content-Type':    'application/json',
       'Origin':          origin,
       'x-session-token': crypto.randomUUID(),
+      ...EVAL_HEADERS,
     },
     body: JSON.stringify({ message, lang }),
   });
@@ -197,7 +201,7 @@ Deno.test('e2e — prefix-confusion origins are rejected', opts, async () => {
 Deno.test('e2e — a missing session token is a 400', opts, async () => {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...EVAL_HEADERS },
     body: JSON.stringify({ message: 'hola', lang: 'es' }),
   });
   assertEquals(res.status, 400);

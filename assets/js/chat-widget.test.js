@@ -55,6 +55,10 @@ const isSuggestionsVisible = () => getSuggBtns().length > 0;
 
 function clickBubble() { getBubble()?.click(); }
 
+// A failed question also sends a failure report; these tests count only questions.
+const isReport = (init) => 'report' in JSON.parse(init.body);
+const questionCalls = (mock) => mock.mock.calls.filter(([, init]) => !isReport(init));
+
 // ─── Example tests: DOM rendering — Requirement 1.1 ──────────────────────────
 
 describe('Chat Widget — DOM rendering', () => {
@@ -234,7 +238,7 @@ describe('Chat Widget — voluntary provider retry', () => {
     retry.click();
     await vi.advanceTimersByTimeAsync(10000);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(questionCalls(fetchMock)).toHaveLength(2);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ message: 'Mi pregunta original', lang: 'es' });
     expect(document.querySelectorAll('.cw-msg--user')).toHaveLength(1);
     expect(document.querySelector('.cw-provider-retry')).toBeNull();
@@ -301,8 +305,8 @@ describe('Property 11 — Retry exhausted before fallback', () => {
           loadWidget('en');
 
           let callCount = 0;
-          vi.spyOn(global, 'fetch').mockImplementation(() => {
-            callCount++;
+          vi.spyOn(global, 'fetch').mockImplementation((_url, init) => {
+            if (!isReport(init)) callCount++;
             if (use500) {
               return Promise.resolve({
                 ok: false, status: 500,
@@ -695,7 +699,8 @@ describe('Chat Widget — request timeout — Req 5.2', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const signals = [];
     // Never answers: only the widget's own AbortController can settle it
-    vi.spyOn(global, 'fetch').mockImplementation((_url, { signal }) => new Promise((_, reject) => {
+    vi.spyOn(global, 'fetch').mockImplementation((_url, { signal, body }) => new Promise((_, reject) => {
+      if (isReport({ body })) return;
       signals.push(signal);
       signal.addEventListener('abort', () => {
         reject(new DOMException('The operation was aborted', 'AbortError'));
@@ -827,5 +832,139 @@ describe('Chat Widget — session token — Req 9.2, 9.3', () => {
     expect(sent).toMatch(UUID_V4);
     expect(sent).not.toBe(stored);
     expect(sessionStorage.getItem('cw_session_token')).toBe(sent);
+  });
+});
+
+// ─── Failure reports — chat-observability spec S10 ────────────────────────────
+
+describe('Chat Widget — failure reports', () => {
+  useIsolatedTimers();
+
+  const NETWORK_COPY = "I couldn't reach the agent — it looks like the connection dropped. Check your network and send the question again.";
+  // By session: widgets from earlier tests still listen on the shared window.
+  const reportsIn = (mock) => mock.mock.calls.filter(([, init]) => 'report' in JSON.parse(init.body)
+    && init.headers['X-Session-Token'] === sessionStorage.getItem('cw_session_token'));
+  const reportedKinds = (mock) => reportsIn(mock).map(([, init]) => JSON.parse(init.body).report);
+  const accepted = { ok: true, status: 204 };
+
+  /** Answers every question with `impl`; reports get `reportImpl`. */
+  function mockFetch(impl, reportImpl = () => Promise.resolve(accepted)) {
+    return vi.spyOn(global, 'fetch').mockImplementation((url, init) =>
+      'report' in JSON.parse(init.body) ? reportImpl(url, init) : impl(url, init));
+  }
+
+  async function sendQuestion(text = 'private question') {
+    getInput().value = text;
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(30000);
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    loadWidget('en');
+    clickBubble();
+  });
+
+  it.each([
+    ['timeout', (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })],
+    ['network', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['http_error', () => Promise.resolve({ ok: false, status: 503 })],
+    ['bad_response', () => Promise.resolve({ ok: true, status: 200,
+      json: () => Promise.reject(new SyntaxError('Unexpected token')) })],
+    ['bad_response', () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) })],
+  ])('reports %s once per message, with the question', async (kind, impl) => {
+    const fetchMock = mockFetch(impl);
+    await sendQuestion();
+
+    expect(reportsIn(fetchMock)).toHaveLength(1);
+    const [url, init] = reportsIn(fetchMock)[0];
+    expect(url).toBe('https://mock.supabase.co/functions/v1/chat');
+    expect(init.method).toBe('POST');
+    expect(init.headers['X-Session-Token']).toBe(sessionStorage.getItem('cw_session_token'));
+    expect(JSON.parse(init.body)).toEqual({ report: kind, message: 'private question' });
+  });
+
+  it.each([
+    ['an answer', okResponse],
+    ['a rate limit', () => Promise.resolve({ ok: false, status: 429, json: async () => ({ retry_after: 1 }) })],
+    ['a rejected message', () => Promise.resolve({ ok: false, status: 422, json: async () => ({}) })],
+    ['a failure that a retry fixes', (() => {
+      let calls = 0;
+      return () => (calls++ ? okResponse() : Promise.reject(new TypeError('Failed to fetch')));
+    })()],
+  ])('reports nothing for %s', async (_label, impl) => {
+    const fetchMock = mockFetch(impl);
+    await sendQuestion();
+
+    expect(reportsIn(fetchMock)).toHaveLength(0);
+  });
+
+  it.each([
+    ['hangs', () => new Promise(() => {})],
+    ['rejects', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['throws', () => { throw new Error('blocked'); }],
+    ['is refused', () => Promise.resolve({ ok: false, status: 429 })],
+  ])('shows the same error at once when the report %s', async (_label, reportImpl) => {
+    const fetchMock = mockFetch(() => Promise.reject(new TypeError('Failed to fetch')), reportImpl);
+    getInput().value = 'private question';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([NETWORK_COPY]);
+    expect(getInput().disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(reportsIn(fetchMock)).toHaveLength(1);
+  });
+
+  it('holds the report while offline and sends it once when the connection returns', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const fetchMock = mockFetch(() => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.reject(new TypeError('still down')));
+    await sendQuestion();
+    expect(reportsIn(fetchMock)).toHaveLength(0);
+
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(60000);
+
+    expect(reportedKinds(fetchMock)).toEqual(['network']);
+  });
+
+  it('sends a report that could not leave after the next answer', async () => {
+    let down = true;
+    const fetchMock = mockFetch(
+      () => (down ? Promise.reject(new TypeError('Failed to fetch')) : okResponse()),
+      () => (down ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(accepted)));
+    await sendQuestion();
+    down = false;
+    await sendQuestion('second question');
+    await sendQuestion('third question');
+
+    expect(reportedKinds(fetchMock)).toEqual(['network', 'network']);
+    expect(reportsIn(fetchMock).map(([, init]) => JSON.parse(init.body).message))
+      .toEqual(['private question', 'private question']);
+  });
+});
+
+// ─── Privacy notice — chat-observability spec S13 ─────────────────────────────
+
+describe('Chat Widget — privacy notice', () => {
+  useIsolatedTimers();
+
+  it.each([
+    ['en', "Questions are stored for up to 90 days to improve this assistant. Please don't share sensitive data."],
+    ['es', 'Las preguntas se guardan hasta 90 días para mejorar este asistente. No compartas datos sensibles.'],
+  ])('is visible next to the input before the first question (%s)', (lang, copy) => {
+    loadWidget(lang);
+    clickBubble();
+
+    const notice = document.querySelector('.cw-privacy');
+    expect(notice?.textContent).toBe(copy);
+    expect(notice.previousElementSibling.classList.contains('cw-input-area')).toBe(true);
+    expect(getPanel().lastElementChild).toBe(notice);
   });
 });
