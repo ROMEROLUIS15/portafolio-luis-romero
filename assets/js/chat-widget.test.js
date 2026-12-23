@@ -688,11 +688,10 @@ describe('Chat Widget — keyboard send', () => {
 describe('Chat Widget — request timeout — Req 5.2', () => {
   useIsolatedTimers();
 
-  // Mirrors CONFIG.requestTimeoutMs and CONFIG.retryDelaysMs, private to the IIFE
+  // Mirrors CONFIG.requestTimeoutMs, private to the IIFE
   const TIMEOUT_MS = 20000;
-  const RETRY_DELAYS_MS = [1000, 2000];
 
-  it('aborts each attempt at the timeout and ends on the connection error', async () => {
+  it('aborts at the timeout and shows the connection error without retrying', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const signals = [];
     // Never answers: only the widget's own AbortController can settle it
@@ -708,22 +707,16 @@ describe('Chat Widget — request timeout — Req 5.2', () => {
     getInput().value = 'Slow question';
     getSendBtn().click();
 
-    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
-      if (attempt > 0) await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[attempt - 1]);
-      expect(signals).toHaveLength(attempt + 1);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+    expect(getErrorMessages()).toHaveLength(0);
+    expect(getTyping()).not.toBeNull();
+    expect(getInput().disabled).toBe(true);
+    expect(getSendBtn().disabled).toBe(true);
 
-      await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
-      expect(signals[attempt].aborted).toBe(false);
-      expect(getErrorMessages()).toHaveLength(0);
-      expect(getTyping()).not.toBeNull();
-      expect(getInput().disabled).toBe(true);
-      expect(getSendBtn().disabled).toBe(true);
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(signals[attempt].aborted).toBe(true);
-    }
-
-    expect(signals).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signals[0].aborted).toBe(true);
     expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([
       "I couldn't reach the agent — it looks like the connection dropped. Check your network and send the question again.",
     ]);
@@ -731,17 +724,24 @@ describe('Chat Widget — request timeout — Req 5.2', () => {
     expect(getInput().disabled).toBe(false);
     expect(getSendBtn().disabled).toBe(false);
     expect(consoleError).toHaveBeenCalledWith('[chat-widget] Request error:', 'timeout');
+
+    // The server may still be working on it: a resend would spend quota twice
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(signals).toHaveLength(1);
   });
 });
 
-describe('Chat Widget — invalid message — Req 5.5', () => {
+describe('Chat Widget — rejected request — Req 5.5', () => {
   useIsolatedTimers();
 
   const INVALID_COPY = 'Invalid message. Please keep it under 1000 characters.';
 
-  it.each([400, 422])('shows the validation error on HTTP %i without retrying', async (status) => {
+  // The Edge Function answers 422 for the message and 400 only for the session token
+  it.each([
+    [422, { error: 'invalid_message', max_length: 1000 }, INVALID_COPY],
+    [400, { error: 'invalid_session_token' }, 'Sorry, the agent is currently unavailable. You can reach me at lueduar15@gmail.com'],
+  ])('HTTP %i shows its own message without retrying', async (status, body, copy) => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const body = { error: 'invalid_message', max_length: 1000 };
     const fetchMock = vi.spyOn(global, 'fetch')
       .mockResolvedValueOnce({ ok: false, status, json: () => Promise.resolve(body) })
       .mockImplementation(okResponse);
@@ -753,7 +753,7 @@ describe('Chat Widget — invalid message — Req 5.5', () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([INVALID_COPY]);
+    expect(Array.from(getErrorMessages(), m => m.textContent)).toEqual([copy]);
     expect(Array.from(getUserMessages(), m => m.textContent)).toEqual(['Rejected question']);
     expect(getTyping()).toBeNull();
     expect(getInput().disabled).toBe(false);
