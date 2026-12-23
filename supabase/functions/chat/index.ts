@@ -40,6 +40,7 @@ import {
   type LlmAttempt,
   type LocalAiSession,
 } from './lib.ts';
+import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
 import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -106,6 +107,13 @@ const supabase      = createClient(ENV.supabaseUrl, ENV.supabaseAnonKey);
 const supabaseAdmin = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
 
 const ALLOWED_ORIGINS = buildAllowedOrigins(ENV.allowedOrigins);
+
+// Optional, outside ENV: without the three values nothing is exported.
+const LANGFUSE = langfuseConfig({
+  publicKey: Deno.env.get('LANGFUSE_PUBLIC_KEY'),
+  secretKey: Deno.env.get('LANGFUSE_SECRET_KEY'),
+  baseUrl:   Deno.env.get('LANGFUSE_BASE_URL'),
+});
 
 // ─── Helpers — pure response builders ────────────────────────────────────────
 
@@ -230,9 +238,23 @@ async function logRequest(opts: LogEntry): Promise<void> {
   }
 }
 
-// Fire-and-forget: never delays or changes the response.
-function recordLog(entry: LogEntry): void {
+// Fire-and-forget: never delays or changes the response. The insert and the
+// Langfuse export are independent. Fields are picked one by one so that no
+// text or identifier of the visitor reaches the export.
+function recordLog(entry: LogEntry, timing: TraceTiming, endMs: number): void {
   runInBackground(logRequest(entry));
+  if (!LANGFUSE) return;
+  runInBackground(exportTrace(LANGFUSE, {
+    traffic:         entry.traffic,
+    lang:            entry.lang,
+    outcome:         entry.outcome,
+    diagnosticId:    entry.diagnosticId,
+    chunksRetrieved: entry.chunksRetrieved,
+    citedCount:      entry.citedCount,
+    attempts:        entry.attempts,
+    timing,
+    endMs,
+  }));
 }
 
 // What is known so far about one question. It becomes its log row, on success
@@ -243,6 +265,8 @@ interface QuestionTrace {
   lang:         Lang;
   message:      string;
   startTime:    number;
+  // Start times of the steps, for the trace only.
+  timing:       TraceTiming;
   failure:      'retrieval_error' | 'provider_error' | 'unhandled_error';
   chunks:       number;
   diagnosticId: string | null;
@@ -256,6 +280,7 @@ interface QuestionTrace {
 
 interface RequestState {
   startTime: number;
+  rateLimit?: Phase;
   // Set once a question passes the rate limit: from there on, errors leave a row.
   question?: QuestionTrace;
 }
@@ -281,7 +306,7 @@ function logQuestion(
     embeddingMs:     trace.embeddingMs,
     retrievalMs:     trace.retrievalMs,
     generationMs:    trace.generationMs,
-  });
+  }, trace.timing, trace.startTime + elapsedMs);
   return elapsedMs;
 }
 
@@ -369,7 +394,9 @@ async function runRagPipeline(
   };
   // Cache lookup — serve repeated questions instantly, skipping embed + RAG + LLM
   const key    = await cacheKey(message, lang);
+  const lookupStart = Date.now();
   const cached = await readCache(key);
+  trace.timing.cacheLookup = { startMs: lookupStart, durationMs: Date.now() - lookupStart };
   if (cached) {
     return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
@@ -386,6 +413,7 @@ async function runRagPipeline(
           return await generateEmbedding(message);
         } finally {
           trace.embeddingMs = Date.now() - start;
+          trace.timing.embedding = { startMs: start, durationMs: trace.embeddingMs };
         }
       })(),
       readCacheGeneration('get_cronix_cache_generation'),
@@ -398,6 +426,7 @@ async function runRagPipeline(
       chunks = await retrieveChunks(embedding, message, lang);
     } finally {
       trace.retrievalMs = Date.now() - retrievalStart;
+      trace.timing.retrieval = { startMs: retrievalStart, durationMs: trace.retrievalMs };
     }
   } catch (err) {
     trace.failure = 'retrieval_error';
@@ -420,6 +449,7 @@ async function runRagPipeline(
   trace.diagnosticId = diagnosticId;
   trace.chunks = chunks.length;
   const generationStart = Date.now();
+  trace.timing.generationStartMs = generationStart;
   try {
     const result = await generateStructuredChatAnswer(message, chunks, lang, {
       providers: LLM_PROVIDERS,
@@ -466,13 +496,15 @@ async function runRagPipeline(
 // the widget sends it, the question that failed.
 async function handleClientReport(
   body: ChatRequest, ip: string, sessionToken: string, traffic: 'visitor' | 'eval',
-  corsHeaders: Record<string, string>,
+  corsHeaders: Record<string, string>, startTime: number,
 ): Promise<Response> {
   const { report, message } = body;
   if (!isClientReportKind(report) || ('message' in body && !isValidMessage(message))) {
     return jsonResponse({ error: 'invalid_report' }, 422, corsHeaders);
   }
+  const limitStart = Date.now();
   const rateLimit = await checkRateLimit(`report:${ip}`, REPORT_RATE_LIMIT_MAX);
+  const limitPhase = { startMs: limitStart, durationMs: Date.now() - limitStart };
   if (!rateLimit.allowed) {
     return jsonResponse({ error: 'rate_limit_exceeded', retry_after: rateLimit.retryAfter }, 429, corsHeaders);
   }
@@ -480,7 +512,7 @@ async function handleClientReport(
     sessionToken, traffic, outcome: `client_${report}`, message: message ?? null, lang: null,
     chunksRetrieved: null, responseTimeMs: null, provider: null, model: null, citedCount: null,
     diagnosticId: null, attempts: null, embeddingMs: null, retrievalMs: null, generationMs: null,
-  });
+  }, { startMs: startTime, rateLimit: limitPhase }, Date.now());
   return new Response(null, { status: 204, headers: corsHeaders });
 }
 
@@ -529,7 +561,7 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
   const traffic = resolveTraffic(req.headers.get('x-chat-traffic'));
 
   if (body !== null && typeof body === 'object' && 'report' in body) {
-    return await handleClientReport(body, ip, sessionToken, traffic, corsHeaders);
+    return await handleClientReport(body, ip, sessionToken, traffic, corsHeaders, state.startTime);
   }
 
   if (!isValidMessage(body.message)) {
@@ -543,7 +575,9 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
   const message = body.message;
 
   // ── Rate limiting ─────────────────────────────────────────────────────────
+  const limitStart = Date.now();
   const rateLimit = await checkRateLimit(ip, RATE_LIMIT_MAX);
+  state.rateLimit = { startMs: limitStart, durationMs: Date.now() - limitStart };
   if (!rateLimit.allowed) {
     return jsonResponse(
       { error: 'rate_limit_exceeded', retry_after: rateLimit.retryAfter },
@@ -556,6 +590,7 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
   const lang = resolveMessageLang(message, body.lang);
   state.question = {
     sessionToken, traffic, lang, message, startTime: state.startTime, failure: 'unhandled_error', chunks: 0,
+    timing: { startMs: state.startTime, rateLimit: state.rateLimit },
     diagnosticId: null, lastAttempt: null, attempts: null, embeddingMs: null, retrievalMs: null, generationMs: null,
   };
   return await runRagPipeline(state.question, corsHeaders);

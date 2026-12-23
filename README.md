@@ -660,6 +660,38 @@ paso, tasa de saturación, p50/p95 por fase, costo por día, fallas por tipo y
 origen, preguntas sin respuesta y preguntas más repetidas. Ejecútelas en el
 editor SQL de Supabase.
 
+#### Exportación a Langfuse (opcional)
+
+Para activarla, configure en **Edge Functions → Secrets** los tres valores:
+`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` y `LANGFUSE_BASE_URL` (con
+`https://`). Para apagarla, borre cualquiera de los tres y vuelva a desplegar
+`chat`.
+
+**Qué se envía:** una traza por cada fila de `chat_logs`, con los tiempos de
+límite de solicitudes, caché, embedding, búsqueda y cada intento de modelo
+(modelo, tokens, costo, proveedor, host, resultado y motivo), además del
+resultado, el origen, el idioma y las cantidades de fragmentos y citas. Los
+visitantes aparecen en el entorno `production` y la evaluación en `evaluation`.
+
+**Qué no se envía nunca:** la pregunta, la respuesta, los prompts, el contenido
+recuperado, el token de sesión, el hash del mensaje, las direcciones IP ni las
+claves.
+
+La exportación ocurre después de responder, con un límite de 3 segundos y sin
+reintentos. Si falla, la consola muestra `[chat] langfuse export failed:` con el
+estado HTTP, `timeout` o `network`; la respuesta y la fila no cambian.
+
+**De una traza a su fila:** copie `diagnostic_id` de los metadatos de la traza
+(es también el id de la traza, con guiones) y ejecute:
+
+```sql
+SELECT * FROM public.chat_logs WHERE diagnostic_id = 'PEGUE_AQUI_EL_ID';
+```
+
+Las trazas sin `diagnostic_id` (caché, sin evidencia, informes del widget y
+fallas previas a la generación) no tienen un identificador común: búsquelas por
+hora (`created_at`), `outcome` y `traffic`.
+
 ### 5. Ingesta y actualización del knowledge base
 
 #### Requisitos previos
@@ -1030,6 +1062,7 @@ las funciones con `supabase/functions/chat/.env.local`.
 | `SUPABASE_SERVICE_ROLE_KEY`          | Supabase | Dashboard → Settings → API → service_role                    |
 | `GROQ_API_KEY`                       | Groq     | console.groq.com → API Keys                                  |
 | `OPENROUTER_API_KEY` (opcional, de pago) | OpenRouter | openrouter.ai → Keys (defina un límite de gasto)         |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` (opcionales) | Langfuse | Configuración del proyecto → API Keys |
 | `ALLOWED_ORIGINS`                    | CORS     | Tu dominio de Vercel, e.g. `https://tu-portfolio.vercel.app` |
 | `SUPABASE_SESSION_DB_URL` (opcional) | Supabase | Dashboard → Connect → Session pooler                         |
 
