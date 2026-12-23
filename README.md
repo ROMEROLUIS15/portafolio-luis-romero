@@ -946,6 +946,16 @@ Exporte `SUPABASE_URL` para habilitar las consultas al agente desplegado.
 > producción y no se detectó. Por eso el E2E afirma que **aparece una fila nueva
 > en `chat_logs`**, que la respuesta no viene vacía y que no contiene markdown.
 
+### Evaluación repetida del agente desplegado
+
+```bash
+npm run eval:chat
+```
+
+Repite las preguntas de un reclutador, mide la tasa de aciertos y la latencia, y
+la compara con una línea base. Las opciones y la lectura del reporte están en
+[evals/README.md](./evals/README.md).
+
 ---
 
 ## GitHub Actions — Keep-alive de Supabase

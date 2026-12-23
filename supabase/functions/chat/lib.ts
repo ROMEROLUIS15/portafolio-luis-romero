@@ -239,6 +239,15 @@ export function resolveTraffic(header: string | null): 'visitor' | 'eval' {
   return header === 'eval' ? 'eval' : 'visitor';
 }
 
+/**
+ * The repeated evaluation asks the live pipeline for the exact question, so it
+ * opts out of the answer cache, both ways. A forged header only buys the path any
+ * reworded question already takes, under the same rate limit.
+ */
+export function skipsCache(header: string | null): boolean {
+  return header === 'skip';
+}
+
 interface BackgroundRuntime {
   waitUntil(task: Promise<unknown>): void;
 }

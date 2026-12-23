@@ -35,6 +35,7 @@ import {
   sha256hex,
   shouldCacheAnswer,
   shouldUseFallback,
+  skipsCache,
   type ChunkResult,
   type Lang,
   type LlmAttempt,
@@ -264,6 +265,7 @@ interface QuestionTrace {
   traffic:      'visitor' | 'eval';
   lang:         Lang;
   message:      string;
+  skipCache:    boolean;
   startTime:    number;
   // Start times of the steps, for the trace only.
   timing:       TraceTiming;
@@ -394,9 +396,12 @@ async function runRagPipeline(
   };
   // Cache lookup — serve repeated questions instantly, skipping embed + RAG + LLM
   const key    = await cacheKey(message, lang);
-  const lookupStart = Date.now();
-  const cached = await readCache(key);
-  trace.timing.cacheLookup = { startMs: lookupStart, durationMs: Date.now() - lookupStart };
+  let cached: CachedAnswer | null = null;
+  if (!trace.skipCache) {
+    const lookupStart = Date.now();
+    cached = await readCache(key);
+    trace.timing.cacheLookup = { startMs: lookupStart, durationMs: Date.now() - lookupStart };
+  }
   if (cached) {
     return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
@@ -461,7 +466,7 @@ async function runRagPipeline(
       },
     });
     trace.generationMs = Date.now() - generationStart;
-    if (shouldCacheAnswer(result.outcome, result.sources)) {
+    if (!trace.skipCache && shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
     }
@@ -589,7 +594,8 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
   // ── RAG pipeline ──────────────────────────────────────────────────────────
   const lang = resolveMessageLang(message, body.lang);
   state.question = {
-    sessionToken, traffic, lang, message, startTime: state.startTime, failure: 'unhandled_error', chunks: 0,
+    sessionToken, traffic, lang, message, skipCache: skipsCache(req.headers.get('x-chat-cache')),
+    startTime: state.startTime, failure: 'unhandled_error', chunks: 0,
     timing: { startMs: state.startTime, rateLimit: state.rateLimit },
     diagnosticId: null, lastAttempt: null, attempts: null, embeddingMs: null, retrievalMs: null, generationMs: null,
   };

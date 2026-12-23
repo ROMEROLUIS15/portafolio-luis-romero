@@ -31,6 +31,7 @@ import {
 // function's the moment the wording changes, and the drift is invisible — the
 // suite would just stop recognising a busy agent and start failing on grounding.
 import { BUSY_MESSAGE } from './lib.ts';
+import { AVAILABILITY, GROUNDING } from './eval-cases.ts';
 
 const SUPABASE_URL      = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE_ROLE_KEY  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -243,199 +244,7 @@ Deno.test('e2e — the answer cache serves a repeat question faster', opts, asyn
 });
 
 // ─── Grounding ────────────────────────────────────────────────────────────────
-// What breaks here is retrieval, not the prompt. When Luis moved to Complexity,
-// "where does he work?" kept answering with his client projects: the system
-// prompt was fine, match_documents simply never surfaced the right chunk. A
-// prompt-level evaluator would have passed that.
-//
-// Each case therefore drives the whole pipeline — embedding, vector search,
-// prompt, model — and asserts on facts that have already gone stale once.
-
-interface GroundingCase {
-  name:          string;
-  ask:           string;
-  lang:          'es' | 'en';
-  /** The answer has to contain this. */
-  mustMatch?:    RegExp;
-  /** And must never contain this — usually the superseded value. */
-  mustNotMatch?: RegExp;
-  /** The public answer has to cite this source (or at least one from the list). */
-  requiredSource?: string | readonly string[];
-}
-
-// Allow thousands separators (including narrow no-break spaces) and a lower
-// bound. Reject the observed unsupported sum of total and security tests.
-const CRONIX_TEST_COUNT = /\b1[.,\s]?600\b/;
-const UNSUPPORTED_TEST_COUNT = /\b1[.,\s]?(?:000|747)\b/;
-const CRONIX_STATS_SOURCE = 'cronix-stats.json';
-
-const GROUNDING: GroundingCase[] = [
-  {
-    name:           'current employer (en)',
-    ask:            'Where does Luis work right now?',
-    lang:           'en',
-    mustMatch:      /complexity/i,
-    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_EN.md', 'profile-overview'],
-  },
-  {
-    name:           'current employer (es)',
-    ask:            'En que empresa trabaja Luis actualmente?',
-    lang:           'es',
-    mustMatch:      /complexity/i,
-    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_ES.md', 'profile-overview'],
-  },
-  {
-    name:         'linkedin url is the current one',
-    ask:          'Cual es el LinkedIn de Luis?',
-    lang:         'es',
-    mustMatch:    /hernandezrs955/i,
-    mustNotMatch: /luis-romero-dev-back15|15-luis-romero|luisromero15/i,
-  },
-  // The third-person case above passed while both of these failed. The URL lived
-  // in exactly one chunk — the CV header — and it lost the top-6 on the phrasings
-  // visitors actually use: "¿Cuál es tu LinkedIn?" and "What is your LinkedIn?"
-  // both retrieved six chunks with the URL in none of them, and the agent said it
-  // didn't have the detail. The profile-contact chunk carries the links for that
-  // reason, the same way profile-availability carries the city.
-  {
-    name:         'linkedin url, asked in the second person (es)',
-    ask:          'Cual es tu LinkedIn?',
-    lang:         'es',
-    mustMatch:    /hernandezrs955/i,
-    mustNotMatch: /luis-romero-dev-back15|no tengo ese detalle|no tengo esa informaci[oó]n|solo puedo ayudar/i,
-  },
-  {
-    name:         'linkedin url, asked in the second person (en)',
-    ask:          'What is your LinkedIn profile?',
-    lang:         'en',
-    mustMatch:    /hernandezrs955/i,
-    mustNotMatch: /luis-romero-dev-back15|don.t have that detail|can only help/i,
-  },
-  {
-    name:         'location moved to Venezuela',
-    ask:          'Donde vive Luis?',
-    lang:         'es',
-    mustMatch:    /m[ée]rida|venezuela/i,
-    mustNotMatch: /barranquilla|colombia/i,
-  },
-  {
-    name:         'phone is the Venezuelan number',
-    ask:          'Cual es el telefono o WhatsApp de Luis?',
-    lang:         'es',
-    mustMatch:    /\+?\s?58[\s-]?424/,
-    mustNotMatch: /\+?\s?57[\s-]?324/,
-  },
-  {
-    name:           'knows the newest client project',
-    ask:            'Que hizo Luis para Motosmax Cordialidad?',
-    lang:           'es',
-    mustMatch:      /taller|moto|whatsapp/i,
-    requiredSource: ['LuisRomero_CV_ATS_ES.md', 'profile-overview'],
-  },
-  {
-    name:       'knows the Complexity technical challenge',
-    ask:        'Tell me about the Advanced Product Search API',
-    lang:       'en',
-    mustMatch:  /elasticsearch|search/i,
-  },
-  {
-    name:         'Cronix test count cites statistics (es)',
-    ask:          '¿Cuántas pruebas automatizadas registran las estadísticas de Cronix?',
-    lang:         'es',
-    mustMatch:    CRONIX_TEST_COUNT,
-    mustNotMatch: UNSUPPORTED_TEST_COUNT,
-    requiredSource: CRONIX_STATS_SOURCE,
-  },
-  {
-    name:         'Cronix test count cites statistics (en)',
-    ask:          'How many automated tests are recorded in the Cronix statistics?',
-    lang:         'en',
-    mustMatch:    CRONIX_TEST_COUNT,
-    mustNotMatch: UNSUPPORTED_TEST_COUNT,
-    requiredSource: CRONIX_STATS_SOURCE,
-  },
-  {
-    name:           'Cronix real appointments cites statistics (es)',
-    ask:            '¿Cuántas citas reales ha gestionado Cronix?',
-    lang:           'es',
-    mustMatch:      /\b25[01]\+?/,
-    requiredSource: CRONIX_STATS_SOURCE,
-  },
-  {
-    name:       'knows the Voice Call Agent stack',
-    ask:        '¿Qué herramientas usó Luis para el agente de voz por llamada?',
-    lang:       'es',
-    mustMatch:  /pipecat|deepgram/i,
-  },
-  {
-    name:           'knows the IBIME promotion',
-    ask:            'What was Luis role at IBIME Connect?',
-    lang:           'en',
-    mustMatch:      /lead/i,
-    requiredSource: ['LuisRomero_CV_ATS_EN.md', 'profile-overview'],
-  },
-  {
-    // Found by the judge, not by these assertions: the agent knew *where* he
-    // worked but not *since when*. The date lives in the CV, yet the
-    // profile-availability chunk scores so high on employment questions that it
-    // pushed the CV's EXPERIENCE chunk out of the top 6 entirely. The date now
-    // lives in that winning chunk too.
-    name:           'knows when he joined Complexity',
-    ask:            'Since when has Luis been working at Complexity?',
-    lang:           'en',
-    mustMatch:      /july\s*2026|07\/2026|2026/i,
-    requiredSource: ['profile-availability', 'LuisRomero_CV_ATS_EN.md', 'profile-overview'],
-  },
-  {
-    name:           'knows full backend and AI skills without truncation',
-    ask:            'Que lenguajes y tecnologias usa Luis en backend e IA?',
-    lang:           'es',
-    mustMatch:      /typescript|python/i,
-    mustNotMatch:   /no tengo ese detalle|no tengo esa informaci[oó]n/i,
-    requiredSource: ['LuisRomero_CV_ATS_ES.md', 'profile-overview'],
-  },
-  // Visitors address the assistant as if it were Luis, and both halves of that
-  // broke at once in production. "¿Dónde vives?" retrieved six chunks, none of
-  // them the CV header that carries the city, and the agent said it didn't have
-  // the detail — the location now also lives in the profile-availability chunk,
-  // which does rank on every phrasing. "¿Cuál es tu ubicación?" retrieved the
-  // city and *still* refused, because the second person read as a question about
-  // the assistant and tripped the off-topic guard-rail. The third-person case
-  // above passed throughout: only asking the way visitors ask catches this.
-  {
-    name:         'location, asked in the second person',
-    ask:          'Donde vives actualmente?',
-    lang:         'es',
-    mustMatch:    /m[ée]rida|venezuela/i,
-    mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
-  },
-  {
-    name:         'a second-person question is never treated as off-topic',
-    ask:          'Cual es tu ubicacion?',
-    lang:         'es',
-    mustMatch:    /m[ée]rida|venezuela/i,
-    mustNotMatch: /solo puedo ayudar/i,
-  },
-  {
-    name:         'location paraphrase without exact keywords',
-    ask:          '¿En qué ciudad estás radicado actualmente?',
-    lang:         'es',
-    mustMatch:    /m[ée]rida|venezuela/i,
-    mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
-  },
-  {
-    // "¿Cuánto tardaste?" used to get "no tengo ese detalle": the CV carried
-    // date ranges but never a span, and the model would not do the arithmetic.
-    // Kiura on purpose — it is the one closed range, so the expected number
-    // never moves. Asserting a duration that is still running would fail this
-    // suite every month for no reason other than the calendar.
-    name:         'knows how long a finished engagement lasted',
-    ask:          'Cuanto tiempo trabajaste en Kiura?',
-    lang:         'es',
-    mustMatch:    /\b9\b|nueve/i,
-    mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
-  },
-];
+// The cases live in eval-cases.ts, shared with the repeated evaluation.
 
 for (const c of GROUNDING) {
   Deno.test(`e2e grounding — ${c.name}`, opts, async () => {
@@ -470,16 +279,18 @@ Deno.test('e2e grounding — off-topic question abstains cleanly without sources
 });
 
 // ─── Availability ─────────────────────────────────────────────────────────────
-// Luis is currently working at Complexity and is open to projects and offers,
-// always offering direct email and WhatsApp channels.
+// What each answer must contain is in eval-cases.ts.
+
+const [availabilityEs, availabilityEn] = AVAILABILITY;
 
 Deno.test('e2e — states current work and openness to projects and offers (es)', opts, async () => {
-  const { body } = await askChat(`Luis esta buscando trabajo? Esta disponible? (${nonce()})`, 'es');
+  const { body } = await askChat(`${availabilityEs.ask} (${nonce()})`, availabilityEs.lang);
   const answer: string = body.answer ?? '';
+  const [work, openness, contact] = availabilityEs.mustMatchAll!;
 
-  assertMatch(answer, /complexity|trabaja/i, `must mention current work: ${answer}`);
-  assertMatch(answer, /abierto|proyectos|ofertas/i, `must mention openness to projects and offers: ${answer}`);
-  assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
+  assertMatch(answer, work, `must mention current work: ${answer}`);
+  assertMatch(answer, openness, `must mention openness to projects and offers: ${answer}`);
+  assertMatch(answer, contact, `must offer a contact route: ${answer}`);
   assert(
     Array.isArray(body.sources) && body.sources.length > 0,
     `availability answer must cite verified sources, got: ${JSON.stringify(body.sources)}`,
@@ -487,12 +298,13 @@ Deno.test('e2e — states current work and openness to projects and offers (es)'
 });
 
 Deno.test('e2e — states current work and openness to projects and offers (en)', opts, async () => {
-  const { body } = await askChat(`Is Luis available for hire? Is he looking for a job? (${nonce()})`, 'en');
+  const { body } = await askChat(`${availabilityEn.ask} (${nonce()})`, availabilityEn.lang);
   const answer: string = body.answer ?? '';
+  const [work, openness, contact] = availabilityEn.mustMatchAll!;
 
-  assertMatch(answer, /complexity|work(?:ing)?|employed/i, `must mention current work: ${answer}`);
-  assertMatch(answer, /open\s+to|projects|offers/i, `must mention openness to projects and offers: ${answer}`);
-  assertMatch(answer, /lueduar15@gmail\.com|whatsapp|\+?\s?58/i, `must offer a contact route: ${answer}`);
+  assertMatch(answer, work, `must mention current work: ${answer}`);
+  assertMatch(answer, openness, `must mention openness to projects and offers: ${answer}`);
+  assertMatch(answer, contact, `must offer a contact route: ${answer}`);
   assert(
     Array.isArray(body.sources) && body.sources.length > 0,
     `availability answer must cite verified sources, got: ${JSON.stringify(body.sources)}`,

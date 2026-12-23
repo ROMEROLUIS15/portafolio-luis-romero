@@ -49,6 +49,7 @@ import {
   normalizeMessage,
   resolveEmbedding,
   resolveTraffic,
+  skipsCache,
   runInBackground,
   retrieveHybridChunks,
   sha256hex,
@@ -1209,4 +1210,9 @@ Deno.test('S9 — background work is handed to the runtime when it can keep it a
   runInBackground(Promise.reject(new Error('synthetic')), undefined);
   runInBackground(Promise.resolve(), { waitUntil: () => { throw new Error('synthetic'); } });
   await Promise.all(kept);
+});
+
+Deno.test('skipsCache — only the exact value opts out of the answer cache', () => {
+  assertEquals(skipsCache('skip'), true);
+  for (const header of [null, '', 'SKIP', 'no-cache']) assertEquals(skipsCache(header), false);
 });
