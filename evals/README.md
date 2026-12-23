@@ -66,3 +66,44 @@ cambió no se compara.
 Sin línea base no hay comparación. Créela desde una corrida real con
 `--save-baseline` (no se guarda si hubo mediciones inválidas) y versione ese archivo.
 Los reportes contienen solo preguntas de prueba y respuestas públicas.
+
+# Evaluación de la búsqueda
+
+Mide solo el primer paso del RAG: si la búsqueda trae un fragmento que alcance para
+responder. Usa 40 preguntas etiquetadas (20 temas en español e inglés) de
+`evals/retrieval-cases.ts`.
+
+```bash
+npm run eval:retrieval
+```
+
+No necesita `.env`: toma la dirección y la clave pública de `index.html`. No usa Groq
+ni OpenRouter y no cambia nada en producción; solo lee los fragmentos, calcula
+embeddings y ejecuta búsquedas.
+
+| Método | Qué ordena |
+|---|---|
+| `vector` | Todos los fragmentos elegibles por similitud semántica |
+| `keywords` | Solo los que coinciden por palabras, según la búsqueda de texto de PostgreSQL |
+| `hybrid` | La búsqueda de producción, que combina ambos y devuelve 6 |
+
+- **hit@k:** porcentaje de preguntas con al menos un fragmento suficiente entre los primeros k (1, 3 y 6).
+- **MRR@6:** promedio de `1 / posición` del primer fragmento suficiente; vale 0 si no está entre los 6.
+
+El reporte (`evals/reports`, Markdown y JSON) incluye la posición por caso, lo que
+devolvió la búsqueda híbrida cuando falló y los casos que acierta un método y no el
+otro. Con 40 preguntas las diferencias son orientativas, no estadísticamente
+significativas.
+
+Las etiquetas se ajustan leyendo los fragmentos, nunca según los resultados. Si el
+contenido cambia y una etiqueta deja de coincidir, el comando lo informa antes de medir.
+
+`npm run eval:retrieval -- --save-baseline` guarda la corrida en
+`evals/retrieval-baseline.json`. Las siguientes listan los casos que la búsqueda
+híbrida ganó o perdió respecto de ella.
+
+| Código | Significado |
+|---|---|
+| 0 | Sin aciertos perdidos (o sin línea base) |
+| 1 | La búsqueda híbrida perdió al menos un acierto de la línea base |
+| 2 | No se pudo medir: una etiqueta sin fragmento, una solicitud fallida, una línea base ilegible u otro error |
