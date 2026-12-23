@@ -205,9 +205,12 @@ Deno.test('Property 6 — System prompt forbids markdown (widget renders textCon
   assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /NEVER use markdown/);
 });
 
-Deno.test('Property 6 — System prompt reflects openness to projects and offers with contact channels', () => {
-  assertMatch(buildSystemPrompt([chunk(0.9)], 'es'), /abierto a proyectos y ofertas/);
-  assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /open to projects and offers/);
+Deno.test('Property 6 — System prompt says Luis is available and spells out both contact channels', () => {
+  assertMatch(buildSystemPrompt([chunk(0.9)], 'es'), /está disponible para trabajar y abierto a nuevos proyectos y ofertas/);
+  assertMatch(buildSystemPrompt([chunk(0.9)], 'en'), /is available for work and open to new projects and offers/);
+  for (const lang of ['es', 'en'] as const) {
+    assertMatch(buildSystemPrompt([], lang), /lueduar15@gmail\.com.*\+58 424 709 2980/);
+  }
 });
 
 Deno.test('Property 6 — Lang normalization: non-es/en values default to en', () => {
@@ -615,7 +618,7 @@ Deno.test('OpenRouter request — routing, reasoning and strict schema, with no 
   assertEquals('reasoning_effort' in body, false);
   assertEquals(body.provider, {
     require_parameters: true, data_collection: 'deny', sort: 'throughput',
-    max_price: { prompt: 0.5, completion: 1 },
+    max_price: { prompt: 0.5, completion: 1 }, ignore: ['google-vertex'],
   });
   assertEquals(body.response_format.type, 'json_schema');
   assertEquals(body.response_format.json_schema.strict, true);
@@ -758,7 +761,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v6:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v7:es:esta disponible'));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {
