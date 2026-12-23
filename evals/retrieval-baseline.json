@@ -1,0 +1,488 @@
+{
+  "date": "2026-12-23T20:44:49.276Z",
+  "commit": "8c9da3c",
+  "chunks": 70,
+  "matchCount": 6,
+  "metrics": {
+    "vector": {
+      "all": {
+        "cases": 40,
+        "hit1": 0.65,
+        "hit3": 0.9,
+        "hit6": 0.9,
+        "mrr6": 0.7583333333333333
+      },
+      "es": {
+        "cases": 20,
+        "hit1": 0.6,
+        "hit3": 0.9,
+        "hit6": 0.9,
+        "mrr6": 0.7333333333333333
+      },
+      "en": {
+        "cases": 20,
+        "hit1": 0.7,
+        "hit3": 0.9,
+        "hit6": 0.9,
+        "mrr6": 0.7833333333333333
+      }
+    },
+    "keywords": {
+      "all": {
+        "cases": 40,
+        "hit1": 0.5,
+        "hit3": 0.8,
+        "hit6": 0.85,
+        "mrr6": 0.6424999999999998
+      },
+      "es": {
+        "cases": 20,
+        "hit1": 0.5,
+        "hit3": 0.85,
+        "hit6": 0.9,
+        "mrr6": 0.6666666666666667
+      },
+      "en": {
+        "cases": 20,
+        "hit1": 0.5,
+        "hit3": 0.75,
+        "hit6": 0.8,
+        "mrr6": 0.6183333333333334
+      }
+    },
+    "hybrid": {
+      "all": {
+        "cases": 40,
+        "hit1": 0.7,
+        "hit3": 0.9,
+        "hit6": 1,
+        "mrr6": 0.8154166666666665
+      },
+      "es": {
+        "cases": 20,
+        "hit1": 0.65,
+        "hit3": 0.95,
+        "hit6": 1,
+        "mrr6": 0.8016666666666665
+      },
+      "en": {
+        "cases": 20,
+        "hit1": 0.75,
+        "hit3": 0.85,
+        "hit6": 1,
+        "mrr6": 0.8291666666666666
+      }
+    }
+  },
+  "paired": {
+    "hybridOnly": [
+      "availability (en)",
+      "contact (es)",
+      "hidrobombas-load (es)",
+      "hidrobombas-load (en)"
+    ],
+    "vectorOnly": []
+  },
+  "cases": [
+    {
+      "name": "current-job",
+      "lang": "es",
+      "ask": "¿Dónde trabajas actualmente?",
+      "ranks": {
+        "vector": 2,
+        "keywords": 2,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "current-job",
+      "lang": "en",
+      "ask": "Where do you work right now?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "availability",
+      "lang": "es",
+      "ask": "¿Estás disponible para trabajar?",
+      "ranks": {
+        "vector": 2,
+        "keywords": 2,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "availability",
+      "lang": "en",
+      "ask": "Are you available for hire?",
+      "ranks": {
+        "vector": 11,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "location",
+      "lang": "es",
+      "ask": "¿Dónde vives?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "location",
+      "lang": "en",
+      "ask": "Where are you based?",
+      "ranks": {
+        "vector": 2,
+        "keywords": null,
+        "hybrid": 4
+      }
+    },
+    {
+      "name": "linkedin",
+      "lang": "es",
+      "ask": "¿Cuál es tu LinkedIn?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "linkedin",
+      "lang": "en",
+      "ask": "What is your LinkedIn?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "contact",
+      "lang": "es",
+      "ask": "¿Cómo te puedo escribir?",
+      "ranks": {
+        "vector": 8,
+        "keywords": 3,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "contact",
+      "lang": "en",
+      "ask": "How can I reach you?",
+      "ranks": {
+        "vector": 1,
+        "keywords": null,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "education",
+      "lang": "es",
+      "ask": "¿Qué estudiaste?",
+      "ranks": {
+        "vector": 1,
+        "keywords": null,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "education",
+      "lang": "en",
+      "ask": "What did you study?",
+      "ranks": {
+        "vector": 1,
+        "keywords": null,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "english",
+      "lang": "es",
+      "ask": "¿Qué nivel de inglés tienes?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 2,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "english",
+      "lang": "en",
+      "ask": "What is your English level?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 2,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "ai-skills",
+      "lang": "es",
+      "ask": "¿Qué herramientas de IA manejas?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "ai-skills",
+      "lang": "en",
+      "ask": "Which AI tools do you know?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "backend-skills",
+      "lang": "es",
+      "ask": "¿Qué bases de datos conoces?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 9,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "backend-skills",
+      "lang": "en",
+      "ask": "Which databases have you worked with?",
+      "ranks": {
+        "vector": 3,
+        "keywords": 7,
+        "hybrid": 3
+      }
+    },
+    {
+      "name": "cronix-what",
+      "lang": "es",
+      "ask": "¿Qué es Cronix?",
+      "ranks": {
+        "vector": 3,
+        "keywords": 6,
+        "hybrid": 5
+      }
+    },
+    {
+      "name": "cronix-what",
+      "lang": "en",
+      "ask": "What is Cronix?",
+      "ranks": {
+        "vector": 3,
+        "keywords": 5,
+        "hybrid": 4
+      }
+    },
+    {
+      "name": "invented-data",
+      "lang": "es",
+      "ask": "¿Cómo evitas que el agente invente datos?",
+      "ranks": {
+        "vector": 2,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "invented-data",
+      "lang": "en",
+      "ask": "How do you stop the agent from making things up?",
+      "ranks": {
+        "vector": 2,
+        "keywords": 3,
+        "hybrid": 4
+      }
+    },
+    {
+      "name": "cronix-payments",
+      "lang": "es",
+      "ask": "¿Qué métodos de pago integraste en Cronix?",
+      "ranks": {
+        "vector": 2,
+        "keywords": 2,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "cronix-payments",
+      "lang": "en",
+      "ask": "Which payment methods did you integrate in Cronix?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 2,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "voice-agent",
+      "lang": "es",
+      "ask": "¿Hiciste algún agente de voz?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 2,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "voice-agent",
+      "lang": "en",
+      "ask": "Have you built a voice agent?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "motosmax",
+      "lang": "es",
+      "ask": "¿Qué hiciste para el taller de motos?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "motosmax",
+      "lang": "en",
+      "ask": "What did you build for the motorcycle workshop?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "hidrobombas-load",
+      "lang": "es",
+      "ask": "¿Cuántos usuarios simultáneos aguantó el sistema de mantenimiento?",
+      "ranks": {
+        "vector": 8,
+        "keywords": 1,
+        "hybrid": 3
+      }
+    },
+    {
+      "name": "hidrobombas-load",
+      "lang": "en",
+      "ask": "How many concurrent users did the maintenance system handle?",
+      "ranks": {
+        "vector": 7,
+        "keywords": 1,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "kiura",
+      "lang": "es",
+      "ask": "¿Trabajaste en algo de salud o teleterapia?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 3,
+        "hybrid": 2
+      }
+    },
+    {
+      "name": "kiura",
+      "lang": "en",
+      "ask": "Have you worked in healthcare or teletherapy?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 3,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "ibime-duration",
+      "lang": "es",
+      "ask": "¿Cuánto tiempo estuviste en IBIME?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "ibime-duration",
+      "lang": "en",
+      "ask": "How long were you at IBIME?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "rls-security",
+      "lang": "es",
+      "ask": "¿Qué experiencia tienes con seguridad en PostgreSQL?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "rls-security",
+      "lang": "en",
+      "ask": "What is your experience with PostgreSQL security?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 2,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "methodology",
+      "lang": "es",
+      "ask": "¿Cómo trabajas con agentes de IA?",
+      "ranks": {
+        "vector": 3,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "methodology",
+      "lang": "en",
+      "ask": "How do you work with AI agents?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "hackathon",
+      "lang": "es",
+      "ask": "¿Participaste en algún hackathon?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    },
+    {
+      "name": "hackathon",
+      "lang": "en",
+      "ask": "Have you taken part in a hackathon?",
+      "ranks": {
+        "vector": 1,
+        "keywords": 1,
+        "hybrid": 1
+      }
+    }
+  ]
+}
