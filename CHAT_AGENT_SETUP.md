@@ -42,7 +42,12 @@ the Supabase Dashboard. Use a comma-separated list for multiple origins.
 ALLOWED_ORIGINS=https://your-portfolio.vercel.app,https://your-custom-domain.com
 ```
 
-`CEREBRAS_API_KEY` is optional. The agent uses only Groq when it is unset.
+`CEREBRAS_API_KEY` is optional. The agent uses only Groq when no fallback key is set.
+
+`OPENROUTER_API_KEY` is also optional, and unlike the rest of the setup it is
+**paid** (OpenRouter bills the same `openai/gpt-oss-120b` per token). Create the
+key with a spending limit in OpenRouter. When it is set, the chain is Groq
+`gpt-oss-120b`, OpenRouter, Groq `gpt-oss-20b`, then Cerebras if its key is set.
 The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 `SUPABASE_SERVICE_ROLE_KEY`. Keep the root `.env` file for local tooling.
 

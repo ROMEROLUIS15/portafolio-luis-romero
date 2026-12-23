@@ -517,6 +517,220 @@ Deno.test('structured chat — an unknown fragment ID falls back to valid select
   assertEquals(result, { outcome: 'answered', answer: 'More than 250.', sources: ['cronix-stats.json'], citedCount: 1 });
 });
 
+// ─── OpenRouter fallback ──────────────────────────────────────────────────────
+// Values are literals on purpose: they pin what goes over the wire.
+
+const OR_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const ALL_KEYS = { groq: 'g', openrouter: 'o', cerebras: 'c' };
+
+const structuredOk = () => respond(JSON.stringify({ status: 'answered', answer: 'Yes.', sourceIds: ['chunk-1'] }));
+
+/** Records each request as "provider model" and replies through `reply`. */
+function recordingFetch(reply: (step: string, call: number) => Response | Promise<Response>) {
+  const steps: string[] = [];
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const fetchImpl = ((url: string | URL | Request, init: RequestInit) => {
+    const name = String(url) === GROQ_URL ? 'groq' : String(url) === OR_URL ? 'openrouter' : 'cerebras';
+    const step = `${name} ${JSON.parse(String(init.body)).model}`;
+    steps.push(step);
+    requests.push({ url: String(url), init });
+    return Promise.resolve(reply(step, steps.length));
+  }) as unknown as typeof fetch;
+  return { fetchImpl, steps, requests };
+}
+
+/** A clock that only moves when told to, so deadlines are tested without waiting. */
+function fakeClock() {
+  const state = { time: 0, timeouts: [] as number[], signals: [] as AbortSignal[], cleared: 0 };
+  return {
+    state,
+    clock: {
+      now: () => state.time,
+      timeout: (ms: number) => {
+        const { signal } = new AbortController();
+        state.timeouts.push(ms);
+        state.signals.push(signal);
+        return { signal, clear: () => { state.cleared++; } };
+      },
+    },
+  };
+}
+
+function ask(opts: Parameters<typeof generateStructuredChatAnswer>[3]) {
+  return generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], 'en', opts);
+}
+
+const FULL_CHAIN = [
+  'groq openai/gpt-oss-120b',
+  'openrouter openai/gpt-oss-120b',
+  'groq openai/gpt-oss-20b',
+  'cerebras gpt-oss-120b',
+  'cerebras llama-3.3-70b',
+];
+
+Deno.test('OpenRouter chain — Groq 120b, OpenRouter, Groq 20b, then Cerebras', async () => {
+  const { fetchImpl, steps } = recordingFetch(() => status(429));
+  await assertRejects(() => ask({ providers: buildProviders(ALL_KEYS), fetchImpl }), GroqRateLimitError);
+  assertEquals(steps, FULL_CHAIN);
+  assertEquals(buildProviders(ALL_KEYS).map((p) => p.name), ['groq', 'openrouter', 'groq', 'cerebras']);
+});
+
+Deno.test('OpenRouter chain — works alone when it is the only key', async () => {
+  const { fetchImpl, steps } = recordingFetch(structuredOk);
+  const result = await ask({ providers: buildProviders({ openrouter: 'o' }), fetchImpl });
+  assertEquals(result.answer, 'Yes.');
+  assertEquals(steps, ['openrouter openai/gpt-oss-120b']);
+});
+
+Deno.test('provider chains without an OpenRouter key are unchanged', async () => {
+  for (const [keys, expected] of [
+    [{ groq: 'g', openrouter: '' }, [FULL_CHAIN[0], FULL_CHAIN[2]]],
+    [{ groq: 'g', cerebras: 'c' }, [FULL_CHAIN[0], FULL_CHAIN[2], FULL_CHAIN[3], FULL_CHAIN[4]]],
+  ] as const) {
+    const { fetchImpl, steps } = recordingFetch(() => status(429));
+    await assertRejects(() => ask({ providers: buildProviders(keys), fetchImpl }), GroqRateLimitError);
+    assertEquals(steps, [...expected]);
+  }
+});
+
+Deno.test('OpenRouter request — routing, reasoning and strict schema, with no identifying headers', async () => {
+  const { fetchImpl, requests } = recordingFetch(structuredOk);
+  await ask({ providers: buildProviders({ openrouter: 'o' }), fetchImpl });
+  const [{ url, init }] = requests;
+  assertEquals(url, OR_URL);
+  assertEquals(init.headers, { Authorization: 'Bearer o', 'Content-Type': 'application/json' });
+  const body = JSON.parse(String(init.body));
+  assertEquals(body.model, 'openai/gpt-oss-120b');
+  assertEquals(body.temperature, 0.3);
+  assertEquals(body.max_tokens, GROQ_MAX_TOKENS);
+  assertEquals('max_completion_tokens' in body, false);
+  assertEquals(body.reasoning, { effort: 'low' });
+  assertEquals('reasoning_effort' in body, false);
+  assertEquals(body.provider, {
+    require_parameters: true, data_collection: 'deny', sort: 'throughput',
+    max_price: { prompt: 0.5, completion: 1 },
+  });
+  assertEquals(body.response_format.type, 'json_schema');
+  assertEquals(body.response_format.json_schema.strict, true);
+});
+
+Deno.test('Groq and Cerebras request bodies are byte-identical to what they were', async () => {
+  const { fetchImpl, requests } = recordingFetch(() => status(429));
+  await assertRejects(() => callLlmWithFallback('sys', 'msg', {
+    providers: buildProviders(ALL_KEYS), fetchImpl,
+  }), GroqRateLimitError);
+  const expected = (model: string) =>
+    `{"model":"${model}","temperature":0.3,"max_completion_tokens":1024,"reasoning_effort":"low",` +
+    '"messages":[{"role":"system","content":"sys"},{"role":"user","content":"msg"}]}';
+  assertEquals(requests.filter((r) => r.url !== OR_URL).map((r) => r.init.body), [
+    'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'gpt-oss-120b', 'llama-3.3-70b',
+  ].map(expected));
+});
+
+Deno.test('OpenRouter failures move on to Groq 20b', async () => {
+  const failures: Array<() => Response> = [
+    () => status(429), () => status(402), () => status(401), () => status(503),
+    () => { throw new DOMException('Synthetic timeout', 'TimeoutError'); },
+    () => respond('not json'),
+  ];
+  for (const fail of failures) {
+    const { fetchImpl, steps } = recordingFetch((_step, call) =>
+      call === 1 ? status(429) : call === 2 ? fail() : structuredOk());
+    const result = await ask({ providers: buildProviders(ALL_KEYS), fetchImpl });
+    assertEquals(result.answer, 'Yes.');
+    assertEquals(steps, FULL_CHAIN.slice(0, 3));
+  }
+});
+
+Deno.test('OpenRouter chain — a retry offer needs every step rate-limited with a usable wait', async () => {
+  const limited = (wait?: string) => new Response(null, { status: 429, headers: wait ? { 'Retry-After': wait } : {} });
+  const scenarios: Array<[Array<() => Response>, number | undefined]> = [
+    [[() => limited('2'), () => limited('7'), () => limited('3')], 7],
+    [[() => limited('2'), () => limited(), () => limited('3')], undefined],
+    [[() => limited('2'), () => status(402), () => limited('3')], undefined],
+    [[() => status(503), () => limited('2'), () => limited('3')], undefined],
+    [[() => limited('2'), () => limited('3'), () => status(503)], undefined],
+  ];
+  for (const [replies, wait] of scenarios) {
+    const { fetchImpl } = recordingFetch((_step, call) => replies[call - 1]());
+    const error = await assertRejects(
+      () => ask({ providers: buildProviders({ groq: 'g', openrouter: 'o' }), fetchImpl }),
+      GroqRateLimitError,
+    );
+    assertEquals(error.retryAfterSeconds, wait);
+  }
+});
+
+Deno.test('structured deadline — attempts get at most 6 s within a 15 s chain', async () => {
+  const { state, clock } = fakeClock();
+  const { fetchImpl, steps, requests } = recordingFetch(() => {
+    state.time += 5_000;
+    return status(500);
+  });
+  await assertRejects(() => ask({ providers: buildProviders(ALL_KEYS), fetchImpl, clock }), Error, '500');
+  assertEquals(steps, FULL_CHAIN.slice(0, 3));
+  assertEquals(state.timeouts, [6_000, 6_000, 5_000]);
+  assertEquals(requests.map((r) => r.init.signal), state.signals);
+  assertEquals(state.cleared, 3);
+});
+
+Deno.test('structured deadline — no attempt starts with under 1 s left', async () => {
+  const { state, clock } = fakeClock();
+  const { fetchImpl, steps } = recordingFetch(() => {
+    state.time += 7_001;
+    return status(500);
+  });
+  await assertRejects(() => ask({ providers: buildProviders(ALL_KEYS), fetchImpl, clock }), Error, '500');
+  assertEquals(steps, FULL_CHAIN.slice(0, 2));
+});
+
+Deno.test('structured deadline — an earlier rate limit still ends as busy, with no retry offer', async () => {
+  // The cut lands between providers, and between the two models of the Groq-only chain.
+  for (const keys of [ALL_KEYS, { groq: 'g' }]) {
+    const { state, clock } = fakeClock();
+    const { fetchImpl, steps } = recordingFetch(() => {
+      state.time += 14_500;
+      return new Response(null, { status: 429, headers: { 'Retry-After': '2' } });
+    });
+    const error = await assertRejects(
+      () => ask({ providers: buildProviders(keys), fetchImpl, clock }),
+      GroqRateLimitError,
+    );
+    assertEquals(steps, FULL_CHAIN.slice(0, 1));
+    assertEquals(error.retryAfterSeconds, undefined);
+    assertEquals(error.retryChainIncomplete, true);
+  }
+});
+
+Deno.test('structured deadline — cut after invalid output stays invalid, not busy', async () => {
+  for (const keys of [ALL_KEYS, { groq: 'g' }]) {
+    const { state, clock } = fakeClock();
+    const { fetchImpl } = recordingFetch(() => {
+      state.time += 14_500;
+      return respond('not json');
+    });
+    await assertRejects(() => ask({ providers: buildProviders(keys), fetchImpl, clock }), Error, 'invalid_output');
+  }
+});
+
+Deno.test('OpenRouter attempts are logged; unknown models are not', async () => {
+  const events: unknown[] = [];
+  const write = (line: string) => { events.push(JSON.parse(line)); };
+  const { fetchImpl } = recordingFetch(() => status(402, 'PRIVATE body'));
+  await assertRejects(() => ask({
+    providers: buildProviders({ openrouter: 'o' }),
+    fetchImpl,
+    observeAttempt: (attempt) => emitChatModelAttempt(attempt, write),
+  }));
+  emitChatModelAttempt({ provider: 'openrouter', model: 'unconfigured-model', outcome: 'provider_error' }, write);
+  assertEquals(events, [{ event: 'chat_model_attempt', provider: 'openrouter', model: 'openai/gpt-oss-120b',
+    outcome: 'provider_error', httpStatus: 402 }]);
+});
+
+Deno.test('no provider configured — the error names every key that would fix it', async () => {
+  await assertRejects(() => callLlmWithFallback('sys', 'msg', { providers: [] }), Error, 'OPENROUTER_API_KEY');
+});
+
 // ─── normalizeMessage / cacheKey ──────────────────────────────────────────────
 
 Deno.test('normalizeMessage — accents, punctuation and spacing collapse to one key', () => {

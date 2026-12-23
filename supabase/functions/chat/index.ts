@@ -70,22 +70,24 @@ const ENV = {
   supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   groqApiKey:         Deno.env.get('GROQ_API_KEY')              ?? '',
   cerebrasApiKey:     Deno.env.get('CEREBRAS_API_KEY')          ?? '',
+  openrouterApiKey:   Deno.env.get('OPENROUTER_API_KEY')        ?? '',
   allowedOrigins:     Deno.env.get('ALLOWED_ORIGINS')           ?? '',
 } as const;
 
-// Ordered chain: Groq first, then whatever else has a key. Cerebras is optional
-// — with no key set the chain is exactly what it was before, one provider.
+// Ordered chain, see buildProviders: Groq first; OpenRouter (paid) and Cerebras
+// are optional — with neither key set the chain is Groq alone.
 const LLM_PROVIDERS = buildProviders({
-  groq:     ENV.groqApiKey,
-  cerebras: ENV.cerebrasApiKey,
+  groq:       ENV.groqApiKey,
+  openrouter: ENV.openrouterApiKey,
+  cerebras:   ENV.cerebrasApiKey,
 });
 
 // Fail fast at cold start if critical env vars are missing.
-// `cerebrasApiKey` is deliberately not critical: it is the *second* provider, so
-// its absence must leave the function exactly as it was, not kill it at boot.
-// Listing it here without this exemption would take the agent down the moment
-// this file deployed, which is the opposite of what a fallback is for.
-const OPTIONAL_VARS = new Set(['cerebrasApiKey']);
+// The fallback provider keys are deliberately not critical: their absence must
+// leave the function working on Groq, not kill it at boot. Listing one without
+// this exemption would take the agent down the moment this file deployed, which
+// is the opposite of what a fallback is for.
+const OPTIONAL_VARS = new Set(['cerebrasApiKey', 'openrouterApiKey']);
 
 const MISSING_VARS = Object.entries(ENV)
   .filter(([k, v]) => !v && !OPTIONAL_VARS.has(k))

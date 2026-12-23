@@ -11,7 +11,9 @@ import {
   type JsonSchemaResponseFormat,
   type Lang,
   type LlmAttempt,
+  type LlmClock,
   type LlmProvider,
+  OPENROUTER_MODELS,
 } from './lib.ts';
 
 const RULES: Record<Lang, string> = {
@@ -87,7 +89,12 @@ export async function generateStructuredChatAnswer(
   message: string,
   chunks: ChunkResult[],
   lang: Lang,
-  opts: { providers: LlmProvider[]; fetchImpl?: typeof fetch; observeAttempt?: (event: LlmAttempt) => void },
+  opts: {
+    providers: LlmProvider[];
+    fetchImpl?: typeof fetch;
+    observeAttempt?: (event: LlmAttempt) => void;
+    clock?: LlmClock;
+  },
 ): Promise<StructuredChatAnswer> {
   const sourceById = new Map<string, string>();
   const promptChunks = chunks.map((chunk, index) => {
@@ -148,7 +155,8 @@ export function emitChatModelAttempt(
 ): void {
   const { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
-    && !(provider === 'cerebras' && CEREBRAS_MODELS.some(id => id === model))) return;
+    && !(provider === 'cerebras' && CEREBRAS_MODELS.some(id => id === model))
+    && !(provider === 'openrouter' && OPENROUTER_MODELS.some(id => id === model))) return;
   try {
     write(JSON.stringify({ event: 'chat_model_attempt', provider, model, outcome,
       httpStatus, retryAfterClass, retryAfterRange, diagnosticId }));

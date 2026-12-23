@@ -532,7 +532,8 @@ escrituras concurrentes en un PostgreSQL descartable, sin red ni descargas.
 
 ## Agente conversacional — Setup de infraestructura
 
-> **Costo total: $0** — Supabase free tier + Groq free tier.
+> **Costo total: $0** con la configuración por defecto — Supabase free tier + Groq
+> free tier. El respaldo opcional con OpenRouter es de pago.
 
 ### 1. Requisitos previos
 
@@ -587,7 +588,12 @@ durante la ejecución de la RPC no activan ese respaldo.
 
 En el dashboard, en **Edge Functions → Secrets**, configure `GROQ_API_KEY` y
 `ALLOWED_ORIGINS`. Agregue `CEREBRAS_API_KEY` para habilitar el proveedor de
-respaldo. Si se omite, el agente solo usa Groq.
+respaldo. Si no configura ninguna clave de respaldo, el agente solo usa Groq.
+
+`OPENROUTER_API_KEY` es un respaldo opcional **de pago** (mismo modelo
+`openai/gpt-oss-120b`, facturado por token). Cree la clave en OpenRouter con un
+límite de gasto. Si la configura, el orden es Groq `gpt-oss-120b`, OpenRouter,
+Groq `gpt-oss-20b` y, si tiene su clave, Cerebras.
 
 Supabase inyecta `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 `SUPABASE_SERVICE_ROLE_KEY` en las funciones alojadas. Reserve el archivo `.env`
@@ -976,6 +982,7 @@ las funciones con `supabase/functions/chat/.env.local`.
 | `SUPABASE_SERVICE_ROLE_KEY`          | Supabase | Dashboard → Settings → API → service_role                    |
 | `GROQ_API_KEY`                       | Groq     | console.groq.com → API Keys                                  |
 | `CEREBRAS_API_KEY` (opcional)        | Cerebras | cloud.cerebras.ai → API Keys                                 |
+| `OPENROUTER_API_KEY` (opcional, de pago) | OpenRouter | openrouter.ai → Keys (defina un límite de gasto)         |
 | `ALLOWED_ORIGINS`                    | CORS     | Tu dominio de Vercel, e.g. `https://tu-portfolio.vercel.app` |
 | `SUPABASE_SESSION_DB_URL` (opcional) | Supabase | Dashboard → Connect → Session pooler                         |
 

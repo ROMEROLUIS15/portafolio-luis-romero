@@ -267,3 +267,74 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
     console.info = original.info;
   }
 });
+
+// A second module instance (the query string) boots index.ts with its own provider chain.
+Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async () => {
+  const original = { serve: Deno.serve, env: Deno.env.get, fetch: globalThis.fetch, info: console.info };
+  const env: Record<string, string> = { ...ENV, CEREBRAS_API_KEY: '', OPENROUTER_API_KEY: 'fixture-openrouter' };
+  const answer = { answer: 'The fixture lists 42 Cronix tests.', sources: [SOURCE] };
+  const audit = Promise.withResolvers<Audit>();
+  const written = Promise.withResolvers<void>();
+  const attempts: Telemetry[] = [];
+  const models: string[] = [];
+  let handler: Handler | undefined;
+
+  Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+  Deno.env.get = (name: string) => env[name];
+  console.info = (line?: unknown) => {
+    const event: Telemetry = JSON.parse(String(line));
+    if (event.event === 'chat_model_attempt') attempts.push(event);
+  };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.url === GROQ_URL || request.url === 'https://openrouter.ai/api/v1/chat/completions') {
+      models.push((await request.json()).model);
+      if (request.url === GROQ_URL) return new Response(null, { status: 429 });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        status: 'answered', answer: answer.answer, sourceIds: ['chunk-1'],
+      }) } }] });
+    }
+    if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
+    if (path.endsWith('/get_cronix_cache_generation')) return Response.json(GENERATION);
+    if (path.endsWith('/get_profile_metrics_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
+    if (path.endsWith('/match_documents_hybrid')) {
+      return Response.json([{ id: 1, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 }]);
+    }
+    if (path.endsWith('/chat_cache')) {
+      if (request.method === 'GET') return Response.json([]);
+      written.resolve();
+      return new Response(null, { status: 201 });
+    }
+    if (path.endsWith('/chat_logs')) {
+      audit.resolve(await request.json());
+      return new Response(null, { status: 201 });
+    }
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  try {
+    await import('./index.ts?openrouter');
+    assert.ok(handler, 'The actual Chat handler did not register');
+    const response = await handler(new Request(`${ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-session-token': crypto.randomUUID() },
+      body: JSON.stringify({ message: 'How many Cronix tests are there while saturated?', lang: 'en' }),
+    }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), answer);
+    const row = await settle(audit.promise, 'chat audit');
+    await settle(written.promise, 'cache');
+    assert.deepEqual([row.outcome, row.provider, row.model, row.cited_count],
+      ['answered', 'openrouter', 'openai/gpt-oss-120b', 1]);
+    assert.deepEqual(models, [GROQ_MODELS[0], 'openai/gpt-oss-120b']);
+    assert.deepEqual(attempts.map(event => [event.provider, event.outcome]),
+      [['groq', 'rate_limited'], ['openrouter', 'answered']]);
+  } finally {
+    Deno.serve = original.serve;
+    Deno.env.get = original.env;
+    globalThis.fetch = original.fetch;
+    console.info = original.info;
+  }
+});
