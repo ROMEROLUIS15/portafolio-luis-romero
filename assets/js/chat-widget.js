@@ -643,7 +643,7 @@
   }
 
   /**
-   * Sends a message with exponential retry on 5xx / timeout.
+   * Sends a message with exponential retry on 5xx / dropped connection.
    * @param {string} text
    * @param {number} attempt  0-indexed
    * @param {boolean} providerRetry  An explicit one-shot retry after a provider limit.
@@ -683,7 +683,8 @@
         dom.typing?.remove(); dom.typing = null;
         const data = await response.json().catch(() => ({}));
         console.error('[chat-widget] Validation error:', data);
-        addMessage('assistant', t('errorInvalidMsg'), { error: true });
+        // 400 is a rejected session token, never the visitor's text
+        addMessage('assistant', t(response.status === 422 ? 'errorInvalidMsg' : 'fallback'), { error: true });
         state.isLoading = false;
         setInputDisabled(false);
         return;
@@ -717,9 +718,12 @@
       // no POST), and the fourth was served in 1181 ms and logged — its response
       // simply never made it back to the browser.
       const isHttpError = /^HTTP \d{3}$/.test(err.message ?? '');
-      console.error('[chat-widget] Request error:', err.name === 'AbortError' ? 'timeout' : err.message);
+      const isTimeout   = err.name === 'AbortError';
+      console.error('[chat-widget] Request error:', isTimeout ? 'timeout' : err.message);
 
-      if (!providerRetry && attempt < CONFIG.retryDelaysMs.length) {
+      // A timeout is not retried: the visitor already waited the full limit, and the
+      // server may still be answering, so a resend would spend the LLM quota twice.
+      if (!isTimeout && !providerRetry && attempt < CONFIG.retryDelaysMs.length) {
         await new Promise((r) => setTimeout(r, CONFIG.retryDelaysMs[attempt]));
         return sendMessage(text, attempt + 1);
       }
