@@ -613,7 +613,7 @@ Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rat
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
 el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
-despliegue actual usa el espacio de caché `chat-answer-v7` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v8` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash

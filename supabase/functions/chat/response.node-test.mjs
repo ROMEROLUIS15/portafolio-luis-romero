@@ -27,7 +27,7 @@ test('Groq uses the request ID allowlist and returns only selected real source l
     assert.equal(body.response_format.type, 'json_schema');
     assert.equal(body.response_format.json_schema.strict, true);
     const schema = body.response_format.json_schema.schema;
-    assert.deepEqual(schema.required, ['status', 'answer', 'sourceIds']);
+    assert.deepEqual(schema.required, ['status', 'needsContact', 'answer', 'sourceIds']);
     assert.equal(schema.additionalProperties, false);
     assert.deepEqual(schema.properties.sourceIds.items.enum, ['chunk-1', 'chunk-2', 'chunk-3']);
     const prompt = body.messages[0].content;
