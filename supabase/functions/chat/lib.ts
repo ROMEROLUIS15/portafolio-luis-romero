@@ -77,27 +77,37 @@ export const HARDCODED_ORIGINS = [
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
 type RetryAfterClass = 'missing' | 'unsupported_format' | 'out_of_range' | 'valid';
+type RetryAfterRange = 'zero' | 'above_limit';
 
 /** Thrown when Groq returns 429 so the pipeline can degrade gracefully. */
 export class GroqRateLimitError extends Error {
   retryChainIncomplete = false;
   retryAfterSeconds?: number;
   readonly retryAfterClass?: RetryAfterClass;
+  readonly retryAfterRange?: RetryAfterRange;
 
-  constructor(message?: string, retryAfterSeconds?: number, retryAfterClass?: RetryAfterClass) {
+  constructor(
+    message?: string,
+    retryAfterSeconds?: number,
+    retryAfterClass?: RetryAfterClass,
+    retryAfterRange?: RetryAfterRange,
+  ) {
     super(message);
     this.retryAfterSeconds = retryAfterSeconds;
     this.retryAfterClass = retryAfterClass;
+    this.retryAfterRange = retryAfterRange;
   }
 }
 
-function classifyRetryAfter(value: string | null): { classification: RetryAfterClass; seconds?: number } {
+function classifyRetryAfter(
+  value: string | null,
+): { classification: RetryAfterClass; seconds?: number; range?: RetryAfterRange } {
   if (value === null) return { classification: 'missing' };
   if (!/^\d+$/.test(value)) return { classification: 'unsupported_format' };
   const seconds = Number(value);
   return seconds >= 1 && seconds <= 8
     ? { classification: 'valid', seconds }
-    : { classification: 'out_of_range' };
+    : { classification: 'out_of_range', range: seconds === 0 ? 'zero' : 'above_limit' };
 }
 
 function completeRetryHint(last: GroqRateLimitError, limits: GroqRateLimitError[], count: number): GroqRateLimitError {
@@ -481,6 +491,7 @@ export interface LlmAttempt {
   outcome: LlmAttemptOutcome;
   httpStatus?: number;
   retryAfterClass?: RetryAfterClass;
+  retryAfterRange?: RetryAfterRange;
 }
 
 interface ClassifiedCompletion {
@@ -529,7 +540,7 @@ export async function callGroq(
     if (response.status === 429) {
       const hint = classifyRetryAfter(response.headers.get('Retry-After'));
       throw new GroqRateLimitError(`${label} rate limited (${model}): ${detail.slice(0, 200)}`,
-        hint.seconds, hint.classification);
+        hint.seconds, hint.classification, hint.range);
     }
     throw new Error(`${label} API error: ${response.status} ${detail}`);
   }
@@ -615,7 +626,8 @@ async function tryModels<T extends ClassifiedCompletion>(
           : err instanceof GroqRateLimitError ? 'rate_limited'
           : err instanceof GroqEmptyCompletionError ? 'empty_completion' : 'provider_error';
         const retryAfterClass = err instanceof GroqRateLimitError ? err.retryAfterClass : undefined;
-        observeAttempt(protocol.observeAttempt, { provider, model, outcome, httpStatus, retryAfterClass });
+        const retryAfterRange = err instanceof GroqRateLimitError ? err.retryAfterRange : undefined;
+        observeAttempt(protocol.observeAttempt, { provider, model, outcome, httpStatus, retryAfterClass, retryAfterRange });
       }
       if (err instanceof GroqRateLimitError) {
         if (!protocol) console.warn('[chat]', err.message);

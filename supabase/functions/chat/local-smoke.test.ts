@@ -28,7 +28,7 @@ const GEN_AFTER = '6ba46004-9a50-424f-bac7-3ece94be5aff';
 type Answer = { answer: string; sources: string[] };
 type Telemetry = { event: string; outcome: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
   provider?: string; model?: string; diagnosticId?: string; httpStatus?: number;
-  retryAfterClass?: string; retryDecision?: string; retryAfterSeconds?: number };
+  retryAfterClass?: string; retryAfterRange?: string; retryDecision?: string; retryAfterSeconds?: number };
 type Handler = (request: Request) => Response | Promise<Response>;
 type Sample = { status: number; clientMs: number; serverMs: number; cache: 'hit' | 'miss'; answer: Answer;
   provider: string | null; model: string | null };
@@ -306,15 +306,28 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         { ...cronixEs, message: '¿Cuántas pruebas tiene Cronix and how many are passing?' }, 'es'],
     ] as const;
     await t.step('provider retry diagnostics explain each decision without leaking request data', async () => {
+      const hugeWait = '9'.repeat(310);
       const scenarios = [
         { errors: [{ status: 429, wait: '2' }, { status: 429, wait: '5' }], expected: 5,
           decision: 'offered', classes: ['valid', 'valid'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '1' }, { status: 429, wait: '8' }], expected: 8,
+          decision: 'offered', classes: ['valid', 'valid'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '0' }, { status: 429, wait: '9' }],
+          decision: 'suppressed_unusable_hint', classes: ['out_of_range', 'out_of_range'], statuses: [429, 429],
+          ranges: ['zero', 'above_limit'] },
+        { errors: [{ status: 429, wait: '000' }, { status: 429, wait: hugeWait }],
+          decision: 'suppressed_unusable_hint', classes: ['out_of_range', 'out_of_range'], statuses: [429, 429],
+          ranges: ['zero', 'above_limit'] },
         { errors: [{ status: 429, wait: '2' }, { status: 429 }],
           decision: 'suppressed_unusable_hint', classes: ['valid', 'missing'], statuses: [429, 429] },
+        { errors: [{ status: 429, wait: '-1' }, { status: 429, wait: 'Wed, 21 Oct 2015 07:28:00 GMT' }],
+          decision: 'suppressed_unusable_hint', classes: ['unsupported_format', 'unsupported_format'],
+          statuses: [429, 429] },
         { errors: [{ status: 429, wait: 'synthetic-private-header-fragment' }, { status: 429, wait: '2' }],
           decision: 'suppressed_unusable_hint', classes: ['unsupported_format', 'valid'], statuses: [429, 429] },
         { errors: [{ status: 429, wait: '601234567890123' }, { status: 429, wait: '2' }],
-          decision: 'suppressed_unusable_hint', classes: ['out_of_range', 'valid'], statuses: [429, 429] },
+          decision: 'suppressed_unusable_hint', classes: ['out_of_range', 'valid'], statuses: [429, 429],
+          ranges: ['above_limit', undefined] },
         { errors: [{ status: 429, wait: '5' }, { status: 200 }],
           decision: 'suppressed_incomplete_chain', classes: ['valid', undefined], statuses: [429, 200] },
         { errors: [{ status: 429, wait: '5' }, { status: 503 }],
@@ -327,7 +340,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       fixture = { ...FIXTURES[1], message: 'What is the professional profile? synthetic-private-question' };
       activeMessage = fixture.message;
       const diagnosticIds = new Set<string>();
-      for (const { errors, expected, answered, decision, classes, statuses } of scenarios) {
+      for (const { errors, expected, answered, decision, classes, statuses, ranges } of scenarios) {
         cache.clear();
         providerErrors = [...errors];
         const token = crypto.randomUUID();
@@ -354,6 +367,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts.map(event => event.httpStatus), statuses);
         assert.deepEqual(attempts.map(event => event.retryAfterClass), classes);
+        assert.deepEqual(attempts.map(event => event.retryAfterRange), ranges ?? [undefined, undefined]);
+        assert.deepEqual(attempts.map(event => event.retryAfterSeconds), [undefined, undefined]);
         assert.equal(terminal?.outcome, hardFailure ? 'provider_error' : answered ? 'answered' : 'rate_limited');
         assert.equal(terminal?.retryDecision, decision);
         assert.equal(terminal?.retryAfterSeconds, expected);
@@ -364,7 +379,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         diagnosticIds.add(diagnosticId);
         assert.deepEqual(attempts.map(event => event.diagnosticId), [diagnosticId, diagnosticId]);
         const serialized = JSON.stringify(generationEvents);
-        for (const forbidden of [token, 'synthetic-private-', 'synthetic-groq-key', '601234567890123']) {
+        for (const forbidden of [token, 'synthetic-private-', 'synthetic-groq-key', '601234567890123', hugeWait,
+          'Wed, 21 Oct 2015 07:28:00 GMT']) {
           assert.equal(serialized.includes(forbidden), false);
         }
         logged.delete(token);
