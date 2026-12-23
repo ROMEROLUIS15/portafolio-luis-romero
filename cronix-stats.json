@@ -1,8 +1,6 @@
 {
   "appointments_total": 251,
-  "appointments_this_month": 38,
   "active_tenants": 4,
-  "uptime_pct": 99.8,
   "tests_total": 1600,
   "rls_policies": 59,
   "rls_tables": 32,

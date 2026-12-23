@@ -504,9 +504,9 @@ o publicar requieren autorización por separado.
 
 ### Vista de métricas verificadas
 
-Las páginas en inglés y español leen `profile-metrics.json`. El archivo
-incluido está vacío: no publica cifras del piloto. Cuando recibe un candidato
-válido, cada página muestra las dos mediciones con su fecha UTC original, su
+Las páginas en inglés y español leen `profile-metrics.json`. El workflow
+`update-cronix-stats.yml` lo reemplaza con la evidencia verificada. Cuando recibe
+un candidato válido, cada página muestra las dos mediciones con su fecha UTC original, su
 referencia de evidencia y su estado. Si falta el archivo o es inválido, oculta
 la sección en vez de usar cifras alternativas. La prueba del componente usa
 una instantánea sintética; no modifica las cifras históricas del sitio.
@@ -530,7 +530,9 @@ los documentos bilingües de `profile-metrics.json`, renueva su generación de
 caché e invalida solo las respuestas que citan esa fuente, en una transacción.
 Las escrituras tardías se rechazan. Si la consulta de generación falla o supera
 300 ms, el chat sigue respondiendo, pero no guarda respuestas que citan la fuente.
-No se agrega un comando de ingesta ni una actualización programada.
+`npm run ingest:profile-metrics` (`scripts/profile-metrics-ingest.ts`) publica
+ese archivo mediante el RPC; `update-cronix-stats.yml` lo ejecuta solo cuando
+actualizó el archivo.
 
 Con la imagen local `public.ecr.aws/supabase/postgres:17.12.0.006`, ejecuta
 `bash scripts/test-profile-metrics-cache-concurrency.sh` para verificar las
@@ -998,25 +1000,30 @@ la actualización previa del archivo en Git.
 **Flujo:**
 
 ```
-Cronix repo — nuevo commit
-  │
-  └─ Workflow en Cronix: curl POST a GitHub API
+Cronix repo — envía las cifras que midió
        │  event_type: cronix-stats-update
-       │  payload: { appointments_total, active_tenants, last_commit_msg, ... }
+       │  payload: { appointments_total, active_tenants, rls_policies, ... }
        ▼
-  portafolio — workflow update-cronix-stats.yml
+  portafolio — workflow update-cronix-stats.yml (una ejecución a la vez)
        │
        ├─ Valida que estén configurados los secretos de Supabase
-       ├─ Rebuild cronix-stats.json con nuevas métricas
-       ├─ Mantiene últimas 9 entradas del changelog
-       ├─ git commit + push [skip ci]
-       └─ Re-ingesta cronix-stats.json en pgvector, rota cronix_generation y limpia citas previas en chat_cache
+       ├─ Obtiene tests_total de la evidencia de CI de Cronix y actualiza profile-metrics.json
+       ├─ Rebuild cronix-stats.json; un campo ausente o inválido conserva el valor guardado
+       ├─ Agrega una entrada al changelog solo con un mensaje de commit real (máximo 9)
+       ├─ git commit + push de ambos JSON [skip ci]
+       ├─ Re-ingesta cronix-stats.json en pgvector, rota cronix_generation y limpia citas previas en chat_cache
+       └─ Ingesta profile-metrics.json si se actualizó (requiere la migración 013)
 ```
+
+`tests_total` no viaja en el payload. Si la evidencia de CI falla (por ejemplo,
+logs vencidos), el workflow emite un aviso, conserva `tests_total` y
+`profile-metrics.json`, y continúa. Usa el secreto `CRONIX_ACTIONS_READ_TOKEN`
+(Actions: read sobre Cronix), que solo recibe el paso de evidencia.
 
 **Para configurar en el repo de Cronix** (ver guía completa en [CRONIX_SETUP.md](./CRONIX_SETUP.md)):
 
 1. Crear secret `PORTFOLIO_PAT` con un fine-grained PAT limitado a `portafolio-luis-romero` con permiso **Contents → Read and Write**.
-2. Agregar al workflow de Cronix:
+2. El workflow emisor de Cronix envía un payload como este (cifras de ejemplo):
 
 ```yaml
 - name: Notify portfolio
@@ -1029,9 +1036,11 @@ Cronix repo — nuevo commit
         "event_type": "cronix-stats-update",
         "client_payload": {
           "appointments_total": 251,
-          "appointments_this_month": 38,
           "active_tenants": 4,
-          "tests_total": 1600,
+          "rls_policies": 59,
+          "rls_tables": 32,
+          "pgtap_asserts": 147,
+          "edge_functions": 9,
           "last_commit_msg": "${{ github.event.head_commit.message }}",
           "commit_type": "feat",
           "version": "1.0.0"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,59 +8,200 @@ import { test } from 'node:test';
 const workflow = readFileSync(new URL('../.github/workflows/update-cronix-stats.yml', import.meta.url), 'utf8');
 const steps = workflow.split(/^      - name: /m).slice(1).map((part) => ({
   name: part.split('\n')[0],
+  id: part.match(/^        id: (\S+)$/m)?.[1],
+  condition: part.match(/^        if: (.+)$/m)?.[1],
   shell: part.match(/^        run: \|\n((?:^ {10}[^\n]*\n|^\n)+)/m)?.[1]
     .replace(/^ {10}/gm, ''),
-  secrets: Array.from(part.matchAll(/^ {10}(SUPABASE_\w+): *\$\{\{ secrets\.(SUPABASE_\w+) \}\}/gm),
-    ([, name, secret]) => [name, secret]),
+  env: Array.from(part.matchAll(/^ {10}([A-Z_]+): *\$\{\{ (.+?) \}\}$/gm), ([, name, expression]) => [name, expression]),
 }));
 const secretNames = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
-const fixture = '{"appointments_total":7,"latest_version":"existing"}\n';
+const complete = Object.fromEntries(secretNames.map((name) => [name, `sentinel-${name}`]));
+const stored = {
+  appointments_total: 7, active_tenants: 2, tests_total: 10, rls_policies: 3, rls_tables: 4,
+  edge_functions: 5, pgtap_asserts: 6, version: '0.1.0', last_commit_msg: 'old',
+  changelog: [{ date: '2026-01-01', type: 'feat', msg: 'old' }],
+};
+const measured = {
+  appointments_total: 300, active_tenants: 0, rls_policies: 61, rls_tables: 33,
+  edge_functions: 11, pgtap_asserts: 160, version: '0.2.0',
+};
+const oldMetrics = '{"version":"v1","publishedAt":null,"metrics":[]}\n';
+const candidate = JSON.stringify({ metrics: [{ key: 'cronix.tests_passed', value: 2222 }] }) + '\n';
 
-function runWorkflow(mockSecrets) {
+// Fake tools: they record their arguments and never reach the network or Git.
+const fakes = {
+  git: 'printf "git %s\\n" "$*" >> "$CALLS"\n[ "$1" != diff ]\n',
+  deno: 'printf "deno %s\\n" "$*" >> "$CALLS"\n',
+  npm: 'printf "npm %s\\n" "$*" >> "$CALLS"\n[ "${FAIL:-}" != "npm-$1" ] || exit 1\nif [ "$1" = run ]; then echo "{}"; fi\n',
+  node: [
+    'printf "node %s\\n" "$*" >> "$CALLS"',
+    'if [ "${FAIL:-}" = evidence ]; then echo "preview failed: log-download (HTTP 410)" >&2; exit 1; fi',
+    'while [ $# -gt 0 ]; do [ "$1" != --candidate-output ] || cp "$FAKE_CANDIDATE" "$2"; shift; done',
+    '',
+  ].join('\n'),
+};
+
+function runWorkflow({ secrets = complete, payload = null, inputs = null, stats = stored, fail = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cronix-workflow-test-'));
   try {
-    for (const cmd of ['git', 'deno']) {
-      writeFileSync(join(dir, cmd), '#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n', { mode: 0o700 });
+    for (const [name, body] of Object.entries(fakes)) {
+      writeFileSync(join(dir, name), `#!/bin/bash\n${body}`, { mode: 0o700 });
     }
-    writeFileSync(join(dir, 'cronix-stats.json'), fixture);
+    if (stats !== null) writeFileSync(join(dir, 'cronix-stats.json'), JSON.stringify(stats));
+    writeFileSync(join(dir, 'profile-metrics.json'), oldMetrics);
+    writeFileSync(join(dir, 'fake-candidate'), candidate);
     const calls = join(dir, 'calls');
     writeFileSync(calls, '');
+    const outputs = {};
     let result;
+    let log = '';
+    const resolve = (expression) => {
+      if (expression.startsWith('secrets.')) return secrets[expression.slice(8)] ?? `sentinel-${expression.slice(8)}`;
+      if (expression === 'toJSON(github.event.client_payload)') return JSON.stringify(payload);
+      if (expression === 'toJSON(inputs)') return JSON.stringify(inputs);
+      throw new Error(`Unexpected expression: ${expression}`);
+    };
     for (const step of steps.filter(({ shell }) => shell)) {
+      if (step.condition) {
+        const [, id, name] = step.condition.match(/^steps\.(\w+)\.outputs\.(\w+) == 'true'$/);
+        if (outputs[id]?.[name] !== 'true') continue;
+      }
+      assert.ok(!step.shell.includes('${{'), `${step.name} expands an expression inside run`);
+      const outputFile = join(dir, 'output');
+      writeFileSync(outputFile, '');
       result = spawnSync('/bin/bash', ['-c', step.shell], {
         cwd: dir,
         encoding: 'utf8',
         env: {
           PATH: `${dir}:/usr/bin:/bin`,
           CALLS: calls,
-          ...Object.fromEntries(step.secrets.map(([name, secret]) => [name, mockSecrets[secret] ?? ''])),
+          FAIL: fail,
+          FAKE_CANDIDATE: join(dir, 'fake-candidate'),
+          RUNNER_TEMP: dir,
+          GITHUB_OUTPUT: outputFile,
+          ...Object.fromEntries(step.env.map(([name, expression]) => [name, resolve(expression)])),
         },
       });
       assert.ifError(result.error);
+      log += result.stdout + result.stderr;
+      if (step.id) {
+        outputs[step.id] = Object.fromEntries(readFileSync(outputFile, 'utf8').trim().split('\n').filter(Boolean)
+          .map((line) => line.split('=')));
+      }
       if (result.status !== 0) break;
     }
-    return { result, calls: readFileSync(calls, 'utf8'), stats: readFileSync(join(dir, 'cronix-stats.json'), 'utf8') };
+    const read = (name) => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : null;
+    return {
+      result, log, calls: read('calls'), stats: JSON.parse(read('cronix-stats.json') ?? 'null'),
+      metrics: read('profile-metrics.json'), injected: existsSync(join(dir, 'injected')),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const complete = Object.fromEntries(secretNames.map((name) => [name, `sentinel-${name}`]));
+function succeeded(options) {
+  const run = runWorkflow(options);
+  assert.equal(run.result.status, 0, run.log);
+  return run;
+}
 
 test('any missing Supabase secret fails before stats are built, pushed, or ingested', () => {
   for (const missing of secretNames) {
-    const result = runWorkflow({ ...complete, [missing]: '' });
-    assert.equal(result.result.status, 1, missing);
-    assert.match(result.result.stderr, /^::error::/m);
-    assert.ok(!result.result.stderr.includes('sentinel-'));
-    assert.equal(result.calls, '');
-    assert.equal(result.stats, fixture);
+    const run = runWorkflow({ secrets: { ...complete, [missing]: '' } });
+    assert.equal(run.result.status, 1, missing);
+    assert.match(run.result.stderr, /^::error::/m);
+    assert.ok(!run.result.stderr.includes('sentinel-'));
+    assert.equal(run.calls, '');
+    assert.deepEqual(run.stats, stored);
+    assert.equal(run.metrics, oldMetrics);
   }
 });
 
-test('complete configuration preserves omitted metrics and runs the configured Cronix ingestion', () => {
-  const { result, calls, stats } = runWorkflow(complete);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(stats).appointments_total, 7);
-  assert.match(calls, /^git push\ndeno run --config supabase\/functions\/deno\.json --no-lock --allow-read --allow-net --allow-env scripts\/ingest\.ts --source=cronix-stats\.json$/m);
+test('measured payload fields are applied, including zero', () => {
+  const { stats } = succeeded({ payload: measured });
+  for (const [key, value] of Object.entries(measured)) assert.equal(stats[key], value, key);
+  assert.equal(stats.anti_hallucination_layers, 6);
+  assert.equal(stats.anti_hallucination_mechanisms, 13);
+});
+
+test('a missing or invalid field keeps the stored value', () => {
+  for (const invalid of [undefined, null, '', 'many', -1, 1.5, true, {}, [1]]) {
+    const payload = Object.fromEntries(Object.keys(measured).map((key) => [key, invalid]));
+    const { stats } = succeeded({ payload, fail: 'evidence' });
+    for (const [key, value] of Object.entries(stored)) assert.deepEqual(stats[key], value, `${key}: ${JSON.stringify(invalid)}`);
+  }
+});
+
+test('nothing measured is seeded and retired fields are dropped', () => {
+  const retired = { uptime_pct: 99.8, appointments_this_month: 38 };
+  for (const stats of [null, {}, retired]) {
+    const run = succeeded({ stats, fail: 'evidence' });
+    assert.deepEqual(Object.keys(run.stats).sort(),
+      ['anti_hallucination_layers', 'anti_hallucination_mechanisms', 'changelog', 'last_updated']);
+    assert.deepEqual(run.stats.changelog, []);
+  }
+});
+
+test('the stored ci_checks value moves to pgtap_asserts until it is measured', () => {
+  const { pgtap_asserts, ...legacy } = stored;
+  const { stats } = succeeded({ stats: { ...legacy, ci_checks: 138 } });
+  assert.equal(stats.pgtap_asserts, 138);
+  assert.equal(stats.ci_checks, undefined);
+});
+
+test('only a real commit message adds a changelog entry', () => {
+  for (const last_commit_msg of [undefined, '', 'Cronix update']) {
+    const { stats } = succeeded({ payload: { last_commit_msg, commit_type: 'fix' } });
+    assert.deepEqual(stats.changelog, stored.changelog, String(last_commit_msg));
+    assert.equal(stats.last_commit_msg, 'old');
+  }
+  const { stats } = succeeded({ payload: { last_commit_msg: 'fix: "quoted"\nbody', commit_type: 'fix' } });
+  assert.equal(stats.last_commit_msg, 'fix: "quoted"');
+  assert.equal(stats.changelog.length, 2);
+  assert.equal(stats.changelog[0].type, 'fix');
+  assert.equal(stats.changelog[0].msg, 'fix: "quoted"');
+});
+
+test('manual inputs arrive as strings and have no numeric defaults', () => {
+  const { stats } = succeeded({ inputs: { appointments_total: '12', active_tenants: '' } });
+  assert.equal(stats.appointments_total, 12);
+  assert.equal(stats.active_tenants, stored.active_tenants);
+  assert.doesNotMatch(workflow, /default: *'?\d/);
+});
+
+test('verified evidence sets tests_total in agreement with the published metrics file', () => {
+  const run = succeeded({ payload: { tests_total: 5 } });
+  assert.equal(run.stats.tests_total, 2222);
+  assert.equal(run.metrics, candidate);
+  assert.match(run.calls, /^node scripts\/profile-metrics-preview\.mjs \S+ profile-metrics\.json --candidate-output \S+$/m);
+  assert.match(run.calls, /^git add cronix-stats\.json profile-metrics\.json\ngit diff [^\n]*\ngit commit [^\n]*\ngit push$/m);
+  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json\ndeno run [^\n]*scripts\/profile-metrics-ingest\.ts$/m);
+});
+
+test('a failed evidence step warns, keeps both stored values and still succeeds', () => {
+  for (const fail of ['evidence', 'npm-ci', 'npm-run']) {
+    const run = succeeded({ payload: measured, fail });
+    assert.match(run.log, /^::warning::/m, fail);
+    assert.equal(run.stats.tests_total, stored.tests_total);
+    assert.equal(run.stats.appointments_total, measured.appointments_total);
+    assert.equal(run.metrics, oldMetrics);
+    assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json/);
+    assert.doesNotMatch(run.calls, /profile-metrics-ingest/);
+  }
+});
+
+test('payload values are never executed by the shell', () => {
+  const attack = '"; touch injected; $(touch injected) `touch injected` #';
+  const payload = Object.fromEntries([...Object.keys(measured), 'last_commit_msg', 'commit_type'].map((key) => [key, attack]));
+  const run = succeeded({ payload });
+  assert.equal(run.injected, false);
+  assert.equal(run.stats.last_commit_msg, attack);
+  assert.equal(run.stats.appointments_total, stored.appointments_total);
+});
+
+test('the Cronix read token reaches only the evidence step, and runs do not overlap', () => {
+  assert.equal(steps.filter((step) => step.env.some(([, value]) => value === 'secrets.CRONIX_ACTIONS_READ_TOKEN')).length, 1);
+  assert.equal(workflow.split('CRONIX_ACTIONS_READ_TOKEN }}').length, 2);
+  assert.match(workflow, /^concurrency:\n  group: \S+\n  cancel-in-progress: false$/m);
 });

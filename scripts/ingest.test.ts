@@ -8,6 +8,7 @@ import {
 } from './ingest-content.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
+import { GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
 
 Deno.test('chunkMarkdown — preserves bullet boundaries and metadata lines without mid-sentence cuts', () => {
   const sample = [
@@ -261,4 +262,18 @@ Deno.test('ingestCronixStats — propagates an RPC failure without logging succe
     '\n[ingest] Processing: ./cronix-stats.json',
     '[ingest] Created 1 chunks from "cronix-stats.json"',
   ]);
+});
+
+Deno.test('eval cases — the Cronix test count accepts growth and rejects the old figure', () => {
+  for (const testCase of GROUNDING.filter(({ name }) => name.startsWith('Cronix test count'))) {
+    for (const answer of ['2100', '2,100+', '2.100+', '2 104', '2104 tests', '3,500', '12,000']) {
+      assert(testCase.mustMatch!.test(answer), `should accept ${answer}`);
+    }
+    for (const answer of ['1600', '1,600+', '1.600', '2099', '2026', '251']) {
+      assert(!testCase.mustMatch!.test(answer), `should reject ${answer}`);
+    }
+    for (const answer of ['1000', '1,600', '1.747']) {
+      assert(testCase.mustNotMatch!.test(`2,104 and ${answer}`), `should flag ${answer}`);
+    }
+  }
 });

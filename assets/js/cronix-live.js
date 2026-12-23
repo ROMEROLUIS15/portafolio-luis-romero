@@ -30,6 +30,9 @@
   }
 
   /* ---------- RENDER METRICS ---------- */
+  // Every figure shown here is measured. A missing one is left out, never invented.
+  const withCount = (value, format) => (Number.isFinite(value) ? format(value) : '');
+
   function renderMetrics(stats) {
     const grid = document.getElementById('metricsGrid');
     if (!grid) return;
@@ -50,7 +53,7 @@
         value: stats.rls_policies,
         suffix: '',
         label: 'Políticas RLS',
-        sub: `${stats.rls_tables} tablas · aislamiento total`,
+        sub: withCount(stats.rls_tables, n => `${n} tablas · `) + 'aislamiento total',
         highlight: true,
       },
       {
@@ -58,12 +61,12 @@
         value: stats.anti_hallucination_layers,
         suffix: '',
         label: 'Capas anti-alucinación',
-        sub: `~${stats.anti_hallucination_mechanisms} mecanismos`,
+        sub: withCount(stats.anti_hallucination_mechanisms, n => `~${n} mecanismos`),
         highlight: true,
       },
       {
         icon: 'uil uil-history',
-        value: stats.ci_checks,
+        value: stats.pgtap_asserts ?? stats.ci_checks,
         suffix: '',
         label: 'Asserts pgTAP en CI',
         sub: 'RLS validada automáticamente',
@@ -75,14 +78,6 @@
         suffix: '',
         label: 'Edge Functions',
         sub: 'Deno · latencia global mínima',
-        highlight: false,
-      },
-      {
-        icon: 'uil uil-server',
-        value: stats.uptime_pct,
-        suffix: '%',
-        label: 'Uptime',
-        sub: 'producción 24/7 sin intervención',
         highlight: false,
       },
       {
@@ -117,7 +112,7 @@
         value: stats.rls_policies,
         suffix: '',
         label: 'RLS Policies',
-        sub: `${stats.rls_tables} tables · total tenant isolation`,
+        sub: withCount(stats.rls_tables, n => `${n} tables · `) + 'total tenant isolation',
         highlight: true,
       },
       {
@@ -125,12 +120,12 @@
         value: stats.anti_hallucination_layers,
         suffix: '',
         label: 'Anti-hallucination layers',
-        sub: `~${stats.anti_hallucination_mechanisms} mechanisms`,
+        sub: withCount(stats.anti_hallucination_mechanisms, n => `~${n} mechanisms`),
         highlight: true,
       },
       {
         icon: 'uil uil-history',
-        value: stats.ci_checks,
+        value: stats.pgtap_asserts ?? stats.ci_checks,
         suffix: '',
         label: 'pgTAP asserts in CI',
         sub: 'RLS validated automatically',
@@ -142,14 +137,6 @@
         suffix: '',
         label: 'Edge Functions',
         sub: 'Deno · global low latency',
-        highlight: false,
-      },
-      {
-        icon: 'uil uil-server',
-        value: stats.uptime_pct,
-        suffix: '%',
-        label: 'Uptime',
-        sub: '24/7 production · no manual intervention',
         highlight: false,
       },
       {
@@ -172,7 +159,8 @@
       },
     ];
 
-    grid.innerHTML = items.map(item => `
+    const shown = items.filter(item => item.staticVal || Number.isFinite(item.value));
+    grid.innerHTML = shown.map(item => `
       <div class="metric-card reveal${item.highlight ? ' metric-card--hi' : ''}">
         <i class="${item.icon} metric-icon"></i>
         <span class="metric-value${item.staticVal ? ' static' : ''}"${item.staticVal ? '' : ` data-target="${item.value}" data-suffix="${item.suffix}"`}>
@@ -182,6 +170,14 @@
         <span class="metric-sub">${item.sub}</span>
       </div>
     `).join('');
+
+    // The tile count varies, so let the last row stretch instead of leaving a
+    // hole: four columns, two below 900px, matching cronix-live.css.
+    grid.style.display = 'flex';
+    grid.style.flexWrap = 'wrap';
+    grid.querySelectorAll('.metric-card').forEach(card => {
+      card.style.flex = '1 1 clamp(calc(25% - 16px), (900px - 100%) * 999, calc(50% - 16px))';
+    });
 
     // Update last-updated timestamp
     const updatedEl = document.getElementById('liveUpdated');
@@ -203,7 +199,11 @@
   /* ---------- RENDER CHANGELOG ---------- */
   function renderChangelog(stats) {
     const list = document.getElementById('changelogList');
-    if (!list || !stats.changelog) return;
+    if (!list) return;
+    if (!stats.changelog?.length) {
+      list.closest('.changelog').style.display = 'none';
+      return;
+    }
 
     list.innerHTML = stats.changelog.slice(0, 6).map(item => `
       <div class="changelog-item">
@@ -212,6 +212,20 @@
         <span class="changelog-msg">${item.msg}</span>
       </div>
     `).join('');
+  }
+
+  /* ---------- NO DATA ---------- */
+  // Without the stats file there is nothing current to show: hide the figures,
+  // the "updated" line and the changelog.
+  function hideStats() {
+    [
+      document.getElementById('metricsGrid'),
+      document.getElementById('liveUpdated')?.parentElement,
+      document.getElementById('changelogList')?.closest('.changelog'),
+    ].forEach(el => {
+      // `hidden` alone loses to the class rules that set `display`.
+      if (el) el.style.display = 'none';
+    });
   }
 
   /* ---------- INTERSECTION OBSERVER — trigger counters ---------- */
@@ -223,7 +237,8 @@
       entries.forEach(entry => {
         if (!entry.isIntersecting) return;
         const el = entry.target.querySelector('.metric-value');
-        if (!el || el.dataset.animated) return;
+        // Static cards such as "24/7" have no target to count up to.
+        if (!el || el.dataset.animated || !el.dataset.target) return;
         el.dataset.animated = '1';
         const target = parseFloat(el.dataset.target);
         const suffix = el.dataset.suffix || '';
@@ -364,7 +379,10 @@
 
     // Fetch stats
     fetch(STATS_URL)
-      .then(r => r.json())
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then(stats => {
         renderMetrics(stats);
         renderChangelog(stats);
@@ -373,17 +391,9 @@
         observeCounters();
       })
       .catch(() => {
-        // Fallback: render with hardcoded defaults
-        renderMetrics({
-          appointments_total: 251, appointments_this_month: 38,
-          active_tenants: 4, tests_total: 1600,
-          rls_policies: 59, rls_tables: 32,
-          edge_functions: 9, anti_hallucination_layers: 6,
-          anti_hallucination_mechanisms: 13, ci_checks: 147,
-          uptime_pct: 99.8, last_updated: new Date().toISOString(),
-          last_commit_msg: 'Production release',
-        });
-        observeCounters();
+        hideStats();
+        // The diagram layers are revealed by the same observer.
+        if (typeof initReveal === 'function') initReveal();
       });
   });
 })();
