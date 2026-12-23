@@ -200,6 +200,22 @@ their row: match on `created_at`, `outcome` and `traffic`.
 
 ---
 
+## Repeated evaluation
+
+`npm run eval:chat` asks the deployed `chat` each case several times and writes a JSON and
+a Markdown report under `evals/reports/`, compared with `evals/baseline.json` when it
+exists. It needs `SUPABASE_URL` and no key. Options, measures and exit codes are in
+[`evals/README.md`](evals/README.md).
+
+It sends `x-chat-cache: skip`, which makes the function neither read nor write the answer
+cache for that request; rate limit and everything else apply. **Deploy `chat` with that
+header before the first run**: an older function ignores it and serves stored answers.
+
+From GitHub: **Actions → Agent Evaluation → Run workflow**, suite `evaluation`; the report
+is the `chat-evaluation` artifact.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |

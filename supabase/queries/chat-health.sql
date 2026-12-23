@@ -132,3 +132,18 @@ WHERE question IS NOT NULL
 GROUP BY 1, 2
 ORDER BY times DESC, last_at DESC
 LIMIT 50;
+
+-- One evaluation run, by the session token its report prints (replace the zeros): who answered
+-- each question and why attempts were rejected. A cache_hit row means the deployed function does
+-- not know the cache-skip header yet, and that run measured stored answers.
+SELECT l.created_at, l.outcome, l.question, l.response_time_ms,
+       a.step,
+       a.attempt->>'provider' AS provider,
+       a.attempt->>'upstream' AS upstream,
+       a.attempt->>'model'    AS model,
+       a.attempt->>'outcome'  AS attempt_outcome,
+       a.attempt->>'reason'   AS reason
+FROM public.chat_logs AS l
+LEFT JOIN LATERAL jsonb_array_elements(l.attempts) WITH ORDINALITY AS a(attempt, step) ON true
+WHERE l.session_token = '00000000-0000-4000-8000-000000000000'
+ORDER BY l.created_at, a.step;

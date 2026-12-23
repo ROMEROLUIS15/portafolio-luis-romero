@@ -387,6 +387,40 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       }
     });
 
+    await t.step('the cache-skip header neither reads nor writes the cache', async () => {
+      cache.clear();
+      const question = 'Question asked by the repeated evaluation';
+      fixture = FIXTURES[1];
+      activeMessage = question;
+      async function send(headers: Record<string, string>) {
+        const token = crypto.randomUUID();
+        const completed = Promise.withResolvers<void>();
+        logged.set(token, completed);
+        const before = { ...calls };
+        const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+          method: 'POST',
+          headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token,
+            ...headers },
+          body: JSON.stringify({ message: question, lang: 'en' }),
+        }));
+        assert.equal(response.status, 200);
+        const { answer } = await response.json();
+        await completed.promise;
+        logged.delete(token);
+        return { answer, reads: calls.cachedReads - before.cachedReads, models: calls.models - before.models };
+      }
+      const skip = { 'x-chat-cache': 'skip' };
+      assert.deepEqual(await send(skip), { answer: fixture.answer, reads: 0, models: 1 });
+      assert.equal(cache.size, 0, 'A skipped request must not write the cache');
+      assert.deepEqual(await send({}), { answer: fixture.answer, reads: 1, models: 1 });
+      assert.equal(cache.size, 1);
+      const stored = [...cache.entries()];
+      fixture = { ...FIXTURES[1], answer: 'A newer answer that only the live pipeline knows.' };
+      assert.deepEqual(await send(skip), { answer: fixture.answer, reads: 0, models: 1 });
+      assert.deepEqual([...cache.entries()], stored, 'The cached entry stays as it was');
+      assert.deepEqual(await send({}), { answer: FIXTURES[1].answer, reads: 1, models: 0 });
+    });
+
     for (const [scenario, languageFixture, pageLang] of languageCases) {
       await t.step(scenario, async () => {
         // Force retrieval and generation even when a prior turn asked the same question.

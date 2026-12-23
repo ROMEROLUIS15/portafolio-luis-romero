@@ -8,6 +8,10 @@
 # Manual only. It spends Groq free-tier calls and writes rows to chat_logs, so
 # it should not fire on every push.
 #
+# `suite` chooses what runs: `e2e` (default) is the suite above; `evaluation` is
+# the repeated evaluation (evals/README.md), which needs SUPABASE_URL only and
+# leaves its report as an artifact.
+#
 # Required repository secrets:
 #   SUPABASE_URL   https://<ref>.supabase.co
 #   GROQ_API_KEY   the same key the Edge Function uses
@@ -25,6 +29,12 @@ name: Agent Evaluation
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: What to run against production
+        type: choice
+        options: [e2e, evaluation]
+        default: e2e
 
 jobs:
   evaluate:
@@ -42,6 +52,7 @@ jobs:
           deno-version: v2.x
 
       - name: Confirm Groq is reachable from this runner
+        if: inputs.suite != 'evaluation'
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
@@ -60,6 +71,7 @@ jobs:
           echo "Groq reachable (HTTP ${status}) — the judge checks will run."
 
       - name: Run the evaluation suite
+        if: inputs.suite != 'evaluation'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -84,8 +96,29 @@ jobs:
             exit 1
           fi
 
+      - name: Run the repeated evaluation
+        if: inputs.suite == 'evaluation'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          CHAT_ORIGIN:  https://portafolio-luis-romero.vercel.app
+          REPORT_DIR:   ${{ runner.temp }}/chat-evaluation
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ]; then
+            echo "::error::SUPABASE_URL is not set — add it under Settings > Secrets > Actions."
+            exit 1
+          fi
+          npm run eval:chat -- --out "${REPORT_DIR}"
+
+      - name: Upload the evaluation report
+        if: always() && inputs.suite == 'evaluation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-evaluation
+          path: ${{ runner.temp }}/chat-evaluation/
+
       - name: What ran and what did not
-        if: always()
+        if: always() && inputs.suite != 'evaluation'
         run: |
           echo "Tests reported as 'ignored' are the ones needing SUPABASE_SERVICE_ROLE_KEY,"
           echo "which this workflow deliberately does not carry. See the header of this file."
