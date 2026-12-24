@@ -1036,10 +1036,10 @@ logs vencidos), el workflow emite un aviso, conserva `tests_total` y
       client_payload: {
         appointments_total: 251,
         active_tenants: 4,
-        rls_policies: 59,
-        rls_tables: 32,
-        pgtap_asserts: 147,
-        edge_functions: 9,
+        rls_policies: 55,
+        rls_tables: 37,
+        pgtap_asserts: 206,
+        edge_functions: 12,
         last_commit_msg: $msg,
         commit_type: "feat",
         version: "1.0.0"
