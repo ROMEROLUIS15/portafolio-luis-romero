@@ -444,7 +444,7 @@
               Multi-tenant SaaS for appointment-based businesses. Built and deployed autonomously end-to-end.
               24/7 in production with 250+ real appointments managed and automatic reminders via pg_cron — no human intervention.
               Custom AI orchestration engine (no framework) for WhatsApp &amp; voice with 12 capabilities, 6-layer anti-hallucination architecture,
-              LLM-as-judge evaluation suite, multi-tenant tracing and 1,600+ tests.
+              LLM-as-judge evaluation suite, multi-tenant tracing and 2,100+ tests.
               The business owner runs it from a Next.js 15 dashboard installable as an app, with a real-time calendar,
               financial summary, PDF reports and 6 languages. A real-time voice call agent (Python, Pipecat Flows,
               Deepgram, WebRTC/Twilio) books into Cronix through a signed HMAC API with idempotency and a slot lock —
@@ -927,15 +927,15 @@
         <span class="cs-stat-label">Real appointments managed</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">1.6K+</span>
+        <span class="cs-stat-number">2.1K+</span>
         <span class="cs-stat-label">Tests written</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">59</span>
-        <span class="cs-stat-label">RLS policies / 32 tables</span>
+        <span class="cs-stat-number">55</span>
+        <span class="cs-stat-label">RLS policies / 37 tables</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">9</span>
+        <span class="cs-stat-number">12</span>
         <span class="cs-stat-label">Edge Functions (Deno)</span>
       </div>
     </div>
@@ -1016,7 +1016,7 @@
       <div class="cs-section-title"><i class="uil uil-code-branch"></i> Key Technical Decisions</div>
       <ul class="cs-list">
         <li><strong>No framework for orchestration</strong> — full control over tool execution order, retries and fallback logic without black-box behavior.</li>
-        <li><strong>PostgreSQL RLS over application-level isolation</strong> — 59 policies across 32 tables, validated with 147 pgTAP assertions. Data leaks between tenants are impossible at the DB level.</li>
+        <li><strong>PostgreSQL RLS over application-level isolation</strong> — 55 policies across 37 tables, validated with 206 pgTAP assertions. Data leaks between tenants are impossible at the DB level.</li>
         <li><strong>WebAuthn/Passkeys over passwords</strong> — phishing-resistant auth with no shared secrets to leak.</li>
         <li><strong>Auditing my own security</strong> — found that 13 database functions let one business read another's data, reproduced the attack to confirm it, closed it with an ownership check and locked it down with the pgTAP security suite.</li>
         <li><strong>Signed API for the call agent</strong> — HMAC-signed requests with idempotency and a lock that prevents booking the same slot twice. Model chosen by measurement: 1.00 on the golden dataset, first token in 391 ms (p50), every call traced in Sentry with latency and cost.</li>

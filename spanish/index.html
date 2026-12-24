@@ -439,7 +439,7 @@
               SaaS multi-tenant para negocios con citas, construido y desplegado de punta a punta de forma autónoma.
               24/7 en producción con 250+ citas reales gestionadas y recordatorios automáticos por pg_cron, sin intervención manual.
               Motor de orquestación de IA propio (sin framework) para WhatsApp y voz con 12 capacidades, arquitectura anti-alucinación
-              de 6 capas, suite de evaluación LLM-as-judge, tracing multi-tenant y 1.600+ tests.
+              de 6 capas, suite de evaluación LLM-as-judge, tracing multi-tenant y 2.100+ tests.
               El dueño del negocio lo opera desde un panel en Next.js 15 instalable como app, con calendario en tiempo real,
               resumen financiero, reportes en PDF y 6 idiomas. Un agente de llamadas en tiempo real (Python, Pipecat Flows,
               Deepgram, WebRTC/Twilio) agenda en Cronix a través de una API firmada (HMAC) con idempotencia y bloqueo de
@@ -907,15 +907,15 @@
         <span class="cs-stat-label">Citas reales gestionadas</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">1.6K+</span>
+        <span class="cs-stat-number">2.1K+</span>
         <span class="cs-stat-label">Tests escritos</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">59</span>
-        <span class="cs-stat-label">Políticas RLS / 32 tablas</span>
+        <span class="cs-stat-number">55</span>
+        <span class="cs-stat-label">Políticas RLS / 37 tablas</span>
       </div>
       <div class="cs-stat">
-        <span class="cs-stat-number">9</span>
+        <span class="cs-stat-number">12</span>
         <span class="cs-stat-label">Edge Functions (Deno)</span>
       </div>
     </div>
@@ -996,7 +996,7 @@
       <div class="cs-section-title"><i class="uil uil-code-branch"></i> Decisiones Técnicas Clave</div>
       <ul class="cs-list">
         <li><strong>Sin framework de orquestación</strong> — control total sobre el orden de ejecución de tools, reintentos y lógica de fallback sin comportamiento caja negra.</li>
-        <li><strong>PostgreSQL RLS en vez de aislamiento a nivel aplicación</strong> — 59 políticas en 32 tablas, validadas con 147 asserts pgTAP. Fuga de datos entre tenants imposible a nivel BD.</li>
+        <li><strong>PostgreSQL RLS en vez de aislamiento a nivel aplicación</strong> — 55 políticas en 37 tablas, validadas con 206 asserts pgTAP. Fuga de datos entre tenants imposible a nivel BD.</li>
         <li><strong>WebAuthn/Passkeys en vez de contraseñas</strong> — auth resistente a phishing sin secretos compartidos que puedan filtrarse.</li>
         <li><strong>Auditar mi propia seguridad</strong> — descubrí que 13 funciones de la base de datos permitían ver datos de otros negocios, reproduje el ataque para confirmarlo, lo cerré con una validación de pertenencia y lo dejé cubierto por la suite de seguridad pgTAP.</li>
         <li><strong>API firmada para el agente de llamadas</strong> — peticiones firmadas con HMAC, idempotencia y un bloqueo que impide reservar dos veces el mismo horario. Modelo elegido midiendo: 1,00 en el dataset golden, primer token en 391 ms (p50), cada llamada trazada en Sentry con latencia y costo.</li>

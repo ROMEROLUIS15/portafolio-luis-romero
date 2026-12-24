@@ -25,10 +25,11 @@ export interface GroundingCase {
   requiredSource?: string | readonly string[];
 }
 
-// Allow thousands separators (including narrow no-break spaces) and a lower
-// bound. Reject the observed unsupported sum of total and security tests.
-const CRONIX_TEST_COUNT = /\b1[.,\s]?600\b/;
-const UNSUPPORTED_TEST_COUNT = /\b1[.,\s]?(?:000|747)\b/;
+// The count is measured and grows: accept 2,100 or more, with any thousands
+// separator (including narrow no-break spaces). Reject the superseded 1,600 and
+// the observed unsupported sum of total and security tests.
+const CRONIX_TEST_COUNT = /\b(?:2[.,\s]?[1-9]\d{2}|(?:[3-9]|[1-9]\d)[.,\s]?\d{3})\b/;
+const UNSUPPORTED_TEST_COUNT = /\b1[.,\s]?(?:000|600|747)\b/;
 const CRONIX_STATS_SOURCE = 'cronix-stats.json';
 
 export const GROUNDING: GroundingCase[] = [

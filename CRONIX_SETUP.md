@@ -8,11 +8,11 @@ so `cronix-stats.json` updates automatically on every push.
 ## How it works
 
 ```
-push to Cronix main
-  → GitHub Action in Cronix fires
-    → dispatches event to portafolio-luis-romero repo
-      → GitHub Action in portfolio updates cronix-stats.json
-        → re-ingests cronix-stats.json to pgvector & clears stale chat_cache entries
+the sender in the Cronix repo measures the values
+  → dispatches cronix-stats-update to the portafolio-luis-romero repo
+    → GitHub Action in portfolio reads tests_total from Cronix CI evidence
+      → updates cronix-stats.json and profile-metrics.json in one commit
+        → re-ingests both to pgvector & clears stale chat_cache entries
         → Vercel redeploys portfolio
           → live stats visible on site
 ```
@@ -64,72 +64,46 @@ removing the database fence as part of an application rollback.
 
 ---
 
-## Step 3 — Add this workflow to the Cronix repo
+## Step 3 — Sender payload
 
-Create the file `.github/workflows/notify-portfolio.yml` in the **Cronix repo**:
+The sender lives in the Cronix repo. It posts to
+`https://api.github.com/repos/ROMEROLUIS15/portafolio-luis-romero/dispatches` with
+`Authorization: Bearer $PORTFOLIO_PAT`. The numbers below are only an example:
 
-```yaml
-name: Notify Portfolio Stats
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  notify:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Cronix
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Get commit info
-        id: info
-        run: |
-          MSG=$(git log -1 --pretty=%s)
-          TYPE=$(echo "$MSG" | grep -oP '^(feat|fix|perf|refactor|security|chore|docs|test)' || echo "feat")
-          VERSION=$(cat package.json | jq -r '.version // "1.0.0"')
-          echo "msg=$MSG"        >> $GITHUB_OUTPUT
-          echo "type=$TYPE"      >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-      # ---- Update these numbers manually or read from your DB/files ----
-      - name: Dispatch to portfolio
-        run: |
-          curl -s -X POST \
-            -H "Authorization: Bearer ${{ secrets.PORTFOLIO_PAT }}" \
-            -H "Accept: application/vnd.github.v3+json" \
-            https://api.github.com/repos/ROMEROLUIS15/portafolio-luis-romero/dispatches \
-            -d '{
-              "event_type": "cronix-stats-update",
-              "client_payload": {
-                "appointments_total":    251,
-                "appointments_this_month": 38,
-                "active_tenants":        4,
-                "tests_total":           1600,
-                "version":               "${{ steps.info.outputs.version }}",
-                "last_commit_msg":       "${{ steps.info.outputs.msg }}",
-                "commit_type":           "${{ steps.info.outputs.type }}"
-              }
-            }'
+```json
+{
+  "event_type": "cronix-stats-update",
+  "client_payload": {
+    "appointments_total": 251,
+    "active_tenants": 4,
+    "rls_policies": 59,
+    "rls_tables": 32,
+    "pgtap_asserts": 147,
+    "edge_functions": 9,
+    "version": "1.0.0",
+    "last_commit_msg": "feat: example",
+    "commit_type": "feat"
+  }
+}
 ```
 
-> **Note:** Update `appointments_total`, `appointments_this_month`, `active_tenants`
-> and `tests_total` with real values each time, or read them from a file in your repo.
-> When you implement Option A (public endpoint), this workflow will fetch them automatically.
+The six counts are integers and `version` is a string. `last_commit_msg` and
+`commit_type` are optional; a changelog entry is added only for a message other
+than `Cronix update`. A missing or invalid field keeps the stored value, and a
+field with no stored value is omitted. `tests_total` is not sent: the portfolio
+takes it from Cronix CI evidence.
 
 ---
 
 ## Step 4 — Verify the portfolio workflow
 
 The portfolio already has `.github/workflows/update-cronix-stats.yml`.
-It listens for the `cronix-stats-update` dispatch event and validates that the `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets are set. If any is missing, the workflow fails before updating `cronix-stats.json`, without logging secret values. Otherwise it updates the file and runs `scripts/ingest.ts --source=cronix-stats.json` to refresh pgvector and purge cached answers that cited `cronix-stats.json`.
+It needs the `CRONIX_ACTIONS_READ_TOKEN` secret (fine-grained, Cronix only, `Actions: read`) for the test evidence, and migrations 011–013 applied. It listens for the `cronix-stats-update` dispatch event and validates that the `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets are set. If any is missing, the workflow fails before updating `cronix-stats.json`, without logging secret values. Otherwise it updates the file and runs `scripts/ingest.ts --source=cronix-stats.json` to refresh pgvector and purge cached answers that cited `cronix-stats.json`.
 
 To test manually:
 1. Go to portafolio-luis-romero → Actions → "Update Cronix Stats"
 2. Click "Run workflow"
-3. Fill in the values and run
+3. Fill in any values (empty ones keep what is stored) and run
 
 ---
 
@@ -143,16 +117,14 @@ The GitHub Action only automates what you could do manually.
 | Field | Description |
 |---|---|
 | `appointments_total` | All-time appointments managed autonomously |
-| `appointments_this_month` | Appointments in current calendar month |
 | `active_tenants` | Businesses using Cronix right now |
-| `uptime_pct` | Service uptime percentage |
-| `tests_total` | Total tests in the test suite |
+| `tests_total` | Tests passed in Cronix CI (from CI evidence) |
 | `rls_policies` | PostgreSQL RLS policies |
 | `rls_tables` | Tables protected by RLS |
 | `edge_functions` | Deno Edge Functions deployed |
 | `anti_hallucination_layers` | AI architecture layers (currently 6) |
 | `anti_hallucination_mechanisms` | Total mechanisms (~13) |
-| `ci_checks` | pgTAP assertions in CI |
+| `pgtap_asserts` | pgTAP assertions in CI |
 | `version` | Cronix version |
 | `last_updated` | ISO timestamp of last update |
 | `last_commit_msg` | Last commit message from Cronix |
