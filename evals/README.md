@@ -38,7 +38,8 @@ pago; por eso el comando informa la cantidad antes de empezar.
 ## Cómo leer el reporte
 
 - **Passed:** aciertos sobre respuestas calificadas. Las ocupadas y las inválidas no cuentan.
-- **Abstained:** respuestas sin fuentes; cuentan como fallo.
+- **Abstained:** respuestas sin fuentes; cuentan como fallo, salvo en los casos donde
+  abstenerse es lo correcto (`mayAbstain`).
 - **Busy:** el chat respondió que está ocupado.
 - **Bad sources:** fuente equivocada o ausente.
 - **Invalid:** no se pudo medir (límite por IP, sin respuesta u otro HTTP 4xx). Un HTTP 5xx es un fallo.
