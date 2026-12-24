@@ -75,7 +75,7 @@
         <p class="hero-description reveal">
           Backend Developer &amp; AI Engineer with 3+ years shipping AI products to production — and keeping
           them running there. I build backend at <strong>Complexity</strong> (Texas, US) and founded
-          <strong>Cronix</strong>, a 24/7 multi-tenant SaaS managing 250+ real appointments autonomously.
+          <strong>Cronix</strong>, a 24/7 multi-tenant SaaS managing <span data-cronix-appointments>450+</span> real appointments autonomously.
           My work isn't plugging in an LLM: it's designing the controls that stop it from inventing data,
           and measuring its reliability instead of assuming it.
         </p>
@@ -85,7 +85,7 @@
             <span class="stat-label">Years experience</span>
           </div>
           <div class="stat-item">
-            <span class="stat-number">250+</span>
+            <span class="stat-number" data-cronix-appointments>450+</span>
             <span class="stat-label">Real appointments managed</span>
           </div>
           <div class="stat-item">
@@ -442,7 +442,7 @@
             </div>
             <p class="project-desc">
               Multi-tenant SaaS for appointment-based businesses. Built and deployed autonomously end-to-end.
-              24/7 in production with 250+ real appointments managed and automatic reminders via pg_cron — no human intervention.
+              24/7 in production with <span data-cronix-appointments>450+</span> real appointments managed and automatic reminders via pg_cron — no human intervention.
               Custom AI orchestration engine (no framework) for WhatsApp &amp; voice with 12 capabilities, 6-layer anti-hallucination architecture,
               LLM-as-judge evaluation suite, multi-tenant tracing and 2,100+ tests.
               The business owner runs it from a Next.js 15 dashboard installable as an app, with a real-time calendar,
@@ -742,7 +742,7 @@
       <div class="top-header reveal">
         <p class="section-label">Cronix — Live Stats</p>
         <h2 class="section-title">Built and running in production</h2>
-        <p class="section-subtitle">250+ real appointments managed autonomously. Here's the engineering behind it.</p>
+        <p class="section-subtitle"><span data-cronix-appointments>450+</span> real appointments managed autonomously. Here's the engineering behind it.</p>
         <div style="display:flex;align-items:center;gap:12px;justify-content:center;margin-top:12px;flex-wrap:wrap;">
           <div class="live-badge"><span class="live-dot"></span> Live data</div>
           <span class="live-updated" id="liveUpdated"></span>
@@ -923,7 +923,7 @@
     <!-- Stats -->
     <div class="cs-stats">
       <div class="cs-stat">
-        <span class="cs-stat-number">250+</span>
+        <span class="cs-stat-number" data-cronix-appointments>450+</span>
         <span class="cs-stat-label">Real appointments managed</span>
       </div>
       <div class="cs-stat">

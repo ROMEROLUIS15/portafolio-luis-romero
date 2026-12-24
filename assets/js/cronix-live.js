@@ -372,6 +372,17 @@
     });
   }
 
+  /* ---------- APPOINTMENTS IN THE TEXT ---------- */
+  // The HTML carries "450+" as a floor that stays true if the fetch fails: the
+  // total counts every appointment ever made, so it only grows.
+  function renderAppointments(total) {
+    if (!Number.isSafeInteger(total) || total <= 0) return;
+    const grouped = String(total).replace(/\B(?=(\d{3})+$)/g, isSpanish ? '.' : ',');
+    document.querySelectorAll('[data-cronix-appointments]').forEach(el => {
+      el.textContent = `${grouped}+`;
+    });
+  }
+
   /* ---------- INIT ---------- */
   document.addEventListener('DOMContentLoaded', () => {
     // Render diagram immediately (static)
@@ -384,6 +395,7 @@
         return r.json();
       })
       .then(stats => {
+        renderAppointments(stats.appointments_total);
         renderMetrics(stats);
         renderChangelog(stats);
         // Re-run reveal observer for newly created cards
