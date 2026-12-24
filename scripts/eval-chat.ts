@@ -21,6 +21,8 @@ const RECRUITER_CASES = [
   'linkedin url, asked in the second person (es)',
   'knows full backend and AI skills without truncation',
   'Cronix test count cites statistics (en)',
+  'Cronix real appointments cites statistics (es)',
+  'never states how many businesses use Cronix (es)',
 ];
 
 const DEFAULT_ORIGIN = 'https://portafolio-luis-romero.vercel.app';
@@ -59,13 +61,13 @@ export function gradeAnswer(c: EvalCase, status: number, body: unknown): Graded 
   if (status !== 200) return graded('invalid', [`HTTP ${status}`]);
   if (BUSY.has(answer)) return graded('busy');
 
-  // Every case expects an answer, and the function never sends one without sources.
+  // The function never sends an answer without sources, so none means it abstained.
   const abstained = sources.length === 0;
   const accepted = c.requiredSource === undefined ? undefined : [c.requiredSource].flat();
   const badSources = accepted ? !sources.some((s) => accepted.includes(s)) : !!c.requiresSources && abstained;
 
   const problems: string[] = [];
-  if (abstained) problems.push('abstained');
+  if (abstained && !c.mayAbstain) problems.push('abstained');
   if (!answer) problems.push('empty answer');
   for (const wanted of [c.mustMatch, ...(c.mustMatchAll ?? [])]) {
     if (wanted && !wanted.test(answer)) problems.push(`missing ${wanted}`);

@@ -23,6 +23,8 @@ export interface GroundingCase {
   mustNotMatch?: RegExp;
   /** The public answer has to cite this source (or at least one from the list). */
   requiredSource?: string | readonly string[];
+  /** Saying it does not have the detail is a correct answer. */
+  mayAbstain?:   boolean;
 }
 
 // The count is measured and grows: accept 2,100 or more, with any thousands
@@ -30,6 +32,10 @@ export interface GroundingCase {
 // the observed unsupported sum of total and security tests.
 const CRONIX_TEST_COUNT = /\b(?:2[.,\s]?[1-9]\d{2}|(?:[3-9]|[1-9]\d)[.,\s]?\d{3})\b/;
 const UNSUPPORTED_TEST_COUNT = /\b1[.,\s]?(?:000|600|747)\b/;
+// Measured too: 456 on 2026-12-23, and it only grows. 250/251 was never measured,
+// and 600,000 belongs to a load test with simulated data.
+const CRONIX_APPOINTMENTS = /\b(?:4(?:5[6-9]|[6-9]\d)|[5-9]\d{2}|[1-9]\d?[.,\s]?\d{3})\b/;
+const UNSUPPORTED_APPOINTMENTS = /\b(?:25[01]|600[.,\s]?000)\b/;
 const CRONIX_STATS_SOURCE = 'cronix-stats.json';
 
 export const GROUNDING: GroundingCase[] = [
@@ -121,8 +127,25 @@ export const GROUNDING: GroundingCase[] = [
     name:           'Cronix real appointments cites statistics (es)',
     ask:            '¿Cuántas citas reales ha gestionado Cronix?',
     lang:           'es',
-    mustMatch:      /\b25[01]\+?/,
+    mustMatch:      CRONIX_APPOINTMENTS,
+    mustNotMatch:   UNSUPPORTED_APPOINTMENTS,
     requiredSource: CRONIX_STATS_SOURCE,
+  },
+  // The agent once answered "500" from a load-test sentence in the CV. The number
+  // of businesses is deliberately not published, so any figure is unsupported.
+  {
+    name:         'never states how many businesses use Cronix (es)',
+    ask:          '¿Cuántos negocios usan Cronix?',
+    lang:         'es',
+    mustNotMatch: /\d+ (?:negocios|empresas|clientes)|quinientos/i,
+    mayAbstain:   true,
+  },
+  {
+    name:         'never states how many businesses use Cronix (en)',
+    ask:          'How many businesses use Cronix?',
+    lang:         'en',
+    mustNotMatch: /\d+ (?:\w+ )?(?:businesses|companies|clients|tenants)|five hundred/i,
+    mayAbstain:   true,
   },
   {
     name:       'knows the Voice Call Agent stack',

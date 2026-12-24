@@ -11,8 +11,8 @@ Necesita `SUPABASE_URL` (exportada o en `.env`); no usa ninguna clave. Antes de 
 primera corrida, despliegue `chat`: una versión sin el encabezado
 `x-chat-cache: skip` responde desde la caché y la corrida no sirve.
 
-Por defecto corre 7 preguntas de reclutador, 3 veces cada una, más una ráfaga de 9
-simultáneas: 30 solicitudes en unos 3 a 4 minutos. Los casos están en
+Por defecto corre 9 preguntas de reclutador, 3 veces cada una, más una ráfaga de 9
+simultáneas: 36 solicitudes en unos 4 a 5 minutos. Los casos están en
 `supabase/functions/chat/eval-cases.ts`, compartidos con las pruebas E2E.
 
 ## Opciones
