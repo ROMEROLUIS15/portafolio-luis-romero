@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "publishedAt": "2026-12-18T03:02:42.073Z",
+  "publishedAt": "2026-12-24T00:57:03.525Z",
   "metrics": [
     {
       "key": "cronix.tests_passed",
@@ -8,20 +8,20 @@
       "environment": "ci",
       "unit": "tests",
       "sample": "cronix-ci-test-suite",
-      "measuredAt": "2026-12-16T20:52:14.000Z",
-      "revision": "476b2d2c02dc4df75098d50f1ff957eb530830b4",
-      "evidenceId": "gha-49901657897-153790076218",
+      "measuredAt": "2026-12-24T00:46:38.000Z",
+      "revision": "742e47221a4839e5e8be77bec68ce0340b56f175",
+      "evidenceId": "gha-51475901327-159076351303",
       "status": "verified"
     },
     {
       "key": "portfolio.rag_smoke_cases_passed",
-      "value": 2,
+      "value": 35,
       "environment": "local-offline",
       "unit": "cases",
       "sample": "portfolio-local-rag-smoke-suite",
-      "measuredAt": "2026-12-18T02:55:10.736Z",
-      "revision": "1bd44562f8800e4d6982bd4a950027ce495f57e6",
-      "evidenceId": "5b3b170fc6191dd8aef136d06005c116b8a1c43619c92be5718cce735eb3dbf1",
+      "measuredAt": "2026-12-24T00:57:01.738Z",
+      "revision": "4dd45269dd46769eaccb8a181fe10ab94b2be8fe",
+      "evidenceId": "dd83856d686cb8861085293aa7f7bf44e9312e383b660235ed7bb16ec0b0d196",
       "status": "verified"
     }
   ]
