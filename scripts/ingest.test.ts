@@ -6,6 +6,8 @@ import {
   chunkMarkdown,
   parseIngestSourceFilter,
 } from './ingest-content.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
 import { GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
@@ -294,4 +296,25 @@ Deno.test('eval cases — the Cronix test count accepts growth and rejects the o
       assert(testCase.mustNotMatch!.test(`2,104 and ${answer}`), `should flag ${answer}`);
     }
   }
+});
+
+Deno.test('clearCachedAnswers — filters the jsonb sources with JSON and reports a failure', async () => {
+  const requests: { method: string; filter: string | null }[] = [];
+  const clientAnswering = (respond: () => Response) =>
+    createClient('http://localhost', 'test-key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          requests.push({ method: init?.method ?? 'GET', filter: url.searchParams.get('sources') });
+          return Promise.resolve(respond());
+        },
+      },
+    });
+
+  assertEquals(await clearCachedAnswers(clientAnswering(() => new Response(null, { status: 204 })), 'cv.md'), null);
+  assertEquals(requests, [{ method: 'DELETE', filter: 'cs.["cv.md"]' }]);
+
+  const failing = clientAnswering(() => Response.json({ message: 'invalid input syntax for type json' }, { status: 400 }));
+  assertEquals(await clearCachedAnswers(failing, 'cv.md'), 'invalid input syntax for type json');
 });
