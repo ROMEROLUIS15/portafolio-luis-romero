@@ -6,6 +6,8 @@ import {
   chunkMarkdown,
   parseIngestSourceFilter,
 } from './ingest-content.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
 import { GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
@@ -264,6 +266,24 @@ Deno.test('ingestCronixStats — propagates an RPC failure without logging succe
   ]);
 });
 
+Deno.test('eval cases — Cronix appointments accept growth and business counts are refused', () => {
+  const named = (name: string) => GROUNDING.find((testCase) => testCase.name.startsWith(name))!;
+  const appointments = named('Cronix real appointments');
+  for (const answer of ['456 citas', '460', '999+', '1.234', '12,000']) {
+    assert(appointments.mustMatch!.test(answer), `should accept ${answer}`);
+    assert(!appointments.mustNotMatch!.test(answer), `should not flag ${answer}`);
+  }
+  for (const answer of ['251', '250+', '455', '38']) {
+    assert(!appointments.mustMatch!.test(answer), `should reject ${answer}`);
+  }
+  for (const answer of ['456 y 251', '600.000 citas']) {
+    assert(appointments.mustNotMatch!.test(answer), `should flag ${answer}`);
+  }
+  const businesses = named('never states how many businesses use Cronix (es)');
+  assert(businesses.mustNotMatch!.test('Cronix está siendo usado por 500 negocios.'));
+  assert(!businesses.mustNotMatch!.test('No tengo suficiente contexto para responder eso.'));
+});
+
 Deno.test('eval cases — the Cronix test count accepts growth and rejects the old figure', () => {
   for (const testCase of GROUNDING.filter(({ name }) => name.startsWith('Cronix test count'))) {
     for (const answer of ['2100', '2,100+', '2.100+', '2 104', '2104 tests', '3,500', '12,000']) {
@@ -276,4 +296,25 @@ Deno.test('eval cases — the Cronix test count accepts growth and rejects the o
       assert(testCase.mustNotMatch!.test(`2,104 and ${answer}`), `should flag ${answer}`);
     }
   }
+});
+
+Deno.test('clearCachedAnswers — filters the jsonb sources with JSON and reports a failure', async () => {
+  const requests: { method: string; filter: string | null }[] = [];
+  const clientAnswering = (respond: () => Response) =>
+    createClient('http://localhost', 'test-key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          requests.push({ method: init?.method ?? 'GET', filter: url.searchParams.get('sources') });
+          return Promise.resolve(respond());
+        },
+      },
+    });
+
+  assertEquals(await clearCachedAnswers(clientAnswering(() => new Response(null, { status: 204 })), 'cv.md'), null);
+  assertEquals(requests, [{ method: 'DELETE', filter: 'cs.["cv.md"]' }]);
+
+  const failing = clientAnswering(() => Response.json({ message: 'invalid input syntax for type json' }, { status: 400 }));
+  assertEquals(await clearCachedAnswers(failing, 'cv.md'), 'invalid input syntax for type json');
 });

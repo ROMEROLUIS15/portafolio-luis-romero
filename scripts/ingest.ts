@@ -5,7 +5,7 @@
  *
  * The CV source is the hand-curated `LuisRomero_CV_ATS_{EN,ES}.md` (clean, already
  * categorized, no duplicates), NOT the PDF — PDF text extraction produced noisy,
- * duplicated chunks and was out of date (it still said 150 appointments vs 250+).
+ * duplicated chunks and was out of date (it still said 150 appointments).
  *
  * Usage:
  *   deno run --allow-read --allow-net --allow-env scripts/ingest.ts
@@ -14,6 +14,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import {
   chunkCronixStats,
@@ -195,18 +196,12 @@ async function ingestChunks(
   return { ingested, errors };
 }
 
-/**
- * Clears cached answers that cited the refreshed source so visitors immediately
- * receive updated stats/facts instead of waiting up to CACHE_TTL_DAYS.
- */
 async function invalidateCacheForSource(source: string): Promise<void> {
-  const { error } = await supabase
-    .from('chat_cache')
-    .delete()
-    .contains('sources', [source]);
-
-  if (error) {
-    console.warn(`[ingest] Failed to clear chat_cache entries for "${source}": ${error.message}`);
+  const failure = await clearCachedAnswers(supabase, source);
+  if (failure) {
+    // The chunks are in, but visitors would keep getting the old answers.
+    console.error(`[ingest] ✗ Failed to clear chat_cache entries for "${source}": ${failure}`);
+    Deno.exitCode = 1;
     return;
   }
   console.log(`[ingest] Cleared cached answers citing "${source}"`);

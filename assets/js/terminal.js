@@ -46,7 +46,7 @@
         { t: 'empty' },
         { t: 'output', v: '3+ years shipping AI products to production — and keeping them there.' },
         { t: 'output', v: 'Backend Developer at Complexity (Texas, US) and founder of Cronix,' },
-        { t: 'output', v: 'a 24/7 multi-tenant SaaS managing 250+ real appointments' },
+        { t: 'output', v: 'a 24/7 multi-tenant SaaS managing {appointments} real appointments' },
         { t: 'output', v: 'autonomously via a custom orchestration engine (no framework)' },
         { t: 'output', v: 'with anti-hallucination architecture — WhatsApp, voice and' },
         { t: 'output', v: 'phone-call agents plus a Next.js dashboard in 6 languages.' },
@@ -105,7 +105,7 @@
         { t: 'accent', v: 'Recent Projects' },
         { t: 'empty' },
         { t: 'success', v: '  [LIVE]       Cronix' },
-        { t: 'output',  v: '               Multi-tenant SaaS — WhatsApp, voice & call AI agents, 250+ appointments' },
+        { t: 'output',  v: '               Multi-tenant SaaS — WhatsApp, voice & call AI agents, {appointments} appointments' },
         { t: 'empty' },
         { t: 'output',  v: '  [BETA]       Voice Call Agent' },
         { t: 'output',  v: '               Real-time voice agent that books into Cronix (Python, Pipecat Flows)' },
@@ -144,7 +144,7 @@
         { t: 'output', v: '  Built and deployed end-to-end autonomously.' },
         { t: 'empty' },
         { t: 'accent', v: '  Stats' },
-        { t: 'output', v: '  • 250+ real appointments managed autonomously, 24/7' },
+        { t: 'output', v: '  • {appointments} real appointments managed autonomously, 24/7' },
         { t: 'output', v: '  • 2,100+ tests (Vitest · Playwright E2E · pgTAP)' },
         { t: 'output', v: '  • 55 RLS policies / 37 tables validated with 206 pgTAP asserts' },
         { t: 'output', v: '  • 12 serverless Edge Functions (Deno)' },
@@ -238,7 +238,7 @@
         { t: 'empty' },
         { t: 'output', v: 'Más de 3 años llevando productos de IA a producción — y manteniéndolos ahí.' },
         { t: 'output', v: 'Backend Developer en Complexity (Texas, EE.UU.) y fundador de Cronix,' },
-        { t: 'output', v: 'SaaS multi-tenant 24/7 que gestiona 250+ citas reales de forma' },
+        { t: 'output', v: 'SaaS multi-tenant 24/7 que gestiona {appointments} citas reales de forma' },
         { t: 'output', v: 'autónoma con motor de orquestación propio (sin framework)' },
         { t: 'output', v: 'y arquitectura anti-alucinación — agentes de WhatsApp, voz y' },
         { t: 'output', v: 'llamadas, más un panel en Next.js en 6 idiomas.' },
@@ -297,7 +297,7 @@
         { t: 'accent', v: 'Proyectos Recientes' },
         { t: 'empty' },
         { t: 'success', v: '  [EN PRODUCCIÓN]  Cronix' },
-        { t: 'output',  v: '                   SaaS multi-tenant — agentes IA de WhatsApp, voz y llamadas, 250+ citas' },
+        { t: 'output',  v: '                   SaaS multi-tenant — agentes IA de WhatsApp, voz y llamadas, {appointments} citas' },
         { t: 'empty' },
         { t: 'output',  v: '  [BETA]           Voice Call Agent' },
         { t: 'output',  v: '                   Agente de voz en tiempo real que agenda en Cronix (Pipecat Flows)' },
@@ -336,7 +336,7 @@
         { t: 'output', v: '  Construido y desplegado de punta a punta de forma autónoma.' },
         { t: 'empty' },
         { t: 'accent', v: '  Estadísticas' },
-        { t: 'output', v: '  • 250+ citas reales gestionadas autónomamente, 24/7' },
+        { t: 'output', v: '  • {appointments} citas reales gestionadas autónomamente, 24/7' },
         { t: 'output', v: '  • 2,100+ tests (Vitest · Playwright E2E · pgTAP)' },
         { t: 'output', v: '  • 55 políticas RLS / 37 tablas validadas con 206 asserts pgTAP' },
         { t: 'output', v: '  • 12 Edge Functions serverless (Deno)' },
@@ -418,17 +418,23 @@
   // not share one: help aligns at 15 characters, skills at 14, contact at 13.
   const COLUMN_ROW = /^ {2}\S.*?  +(?=\S)/;
 
+  // cronix-live.js writes the measured total into the page; read it from there
+  // so the terminal can never show a different figure.
+  const appointments = () =>
+    document.querySelector('[data-cronix-appointments]')?.textContent || '450+';
+
   function printLines(lines) {
     lines.forEach(line => {
+      const text = (line.v || '').replace('{appointments}', appointments);
       const el = document.createElement('div');
       el.className = `t-line ${line.t}`;
-      el.textContent = line.v || '';
+      el.textContent = text;
 
       // On a phone the description wraps. Without a hanging indent the second
       // line starts at column 0, where it reads as the next command rather
       // than as the rest of this one.
       if (line.t === 'output') {
-        const gutter = COLUMN_ROW.exec(line.v || '');
+        const gutter = COLUMN_ROW.exec(text);
         if (gutter) {
           el.classList.add('row');
           el.style.setProperty('--col', `${gutter[0].length}ch`);

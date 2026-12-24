@@ -41,6 +41,14 @@ Deno.test('grading — an answer without sources is an abstention', () => {
   assertEquals([g.verdict, g.abstained, g.badSources], ['fail', true, true]);
 });
 
+Deno.test('grading — an abstention passes only where not knowing is the right answer', () => {
+  const businesses = GROUNDING.find((c) => c.name === 'never states how many businesses use Cronix (es)')!;
+  const g = gradeAnswer(businesses, 200, answered(FALLBACK.es, []));
+  assertEquals([g.verdict, g.abstained], ['pass', true]);
+  const invented = gradeAnswer(businesses, 200, answered('Cronix está siendo usado por 500 negocios.'));
+  assertEquals(invented.verdict, 'fail');
+});
+
 Deno.test('grading — a busy answer counts as busy, not as failed', () => {
   const g = gradeAnswer(employer, 200, answered(BUSY_MESSAGE.en, []));
   assertEquals([g.verdict, g.abstained], ['busy', false]);
@@ -108,8 +116,8 @@ const ONE = ['--cases', 'availability.*\\(es\\)', '--burst', '0'];
 Deno.test('run — default recruiter set, exact questions, headers and pacing', async () => {
   const h = harness();
   assertEquals(await run(['--burst', '0'], h.deps), 0);
-  assertEquals(h.calls.length, 21);
-  assertEquals(new Set(h.calls.map((c) => c.body.message)).size, 7);
+  assertEquals(h.calls.length, 27);
+  assertEquals(new Set(h.calls.map((c) => c.body.message)).size, 9);
   assert(h.calls.some((c) => c.body.message === availabilityEs.ask), 'the question must go without any tag');
   assertEquals(new Set(h.calls.map((c) => c.headers.get('x-session-token'))).size, 1);
   for (const { headers } of h.calls) {

@@ -11,8 +11,8 @@ Necesita `SUPABASE_URL` (exportada o en `.env`); no usa ninguna clave. Antes de 
 primera corrida, despliegue `chat`: una versión sin el encabezado
 `x-chat-cache: skip` responde desde la caché y la corrida no sirve.
 
-Por defecto corre 7 preguntas de reclutador, 3 veces cada una, más una ráfaga de 9
-simultáneas: 30 solicitudes en unos 3 a 4 minutos. Los casos están en
+Por defecto corre 9 preguntas de reclutador, 3 veces cada una, más una ráfaga de 9
+simultáneas: 36 solicitudes en unos 4 a 5 minutos. Los casos están en
 `supabase/functions/chat/eval-cases.ts`, compartidos con las pruebas E2E.
 
 ## Opciones
@@ -38,7 +38,8 @@ pago; por eso el comando informa la cantidad antes de empezar.
 ## Cómo leer el reporte
 
 - **Passed:** aciertos sobre respuestas calificadas. Las ocupadas y las inválidas no cuentan.
-- **Abstained:** respuestas sin fuentes; cuentan como fallo.
+- **Abstained:** respuestas sin fuentes; cuentan como fallo, salvo en los casos donde
+  abstenerse es lo correcto (`mayAbstain`).
 - **Busy:** el chat respondió que está ocupado.
 - **Bad sources:** fuente equivocada o ausente.
 - **Invalid:** no se pudo medir (límite por IP, sin respuesta u otro HTTP 4xx). Un HTTP 5xx es un fallo.

@@ -75,7 +75,7 @@
         <p class="hero-description reveal">
           Backend Developer y AI Engineer con más de 3 años llevando productos de IA a producción — y manteniéndolos
           ahí. Construyo backend en <strong>Complexity</strong> (Texas, EE. UU.) y fundé <strong>Cronix</strong>,
-          un SaaS multi-tenant 24/7 que gestiona 250+ citas reales de forma autónoma. Mi trabajo no es enchufar
+          un SaaS multi-tenant 24/7 que gestiona <span data-cronix-appointments>450+</span> citas reales de forma autónoma. Mi trabajo no es enchufar
           un LLM: es diseñar los controles que evitan que invente datos, y medir su fiabilidad en lugar de
           darla por supuesta.
         </p>
@@ -85,7 +85,7 @@
             <span class="stat-label">Años de experiencia</span>
           </div>
           <div class="stat-item">
-            <span class="stat-number">250+</span>
+            <span class="stat-number" data-cronix-appointments>450+</span>
             <span class="stat-label">Citas reales gestionadas</span>
           </div>
           <div class="stat-item">
@@ -437,7 +437,7 @@
             </div>
             <p class="project-desc">
               SaaS multi-tenant para negocios con citas, construido y desplegado de punta a punta de forma autónoma.
-              24/7 en producción con 250+ citas reales gestionadas y recordatorios automáticos por pg_cron, sin intervención manual.
+              24/7 en producción con <span data-cronix-appointments>450+</span> citas reales gestionadas y recordatorios automáticos por pg_cron, sin intervención manual.
               Motor de orquestación de IA propio (sin framework) para WhatsApp y voz con 12 capacidades, arquitectura anti-alucinación
               de 6 capas, suite de evaluación LLM-as-judge, tracing multi-tenant y 2.100+ tests.
               El dueño del negocio lo opera desde un panel en Next.js 15 instalable como app, con calendario en tiempo real,
@@ -722,7 +722,7 @@
       <div class="top-header reveal">
         <p class="section-label">Cronix — Stats en Vivo</p>
         <h2 class="section-title">Construido y corriendo en producción</h2>
-        <p class="section-subtitle">250+ citas reales gestionadas de forma autónoma. Aquí está la ingeniería detrás.</p>
+        <p class="section-subtitle"><span data-cronix-appointments>450+</span> citas reales gestionadas de forma autónoma. Aquí está la ingeniería detrás.</p>
         <div style="display:flex;align-items:center;gap:12px;justify-content:center;margin-top:12px;flex-wrap:wrap;">
           <div class="live-badge"><span class="live-dot"></span> Datos en vivo</div>
           <span class="live-updated" id="liveUpdated"></span>
@@ -903,7 +903,7 @@
     <!-- Stats -->
     <div class="cs-stats">
       <div class="cs-stat">
-        <span class="cs-stat-number">250+</span>
+        <span class="cs-stat-number" data-cronix-appointments>450+</span>
         <span class="cs-stat-label">Citas reales gestionadas</span>
       </div>
       <div class="cs-stat">

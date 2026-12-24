@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const source = readFileSync('assets/js/cronix-live.js', 'utf8');
+const terminalSource = readFileSync('assets/js/terminal.js', 'utf8');
 const pages = [['en', 'index.html'], ['es', 'spanish/index.html']];
 const stats = {
   appointments_total: 300, tests_total: 2104,
@@ -28,6 +29,14 @@ async function render(page, lang, response) {
 
 const ok = body => () => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const targets = () => [...document.querySelectorAll('#metricsGrid [data-target]')].map(el => el.dataset.target);
+const appointments = () => [...document.querySelectorAll('[data-cronix-appointments]')].map(el => el.textContent);
+const typeInTerminal = command => {
+  new Function(terminalSource)();
+  const input = document.getElementById('terminalInput');
+  input.value = command;
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  return document.getElementById('terminalOutput').textContent;
+};
 const changelog = () => document.getElementById('changelogList').closest('.changelog');
 
 describe.each(pages)('cronix live metrics (%s)', (lang, page) => {
@@ -40,6 +49,22 @@ describe.each(pages)('cronix live metrics (%s)', (lang, page) => {
     await render(page, lang, ok(stats));
     expect(targets()).toEqual(expect.arrayContaining(['300', '2104', '61', '206', '12']));
     expect(changelog().style.display).not.toBe('none');
+  });
+
+  it('repeats the measured appointments across the page and the terminal', async () => {
+    await render(page, lang, ok({ ...stats, appointments_total: 1234 }));
+    const expected = lang === 'es' ? '1.234+' : '1,234+';
+    expect(appointments()).toEqual(Array(5).fill(expected));
+    for (const command of ['whoami', 'projects', 'cronix']) {
+      const output = typeInTerminal(command);
+      expect(output).toContain(expected);
+      expect(output).not.toContain('{appointments}');
+    }
+  });
+
+  it.each([undefined, null, 0, '456'])('keeps the static appointments when the total is %s', async total => {
+    await render(page, lang, ok({ ...stats, appointments_total: total }));
+    expect(appointments()).toEqual(Array(5).fill('450+'));
   });
 
   it('omits a missing figure and an empty changelog', async () => {
@@ -56,6 +81,8 @@ describe.each(pages)('cronix live metrics (%s)', (lang, page) => {
   ])('hides the figures after %s and keeps the diagram', async (_name, response) => {
     await render(page, lang, response);
     expect(targets()).toEqual([]);
+    expect(appointments()).toEqual(Array(5).fill('450+'));
+    expect(typeInTerminal('cronix')).toContain('450+');
     expect(document.getElementById('metricsGrid').style.display).toBe('none');
     expect(changelog().style.display).toBe('none');
     expect(document.querySelectorAll('.ai-layer')).toHaveLength(6);

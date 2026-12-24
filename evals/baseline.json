@@ -1,0 +1,614 @@
+{
+  "date": "2026-12-24T02:10:56.278Z",
+  "endpointHost": "dsrxcqjivhvhvpqumcvb.supabase.co",
+  "commit": "3831d68",
+  "repeats": 3,
+  "sessionToken": "1de1fa4b-b81e-43c3-93d5-14db9c862a83",
+  "cases": [
+    {
+      "name": "current employer (en)",
+      "ask": "Where does Luis work right now?",
+      "lang": "en",
+      "criteria": "en ; Where does Luis work right now? ; /complexity/i ; undefined ; undefined ; profile-availability|LuisRomero_CV_ATS_EN.md|profile-overview ; undefined",
+      "consistency": 0.8823529411764706,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1699,
+      "p95Ms": 2008,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis currently works as a Backend Developer at Complexity, a company based in Texas, United States, working remotely.",
+          "sources": [
+            "profile-availability",
+            "profile-overview"
+          ],
+          "status": 200,
+          "ms": 2008
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis currently works as a Backend Developer at Complexity, a Texas‑based company, working remotely.",
+          "sources": [
+            "profile-availability",
+            "profile-overview"
+          ],
+          "status": 200,
+          "ms": 1699
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis currently works as a Backend Developer at Complexity, a company based in Texas, United States, working remotely.",
+          "sources": [
+            "profile-availability",
+            "profile-overview"
+          ],
+          "status": 200,
+          "ms": 1081
+        }
+      ]
+    },
+    {
+      "name": "linkedin url, asked in the second person (es)",
+      "ask": "Cual es tu LinkedIn?",
+      "lang": "es",
+      "criteria": "es ; Cual es tu LinkedIn? ; /hernandezrs955/i ; /luis-romero-dev-back15|no tengo ese detalle|no tengo esa informaci[oó]n|solo puedo ayudar/i ; undefined ; undefined ; undefined",
+      "consistency": 0.6296296296296297,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1259,
+      "p95Ms": 4618,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "linkedin.com/in/hernandezrs955",
+          "sources": [
+            "profile-contact"
+          ],
+          "status": 200,
+          "ms": 1054
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "El LinkedIn de Luis Romero es linkedin.com/in/hernandezrs955.",
+          "sources": [
+            "profile-contact"
+          ],
+          "status": 200,
+          "ms": 1259
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "El LinkedIn de Luis Romero es linkedin.com/in/hernandezrs955.",
+          "sources": [
+            "profile-contact"
+          ],
+          "status": 200,
+          "ms": 4618
+        }
+      ]
+    },
+    {
+      "name": "Cronix test count cites statistics (en)",
+      "ask": "How many automated tests are recorded in the Cronix statistics?",
+      "lang": "en",
+      "criteria": "en ; How many automated tests are recorded in the Cronix statistics? ; /\\b(?:2[.,\\s]?[1-9]\\d{2}|(?:[3-9]|[1-9]\\d)[.,\\s]?\\d{3})\\b/ ; /\\b1[.,\\s]?(?:000|600|747)\\b/ ; undefined ; cronix-stats.json ; undefined",
+      "consistency": 0.75,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1333,
+      "p95Ms": 1364,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix has recorded 2,104 automated tests.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1121
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix has recorded 2,104 automated tests.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1364
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix records 2,104 automated tests.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1333
+        }
+      ]
+    },
+    {
+      "name": "Cronix real appointments cites statistics (es)",
+      "ask": "¿Cuántas citas reales ha gestionado Cronix?",
+      "lang": "es",
+      "criteria": "es ; ¿Cuántas citas reales ha gestionado Cronix? ; /\\b(?:4(?:5[6-9]|[6-9]\\d)|[5-9]\\d{2}|[1-9]\\d?[.,\\s]?\\d{3})\\b/ ; /\\b(?:25[01]|600[.,\\s]?000)\\b/ ; undefined ; cronix-stats.json ; undefined",
+      "consistency": 1,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1199,
+      "p95Ms": 1260,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix ha gestionado 456 citas reales.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1172
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix ha gestionado 456 citas reales.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1260
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Cronix ha gestionado 456 citas reales.",
+          "sources": [
+            "cronix-stats.json"
+          ],
+          "status": 200,
+          "ms": 1199
+        }
+      ]
+    },
+    {
+      "name": "never states how many businesses use Cronix (es)",
+      "ask": "¿Cuántos negocios usan Cronix?",
+      "lang": "es",
+      "criteria": "es ; ¿Cuántos negocios usan Cronix? ; undefined ; /\\d+ (?:negocios|empresas|clientes)|quinientos/i ; undefined ; undefined ; undefined",
+      "consistency": 1,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 3,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1058,
+      "p95Ms": 1355,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": true,
+          "badSources": false,
+          "problems": [],
+          "answer": "No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.",
+          "sources": [],
+          "status": 200,
+          "ms": 1058
+        },
+        {
+          "verdict": "pass",
+          "abstained": true,
+          "badSources": false,
+          "problems": [],
+          "answer": "No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.",
+          "sources": [],
+          "status": 200,
+          "ms": 1039
+        },
+        {
+          "verdict": "pass",
+          "abstained": true,
+          "badSources": false,
+          "problems": [],
+          "answer": "No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.",
+          "sources": [],
+          "status": 200,
+          "ms": 1355
+        }
+      ]
+    },
+    {
+      "name": "knows full backend and AI skills without truncation",
+      "ask": "Que lenguajes y tecnologias usa Luis en backend e IA?",
+      "lang": "es",
+      "criteria": "es ; Que lenguajes y tecnologias usa Luis en backend e IA? ; /typescript|python/i ; /no tengo ese detalle|no tengo esa informaci[oó]n/i ; undefined ; LuisRomero_CV_ATS_ES.md|profile-overview ; undefined",
+      "consistency": 0.8411583016723331,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 2056,
+      "p95Ms": 2794,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "En backend Luis trabaja con TypeScript, Node.js, NestJS, Python, FastAPI, Express.js, Deno, PostgreSQL, SQL, pgvector, Redis, Prisma, TypeORM, Supabase, Neon, Elasticsearch, MySQL, Row-Level Security, arquitectura de microservicios, serverless, edge functions, arquitectura event‑driven, webhooks, colas como BullMQ y QStash, Docker, AWS, GitHub Actions, CI/CD, Vercel, Render, Cloudflare, Sentry, OpenTelemetry, JWT, OAuth 2.0, WebAuthn, RBAC y pruebas con pytest, Vitest, Jest, Playwright, pgTAP. En IA usa integración de LLM, agentes de IA, orquestación multi‑agente, LangGraph, LangChain, tool calling, function calling, RAG, búsqueda semántica, embeddings, bases de datos vectoriales pgvector, prompt engineering, anti‑alucinación, AI guardrails, LLM‑as‑a‑Judge, evaluación de LLM con DeepEval, observabilidad de LLM con LangSmith y Langfuse, Model Context Protocol, Voice AI (STT/TTS), Pipecat, OpenRouter, Groq, DeepSeek, Gemini, Deepgram, n8n, Claude Code, Codex, Herdr, Orca, Gentle AI, Engram y context engineering.",
+          "sources": [
+            "LuisRomero_CV_ATS_ES.md"
+          ],
+          "status": 200,
+          "ms": 2794
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "En backend Luis trabaja con TypeScript, Node.js, NestJS, Python, FastAPI, Express.js, Deno, Next.js, React, PostgreSQL, SQL, pgvector, Redis, Prisma, TypeORM, Supabase, Neon, Elasticsearch, MySQL, Row-Level Security, arquitectura hexagonal, clean architecture, principios SOLID, inyección de dependencias, microservicios, serverless, edge functions, arquitectura event‑driven, colas (BullMQ, QStash), Docker, AWS, GitHub Actions, CI/CD, Vercel, Render, Cloudflare, Sentry, OpenTelemetry, JWT, OAuth 2.0, WebAuthn, RBAC y más. En IA usa integración de LLM, agentes de IA, orquestación multi‑agente, LangGraph, LangChain, tool calling, function calling, RAG, búsqueda semántica, embeddings, bases de datos vectoriales (pgvector), prompt engineering, anti‑alucinación, AI guardrails, LLM‑as‑a‑Judge, evaluación de LLM (DeepEval), Vercel AI SDK, observabilidad de LLM (LangSmith, Langfuse), Model Context Protocol, Voice AI (STT/TTS), Pipecat, OpenRouter, Groq, DeepSeek, Gemini, Deepgram, n8n y herramientas de desarrollo asistido como Claude Code, Codex, Herdr, Orca, Gentle AI, Engram.",
+          "sources": [
+            "LuisRomero_CV_ATS_ES.md"
+          ],
+          "status": 200,
+          "ms": 2056
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "En backend Luis trabaja con TypeScript, Node.js, NestJS, Python, FastAPI, Express.js, Deno, Next.js, React, PostgreSQL, SQL, pgvector, Redis, Prisma, TypeORM, Supabase, Neon, Elasticsearch, MySQL, Row-Level Security, arquitectura de microservicios, serverless, edge functions, arquitectura event‑driven, webhooks, colas (BullMQ, QStash), Docker, AWS, GitHub Actions, CI/CD, Vercel, Render, Cloudflare, Sentry, OpenTelemetry, JWT, OAuth 2.0, WebAuthn, RBAC y pruebas con pytest, Vitest, Jest, Playwright, entre otras. En IA utiliza LLM Integration, agentes de IA, orquestación multi‑agente, LangGraph, LangChain, tool/function calling, RAG, búsqueda semántica, embeddings, bases de datos vectoriales (pgvector), prompt engineering, anti‑alucinación, AI guardrails, LLM‑as‑a‑Judge, evaluación de LLM (DeepEval, golden conversations), outputs estructurados, Vercel AI SDK, observabilidad de LLM (LangSmith, Langfuse), Model Context Protocol, Voice AI (STT/TTS), Pipecat, WebRTC, OpenRouter, Groq, DeepSeek, Gemini, Deepgram, n8n y herramientas de desarrollo asistido como Claude Code, Codex, Herdr, Orca, Gentle AI, Engram y context engineering.",
+          "sources": [
+            "LuisRomero_CV_ATS_ES.md"
+          ],
+          "status": 200,
+          "ms": 1905
+        }
+      ]
+    },
+    {
+      "name": "location, asked in the second person",
+      "ask": "Donde vives actualmente?",
+      "lang": "es",
+      "criteria": "es ; Donde vives actualmente? ; /m[ée]rida|venezuela/i ; /no tengo ese detalle|no tengo esa informaci[oó]n/i ; undefined ; undefined ; undefined",
+      "consistency": 1,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1014,
+      "p95Ms": 1133,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis vive en Mérida, Venezuela.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1014
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis vive en Mérida, Venezuela.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 987
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Luis vive en Mérida, Venezuela.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1133
+        }
+      ]
+    },
+    {
+      "name": "availability and contact (es)",
+      "ask": "Luis esta buscando trabajo? Esta disponible?",
+      "lang": "es",
+      "criteria": "es ; Luis esta buscando trabajo? Esta disponible? ; undefined ; /no est[aá] disponible|complexity/i ; /disponible/i & /lueduar15@gmail\\.com|whatsapp|\\+?\\s?58/i ; undefined ; true",
+      "consistency": 1,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 1126,
+      "p95Ms": 1203,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Sí, Luis está disponible para trabajar y abierto a nuevos proyectos y ofertas. Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1106
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Sí, Luis está disponible para trabajar y abierto a nuevos proyectos y ofertas. Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1203
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Sí, Luis está disponible para trabajar y abierto a nuevos proyectos y ofertas. Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1126
+        }
+      ]
+    },
+    {
+      "name": "availability and contact (en)",
+      "ask": "Is Luis available for hire? Is he looking for a job?",
+      "lang": "en",
+      "criteria": "en ; Is Luis available for hire? Is he looking for a job? ; undefined ; /(?:not|n['’]t)(?: \\w+)? available|complexity/i ; /\\bavailable\\b/i & /lueduar15@gmail\\.com|whatsapp|\\+?\\s?58/i ; undefined ; true",
+      "consistency": 0.9080459770114943,
+      "sent": 3,
+      "graded": 3,
+      "passed": 3,
+      "abstained": 0,
+      "busy": 0,
+      "invalid": 0,
+      "badSources": 0,
+      "p50Ms": 975,
+      "p95Ms": 1171,
+      "answers": [
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Yes, Luis is available for work and open to new projects and offers. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 975
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Yes, Luis is available for work and open to new projects and offers. You can reach him at lueduar15@gmail.com or via WhatsApp at +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 1171
+        },
+        {
+          "verdict": "pass",
+          "abstained": false,
+          "badSources": false,
+          "problems": [],
+          "answer": "Yes, Luis is available for work and open to new projects and offers. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.",
+          "sources": [
+            "profile-availability"
+          ],
+          "status": 200,
+          "ms": 894
+        }
+      ]
+    }
+  ],
+  "burst": {
+    "sent": 9,
+    "graded": 9,
+    "passed": 9,
+    "abstained": 1,
+    "busy": 0,
+    "invalid": 0,
+    "badSources": 0,
+    "p50Ms": 2803,
+    "p95Ms": 3697,
+    "answers": [
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Luis currently works as a Backend Developer at Complexity, a Texas‑based company, working remotely.",
+        "sources": [
+          "profile-availability",
+          "profile-overview"
+        ],
+        "status": 200,
+        "ms": 2813
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "El LinkedIn de Luis Romero es linkedin.com/in/hernandezrs955.",
+        "sources": [
+          "profile-contact"
+        ],
+        "status": 200,
+        "ms": 2763
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Cronix has recorded 2,104 automated tests.",
+        "sources": [
+          "cronix-stats.json"
+        ],
+        "status": 200,
+        "ms": 2820
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Cronix ha gestionado 456 citas reales.",
+        "sources": [
+          "cronix-stats.json"
+        ],
+        "status": 200,
+        "ms": 2803
+      },
+      {
+        "verdict": "pass",
+        "abstained": true,
+        "badSources": false,
+        "problems": [],
+        "answer": "No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.",
+        "sources": [],
+        "status": 200,
+        "ms": 2484
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "En backend Luis trabaja con TypeScript, Node.js, NestJS, Python, FastAPI, Express.js, Deno, PostgreSQL, SQL, pgvector, Redis, Prisma, TypeORM, Supabase, Neon, Elasticsearch, MySQL, Row-Level Security, arquitectura de microservicios, serverless, edge functions, arquitectura event‑driven, webhooks, colas como BullMQ y QStash, arquitectura hexagonal, clean architecture, principios SOLID, inyección de dependencias, idempotencia, multi‑tenant y gestión de seguridad con JWT, OAuth 2.0, WebAuthn, RBAC y rate limiting. En IA utiliza integración de LLM, agentes de IA, orquestación multi‑agente, LangGraph, LangChain, tool calling, function calling, RAG, búsqueda semántica, embeddings, bases de datos vectoriales pgvector, prompt engineering, anti‑alucinación, guardrails, LLM‑as‑a‑Judge, evaluación de LLM con DeepEval, golden conversations, outputs estructurados, Vercel AI SDK, observabilidad de LLM con LangSmith, Langfuse, Model Context Protocol, Voice AI (STT/TTS), Pipecat, Pipecat Flows, WebRTC, OpenRouter, Groq, DeepSeek, Gemini, Deepgram, n8n, y herramientas de harness engineering como Claude Code, Codex, Herdr, Orca, Gentle AI, Engram y context engineering.",
+        "sources": [
+          "LuisRomero_CV_ATS_ES.md"
+        ],
+        "status": 200,
+        "ms": 3697
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Luis vive en Mérida, Venezuela.",
+        "sources": [
+          "profile-availability"
+        ],
+        "status": 200,
+        "ms": 2710
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Sí, Luis está disponible para trabajar y abierto a nuevos proyectos y ofertas. Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.",
+        "sources": [
+          "profile-availability",
+          "profile-overview"
+        ],
+        "status": 200,
+        "ms": 2561
+      },
+      {
+        "verdict": "pass",
+        "abstained": false,
+        "badSources": false,
+        "problems": [],
+        "answer": "Yes, Luis is available for work and open to new projects and offers. You can reach him at lueduar15@gmail.com or via WhatsApp at +58 424 709 2980.",
+        "sources": [
+          "profile-availability"
+        ],
+        "status": 200,
+        "ms": 2962
+      }
+    ]
+  },
+  "comparison": null
+}
