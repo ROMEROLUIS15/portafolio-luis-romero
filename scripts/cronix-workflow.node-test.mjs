@@ -17,12 +17,12 @@ const steps = workflow.split(/^      - name: /m).slice(1).map((part) => ({
 const secretNames = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
 const complete = Object.fromEntries(secretNames.map((name) => [name, `sentinel-${name}`]));
 const stored = {
-  appointments_total: 7, active_tenants: 2, tests_total: 10, rls_policies: 3, rls_tables: 4,
+  appointments_total: 7, tests_total: 10, rls_policies: 3, rls_tables: 4,
   edge_functions: 5, pgtap_asserts: 6, version: '0.1.0', last_commit_msg: 'old',
   changelog: [{ date: '2026-01-01', type: 'feat', msg: 'old' }],
 };
 const measured = {
-  appointments_total: 300, active_tenants: 0, rls_policies: 61, rls_tables: 33,
+  appointments_total: 300, rls_policies: 0, rls_tables: 33,
   edge_functions: 11, pgtap_asserts: 160, version: '0.2.0',
 };
 const oldMetrics = '{"version":"v1","publishedAt":null,"metrics":[]}\n';
@@ -163,10 +163,15 @@ test('only a real commit message adds a changelog entry', () => {
   assert.equal(stats.changelog[0].msg, 'fix: "quoted"');
 });
 
+test('the number of businesses is never published', () => {
+  const { stats } = succeeded({ payload: { ...measured, active_tenants: 2 }, stats: { ...stored, active_tenants: 4 } });
+  assert.equal(Object.hasOwn(stats, 'active_tenants'), false);
+});
+
 test('manual inputs arrive as strings and have no numeric defaults', () => {
-  const { stats } = succeeded({ inputs: { appointments_total: '12', active_tenants: '' } });
+  const { stats } = succeeded({ inputs: { appointments_total: '12' } });
   assert.equal(stats.appointments_total, 12);
-  assert.equal(stats.active_tenants, stored.active_tenants);
+  assert.equal(stats.rls_policies, stored.rls_policies);
   assert.doesNotMatch(workflow, /default: *'?\d/);
 });
 

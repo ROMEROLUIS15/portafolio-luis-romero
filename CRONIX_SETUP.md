@@ -74,8 +74,7 @@ The sender lives in the Cronix repo. It posts to
 {
   "event_type": "cronix-stats-update",
   "client_payload": {
-    "appointments_total": 251,
-    "active_tenants": 4,
+    "appointments_total": 456,
     "rls_policies": 55,
     "rls_tables": 37,
     "pgtap_asserts": 206,
@@ -87,7 +86,7 @@ The sender lives in the Cronix repo. It posts to
 }
 ```
 
-The six counts are integers and `version` is a string. `last_commit_msg` and
+The five counts are integers and `version` is a string. `last_commit_msg` and
 `commit_type` are optional; a changelog entry is added only for a message other
 than `Cronix update`. A missing or invalid field keeps the stored value, and a
 field with no stored value is omitted. `tests_total` is not sent: the portfolio
@@ -117,7 +116,6 @@ The GitHub Action only automates what you could do manually.
 | Field | Description |
 |---|---|
 | `appointments_total` | All-time appointments managed autonomously |
-| `active_tenants` | Businesses using Cronix right now |
 | `tests_total` | Tests passed in Cronix CI (from CI evidence) |
 | `rls_policies` | PostgreSQL RLS policies |
 | `rls_tables` | Tables protected by RLS |
