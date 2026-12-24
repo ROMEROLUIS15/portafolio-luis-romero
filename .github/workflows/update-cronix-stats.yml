@@ -16,9 +16,6 @@ on:
       appointments_total:
         description: 'Total appointments managed'
         required: false
-      active_tenants:
-        description: 'Active tenants'
-        required: false
       last_commit_msg:
         description: 'Last commit message from Cronix'
         required: false
@@ -138,7 +135,6 @@ jobs:
             | ($msg != "" and $msg != "Cronix update") as $news
             | {
                 appointments_total:            (($in.appointments_total | count) // $s.appointments_total),
-                active_tenants:                (($in.active_tenants | count) // $s.active_tenants),
                 tests_total:                   ($tests // $s.tests_total),
                 rls_policies:                  (($in.rls_policies | count) // $s.rls_policies),
                 rls_tables:                    (($in.rls_tables | count) // $s.rls_tables),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const source = readFileSync('assets/js/cronix-live.js', 'utf8');
 const pages = [['en', 'index.html'], ['es', 'spanish/index.html']];
 const stats = {
-  appointments_total: 300, active_tenants: 5, tests_total: 2104,
+  appointments_total: 300, tests_total: 2104,
   rls_policies: 61, rls_tables: 33, edge_functions: 12, pgtap_asserts: 206,
   anti_hallucination_layers: 6, anti_hallucination_mechanisms: 13,
   last_updated: '2026-12-23T00:00:00Z',

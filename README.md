@@ -1002,7 +1002,7 @@ la actualización previa del archivo en Git.
 ```
 Cronix repo — envía las cifras que midió
        │  event_type: cronix-stats-update
-       │  payload: { appointments_total, active_tenants, rls_policies, ... }
+       │  payload: { appointments_total, rls_policies, rls_tables, ... }
        ▼
   portafolio — workflow update-cronix-stats.yml (una ejecución a la vez)
        │
@@ -1034,12 +1034,11 @@ logs vencidos), el workflow emite un aviso, conserva `tests_total` y
     jq -n --arg msg "$COMMIT_MSG" '{
       event_type: "cronix-stats-update",
       client_payload: {
-        appointments_total: 251,
-        active_tenants: 4,
-        rls_policies: 59,
-        rls_tables: 32,
-        pgtap_asserts: 147,
-        edge_functions: 9,
+        appointments_total: 456,
+        rls_policies: 55,
+        rls_tables: 37,
+        pgtap_asserts: 206,
+        edge_functions: 12,
         last_commit_msg: $msg,
         commit_type: "feat",
         version: "1.0.0"
