@@ -64,8 +64,8 @@ function runWorkflow({ secrets = complete, payload = null, inputs = null, stats 
     };
     for (const step of steps.filter(({ shell }) => shell)) {
       if (step.condition) {
-        const [, id, name] = step.condition.match(/^steps\.(\w+)\.outputs\.(\w+) == 'true'$/);
-        if (outputs[id]?.[name] !== 'true') continue;
+        const [, id, name, operator] = step.condition.match(/^steps\.(\w+)\.outputs\.(\w+) (==|!=) 'true'$/);
+        if ((outputs[id]?.[name] === 'true') !== (operator === '==')) continue;
       }
       assert.ok(!step.shell.includes('${{'), `${step.name} expands an expression inside run`);
       const outputFile = join(dir, 'output');
@@ -107,6 +107,16 @@ function succeeded(options) {
   return run;
 }
 
+// Everything is published; only the last step ends the run in red.
+function unmeasured({ fail = 'evidence', ...options }) {
+  const run = runWorkflow({ ...options, fail });
+  assert.equal(run.result.status, 1, run.log);
+  assert.match(run.log, /^::error::The Cronix tests could not be measured/m, fail);
+  assert.match(run.calls, /^git push$/m);
+  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json/);
+  return run;
+}
+
 test('any missing Supabase secret fails before stats are built, pushed, or ingested', () => {
   for (const missing of secretNames) {
     const run = runWorkflow({ secrets: { ...complete, [missing]: '' } });
@@ -129,7 +139,7 @@ test('measured payload fields are applied, including zero', () => {
 test('a missing or invalid field keeps the stored value', () => {
   for (const invalid of [undefined, null, '', 'many', -1, 1.5, true, {}, [1]]) {
     const payload = Object.fromEntries(Object.keys(measured).map((key) => [key, invalid]));
-    const { stats } = succeeded({ payload, fail: 'evidence' });
+    const { stats } = unmeasured({ payload });
     for (const [key, value] of Object.entries(stored)) assert.deepEqual(stats[key], value, `${key}: ${JSON.stringify(invalid)}`);
   }
 });
@@ -137,7 +147,7 @@ test('a missing or invalid field keeps the stored value', () => {
 test('nothing measured is seeded and retired fields are dropped', () => {
   const retired = { uptime_pct: 99.8, appointments_this_month: 38 };
   for (const stats of [null, {}, retired]) {
-    const run = succeeded({ stats, fail: 'evidence' });
+    const run = unmeasured({ stats });
     assert.deepEqual(Object.keys(run.stats).sort(),
       ['anti_hallucination_layers', 'anti_hallucination_mechanisms', 'changelog', 'last_updated']);
     assert.deepEqual(run.stats.changelog, []);
@@ -185,14 +195,13 @@ test('verified evidence sets tests_total in agreement with the published metrics
   assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json\ndeno run [^\n]*scripts\/profile-metrics-ingest\.ts$/m);
 });
 
-test('a failed evidence step warns, keeps both stored values and still succeeds', () => {
+test('a failed evidence step publishes the appointments, keeps both stored values and ends red', () => {
   for (const fail of ['evidence', 'npm-ci', 'npm-run']) {
-    const run = succeeded({ payload: measured, fail });
+    const run = unmeasured({ payload: measured, fail });
     assert.match(run.log, /^::warning::/m, fail);
     assert.equal(run.stats.tests_total, stored.tests_total);
     assert.equal(run.stats.appointments_total, measured.appointments_total);
     assert.equal(run.metrics, oldMetrics);
-    assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json/);
     assert.doesNotMatch(run.calls, /profile-metrics-ingest/);
   }
 });
