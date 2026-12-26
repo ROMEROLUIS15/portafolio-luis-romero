@@ -106,10 +106,11 @@ flowchart TD
     RL --> C{"Hit en chat_cache?"}
     C -->|"Si"| R1["Respuesta instantanea + chips"]
     C -->|"No"| E["Embedding gte-small 384 dims + token cronix_generation"]
-    E --> H["Hybrid Search: pgvector HNSW + tsvector GIN + RRF top 6"]
+    E --> H["Hybrid Search: pgvector HNSW + tsvector GIN + RRF (18 con reordenador, 6 sin el)"]
     H --> T{"max similarity >= 0.75?"}
     T -->|"No"| FB["Abstencion limpia sin llamar al LLM"]
-    T -->|"Si"| LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
+    T -->|"Si"| RR["Reordenamiento opcional: Voyage, luego OpenRouter; quedan 6"]
+    RR --> LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
     LLM --> W["Cache selectiva con fencing 012 + Registro privado de la pregunta"]
     W --> R2["Respuesta + chips de fuentes verificadas"]
 ```
@@ -131,8 +132,9 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Rate limiting      ← 10 req/min/IP vía RPC atómica check_rate_limit()
   ├─ Cache lookup       ← sha256(namespace + lang + normalized), hit corta el pipeline
   ├─ Embedding + token  ← gte-small en proceso (fallback HTTP a embed) + get_cronix_cache_generation()
-  ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF, top 6 con el mejor candidato vectorial)
+  ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF con el mejor candidato vectorial; 18 si hay reordenador, 6 si no)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
+  ├─ Re-ranking         ← Opcional: Voyage y luego OpenRouter (rerank-3), quedan 6; si fallan, los primeros 6 híbridos
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
@@ -603,6 +605,19 @@ Groq `gpt-oss-20b`. Si no la configura, el agente solo usa Groq.
 Las solicitudes a OpenRouter excluyen el host Google (`google-vertex`), que devolvía
 respuestas fuera del esquema o con citas inválidas.
 
+El reordenamiento de los fragmentos es opcional y usa el modelo `rerank-3`: el chat
+recupera 18 fragmentos y entrega al modelo los 6 más relevantes. Prueba primero
+Voyage (`VOYAGE_API_KEY`, cuota gratuita de 3 solicitudes y 10.000 tokens por
+minuto) y, si falla, OpenRouter (`OPENROUTER_API_KEY`, **de pago** por uso, unos
+0,0002 USD por pregunta). La cadena tiene 1,8 s como máximo (1 s para Voyage; el resto queda para OpenRouter); si
+falla, se usan 6 del orden híbrido y esa respuesta no se guarda en caché. Con una sola clave usa solo ese
+proveedor; sin ninguna, recupera 6 y no reordena. `OPENROUTER_API_KEY` activa las
+dos cosas: el respaldo de generación y el reordenamiento.
+
+Los proveedores de reordenamiento reciben la pregunta del visitante y los fragmentos
+públicos. A OpenRouter se le pide no recolectar datos. Una cuenta de Voyage sin medio
+de pago no puede desactivar que Voyage guarde esos datos y los use para entrenar.
+
 Supabase inyecta `SUPABASE_URL`, `SUPABASE_ANON_KEY` y
 `SUPABASE_SERVICE_ROLE_KEY` en las funciones alojadas. Reserve el archivo `.env`
 de la raíz para las herramientas locales y configure en el dashboard solo los
@@ -614,7 +629,7 @@ Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rat
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
 el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
-despliegue actual usa el espacio de caché `chat-answer-v8` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v9` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
@@ -634,6 +649,10 @@ guardan además `diagnostic_id` (el mismo de los eventos de consola) y
 `upstream` (el host que informa OpenRouter), `model`, `outcome`, `reason`
 (motivo del rechazo, de una lista cerrada), `httpStatus`, `latencyMs`,
 `promptTokens`, `completionTokens` y `costUsd`. Los valores ausentes se omiten.
+
+El reordenamiento no tiene columnas propias: cada intento se exporta a Langfuse como
+un span `rerank` (proveedor, modelo, resultado, estado HTTP y costo), en nivel
+`WARNING` si falló; un 429 de Voyage que OpenRouter resuelve no lo es.
 
 También quedan registradas las fallas:
 
@@ -1084,6 +1103,7 @@ las funciones con `supabase/functions/chat/.env.local`.
 | `SUPABASE_SERVICE_ROLE_KEY`          | Supabase | Dashboard → Settings → API → service_role                    |
 | `GROQ_API_KEY`                       | Groq     | console.groq.com → API Keys                                  |
 | `OPENROUTER_API_KEY` (opcional, de pago) | OpenRouter | openrouter.ai → Keys (defina un límite de gasto)         |
+| `VOYAGE_API_KEY` (opcional, cuota gratuita) | Voyage AI | dashboard.voyageai.com → API Keys                     |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` (opcionales) | Langfuse | Configuración del proyecto → API Keys |
 | `ALLOWED_ORIGINS`                    | CORS     | Tu dominio de Vercel, e.g. `https://tu-portfolio.vercel.app` |
 | `SUPABASE_SESSION_DB_URL` (opcional) | Supabase | Dashboard → Connect → Session pooler                         |

@@ -31,6 +31,7 @@ import {
   GROQ_MODELS,
   GroqEmptyCompletionError,
   GroqRateLimitError,
+  MAX_CHUNK_CHARS,
   MAX_MESSAGE_LENGTH,
   OPENROUTER_MODELS,
   META_PREFIXES,
@@ -59,6 +60,17 @@ import {
   stripMetaPrefix,
   type ChunkResult,
   type LlmAttempt,
+  RERANK_ATTEMPT_TIMEOUT_MS,
+  RERANK_MODEL,
+  RERANK_POOL,
+  RERANK_TIMEOUT_MS,
+  RERANK_URL,
+  VOYAGE_RERANK_MODEL,
+  VOYAGE_RERANK_URL,
+  buildRerankers,
+  InvalidLlmResponseError,
+  rerankChunks,
+  rerankWarnings,
 } from './lib.ts';
 import { emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
@@ -762,7 +774,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v8:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v9:es:esta disponible'));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {
@@ -1246,4 +1258,254 @@ Deno.test('contact — a hiring question always ends with the email and the What
   assertEquals(await reply('en', 'He built Cronix.'), 'He built Cronix.');
   assertEquals(await reply('en', 'He built Cronix', true),
     'He built Cronix. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.');
+});
+
+Deno.test('structured answer — a repeated empty sourceIds does not drop the citations, which stay validated', async () => {
+  const reply = (tail: string) => generateStructuredChatAnswer('q', [chunk(0.9)], 'en', {
+    providers: buildProviders({ openrouter: 'synthetic' }),
+    fetchImpl: () => Promise.resolve(Response.json({ choices: [{ message: {
+      content: `{"status":"answered","needsContact":false,"answer":"He built Cronix.",${tail}}`,
+    } }] })),
+  });
+  assertEquals((await reply('"sourceIds":["chunk-1"],"sourceIds":[]')).citedCount, 1);
+  for (const tail of ['"sourceIds":[]', '"sourceIds":["chunk-9"],"sourceIds":[]', '"sourceIds":[],"sourceIds":[]']) {
+    await assertRejects(() => reply(tail), InvalidLlmResponseError);
+  }
+  await assertRejects(() => generateStructuredChatAnswer('q', [chunk(0.9)], 'en', {
+    providers: buildProviders({ openrouter: 'synthetic' }),
+    fetchImpl: () => Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+      status: 'answered', needsContact: false, answer: 'See "sourceIds": ["chunk-1"]', sourceIds: [],
+    }) } }] })),
+  }), InvalidLlmResponseError);
+});
+
+// ─── Re-ranking ───────────────────────────────────────────────────────────────
+
+const POOL = Array.from({ length: 8 }, (_, i) => chunk(0.8, { id: BigInt(i), content: `chunk ${i}` }));
+const FIRST_SIX = POOL.slice(0, 6);
+const BOTH = buildRerankers({ voyage: 'voyage-key', openrouter: 'openrouter-key' });
+const [VOYAGE, OPENROUTER] = BOTH;
+const scores = (...pairs: Array<[number, number]>) =>
+  pairs.map(([index, relevance_score]) => ({ index, relevance_score }));
+// Best first: 7, 6, ... 0.
+const REVERSED = scores(...POOL.map((_, i): [number, number] => [i, i / 10]));
+const voyageBody = (data: unknown = REVERSED) => ({ data, usage: { total_tokens: 40 } });
+const openrouterBody = (results: unknown = REVERSED) => ({ results, usage: { total_tokens: 42, cost: 0.0002 } });
+
+/** Answers each provider by URL and records the requests. */
+function rerankFetch(replies: { voyage?: () => Response; openrouter?: () => Response }) {
+  const requests: Request[] = [];
+  const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    const reply = request.url === VOYAGE_RERANK_URL ? replies.voyage : replies.openrouter;
+    if (!reply) return Promise.reject(new TypeError('synthetic network failure'));
+    return Promise.resolve(reply());
+  }) as typeof fetch;
+  return { fetchImpl, requests };
+}
+
+Deno.test('rerank — constants and chain: Voyage first, a provider without a key is left out', () => {
+  assertEquals([RERANK_POOL, RERANK_TIMEOUT_MS, RERANK_ATTEMPT_TIMEOUT_MS], [18, 1800, 1000]);
+  assertEquals(BOTH.map((r) => [r.name, r.url, r.model, r.apiKey]), [
+    ['voyage', 'https://api.voyageai.com/v1/rerank', 'rerank-3', 'voyage-key'],
+    ['openrouter', 'https://openrouter.ai/api/v1/rerank', 'mongodb/rerank-3', 'openrouter-key'],
+  ]);
+  assertEquals([VOYAGE_RERANK_MODEL, RERANK_MODEL, RERANK_URL], ['rerank-3', 'mongodb/rerank-3', OPENROUTER.url]);
+  assertEquals(buildRerankers({ voyage: 'v', openrouter: '' }).map((r) => r.name), ['voyage']);
+  assertEquals(buildRerankers({ openrouter: 'o' }).map((r) => r.name), ['openrouter']);
+  assertEquals(buildRerankers({}), []);
+});
+
+Deno.test('rerank — Voyage reorders and cuts to 6, and OpenRouter is not called', async () => {
+  const { fetchImpl, requests } = rerankFetch({ voyage: () => Response.json(voyageBody()) });
+  const result = await rerankChunks('a question', POOL, { rerankers: BOTH, fetchImpl });
+  assertEquals(result.outcome, 'reranked');
+  assertEquals(result.chunks, [7, 6, 5, 4, 3, 2].map((i) => POOL[i]));
+  assertEquals([result.httpStatus, result.costUsd, result.totalTokens], [200, 0, 40]);
+  assertEquals(result.attempts.map(({ latencyMs: _, ...attempt }) => attempt), [
+    { provider: 'voyage', model: 'rerank-3', outcome: 'reranked', httpStatus: 200, costUsd: 0, totalTokens: 40 },
+  ]);
+  assert(Number.isInteger(result.attempts[0].latencyMs));
+  assertEquals(requests.length, 1);
+  assertEquals([requests[0].method, requests[0].url], ['POST', VOYAGE_RERANK_URL]);
+  assertEquals(requests[0].headers.get('authorization'), 'Bearer voyage-key');
+  assertEquals(requests[0].headers.get('content-type'), 'application/json');
+  assertEquals(await requests[0].json(),
+    { model: 'rerank-3', query: 'a question', documents: POOL.map((c) => c.content) });
+});
+
+Deno.test('rerank — OpenRouter request and response shape, long documents cut', async () => {
+  const long = chunk(0.8, { content: 'x'.repeat(MAX_CHUNK_CHARS + 5) });
+  const { fetchImpl, requests } = rerankFetch({
+    openrouter: () => Response.json(openrouterBody(scores([1, 0.9], [0, 0.1]))),
+  });
+  const result = await rerankChunks('q', [long, POOL[1]], { rerankers: [OPENROUTER], fetchImpl });
+  assertEquals(result.chunks, [POOL[1], long]);
+  assertEquals([result.costUsd, result.totalTokens], [0.0002, 42]);
+  assertEquals(requests[0].url, RERANK_URL);
+  assertEquals(requests[0].headers.get('authorization'), 'Bearer openrouter-key');
+  assertEquals(await requests[0].json(), {
+    model: 'mongodb/rerank-3', query: 'q', documents: ['x'.repeat(MAX_CHUNK_CHARS), 'chunk 1'],
+    provider: { data_collection: 'deny' },
+  });
+});
+
+Deno.test('rerank — equal scores keep the retrieval order', async () => {
+  const { fetchImpl } = rerankFetch({
+    voyage: () => Response.json(voyageBody(scores([2, 0.5], [0, 0.5], [1, 0.9]))),
+  });
+  const result = await rerankChunks('q', POOL.slice(0, 3), { rerankers: BOTH, fetchImpl });
+  assertEquals(result.chunks, [POOL[1], POOL[0], POOL[2]]);
+});
+
+Deno.test('rerank — a Voyage 429 goes straight to OpenRouter and is not a warning', async () => {
+  const { fetchImpl, requests } = rerankFetch({
+    voyage: () => new Response('slow down', { status: 429 }),
+    openrouter: () => Response.json(openrouterBody()),
+  });
+  const result = await rerankChunks('q', POOL, { rerankers: BOTH, fetchImpl });
+  assertEquals(result.outcome, 'reranked');
+  assertEquals(result.chunks[0], POOL[7]);
+  assertEquals(requests.map((r) => r.url), [VOYAGE_RERANK_URL, RERANK_URL]);
+  assertEquals(result.attempts.map((a) => [a.provider, a.outcome, a.httpStatus]),
+    [['voyage', 'http_error', 429], ['openrouter', 'reranked', 200]]);
+  assertEquals(rerankWarnings(result.attempts), []);
+});
+
+Deno.test('rerank — other failures warn, and so does every step of an exhausted chain', async () => {
+  const resolved = await rerankChunks('q', POOL, {
+    rerankers: BOTH,
+    ...rerankFetch({
+      voyage: () => new Response('', { status: 500 }),
+      openrouter: () => Response.json(openrouterBody()),
+    }),
+  });
+  assertEquals(rerankWarnings(resolved.attempts).map((a) => a.provider), ['voyage']);
+  const failed = await rerankChunks('q', POOL, {
+    rerankers: BOTH,
+    ...rerankFetch({
+      voyage: () => new Response('', { status: 429 }),
+      openrouter: () => new Response('', { status: 500 }),
+    }),
+  });
+  assertEquals([failed.outcome, failed.httpStatus], ['http_error', 500]);
+  assertEquals(failed.chunks, FIRST_SIX);
+  assertEquals(rerankWarnings(failed.attempts).map((a) => a.provider), ['voyage', 'openrouter']);
+});
+
+Deno.test('rerank — when all fail, the best cosine match keeps a place in the first 6', async () => {
+  const pool = POOL.map((c, i) => i === 7 ? { ...c, similarity: 0.95 } : c);
+  const result = await rerankChunks('q', pool, { rerankers: BOTH, ...rerankFetch({}) });
+  assertEquals(result.chunks, [...pool.slice(0, 5), pool[7]]);
+});
+
+const INVALID: Array<[string, unknown]> = [
+  ['no results array', 'nope'],
+  ['a duplicated index', scores([0, 1], [0, 0.9], [1, 0.8], [2, 0.7], [3, 0.6], [4, 0.5])],
+  ['an out-of-range index', scores([8, 1], [1, 0.9], [2, 0.8], [3, 0.7], [4, 0.6], [5, 0.5])],
+  ['a fractional index', scores([0.5, 1], [1, 0.9], [2, 0.8], [3, 0.7], [4, 0.6], [5, 0.5])],
+  ['a non-finite score', scores([0, 1], [1, 0.9], [2, 0.8], [3, 0.7], [4, 0.6]).concat({ index: 5 } as never)],
+  ['too few results', scores([0, 1], [1, 0.9])],
+  ['a null item', [null]],
+];
+
+for (const [name, results] of INVALID) {
+  Deno.test(`rerank — ${name} is invalid_response and keeps the original first 6`, async () => {
+    const { fetchImpl } = rerankFetch({ openrouter: () => Response.json(openrouterBody(results)) });
+    const result = await rerankChunks('q', POOL, { rerankers: [OPENROUTER], fetchImpl });
+    assertEquals([result.outcome, result.httpStatus, result.costUsd], ['invalid_response', 200, 0.0002]);
+    assertEquals(result.chunks, FIRST_SIX);
+  });
+}
+
+Deno.test('rerank — HTTP errors, network rejection and bad JSON never throw, and are not retried', async () => {
+  for (const [reply, outcome, httpStatus] of [
+    [() => new Response('', { status: 429 }), 'http_error', 429],
+    [() => new Response('', { status: 500 }), 'http_error', 500],
+    [undefined, 'network', undefined],
+    [() => new Response('{ nope'), 'invalid_response', 200],
+    [() => new Response(null, { status: 200 }), 'invalid_response', 200],
+  ] as const) {
+    const { fetchImpl, requests } = rerankFetch({ openrouter: reply });
+    const result = await rerankChunks('q', POOL, { rerankers: [OPENROUTER], fetchImpl });
+    assertEquals([result.outcome, result.httpStatus], [outcome, httpStatus]);
+    assertEquals(result.chunks, FIRST_SIX);
+    assertEquals(requests.length, 1);
+  }
+});
+
+const hangs = ((_input: unknown, init?: RequestInit) =>
+  new Promise<Response>((_resolve, reject) => {
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+  })) as typeof fetch;
+
+Deno.test('rerank — a request that hangs is a timeout', async () => {
+  const result = await rerankChunks('q', POOL, { rerankers: [OPENROUTER], fetchImpl: hangs, timeoutMs: 20 });
+  assertEquals([result.outcome, result.httpStatus], ['timeout', undefined]);
+  assertEquals(result.chunks, FIRST_SIX);
+});
+
+Deno.test('rerank — the timeout covers a stalled body, which is cancelled', async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({ cancel: () => { cancelled = true; } });
+  const result = await rerankChunks('q', POOL, {
+    rerankers: [OPENROUTER], timeoutMs: 20, fetchImpl: () => Promise.resolve(new Response(body)),
+  });
+  assertEquals([result.outcome, result.httpStatus], ['timeout', 200]);
+  assertEquals(result.chunks, FIRST_SIX);
+  assert(cancelled);
+});
+
+Deno.test('rerank — each attempt is capped, so a hung provider leaves time for the next', async () => {
+  const fetchImpl = ((input: string, init?: RequestInit) =>
+    input === VOYAGE_RERANK_URL ? hangs(input, init) : Promise.resolve(Response.json(openrouterBody()))
+  ) as typeof fetch;
+  const result = await rerankChunks('q', POOL, { rerankers: BOTH, fetchImpl, attemptTimeoutMs: 20 });
+  assertEquals(result.attempts.map((a) => a.outcome), ['timeout', 'reranked']);
+});
+
+Deno.test('rerank — the last provider gets all the time left, not the per-attempt cap', async () => {
+  const late = ((_url: unknown, init?: RequestInit) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(Response.json(openrouterBody())), 60);
+    init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); });
+  })) as typeof fetch;
+  const result = await rerankChunks('q', POOL,
+    { rerankers: [OPENROUTER], fetchImpl: late, timeoutMs: 1000, attemptTimeoutMs: 20 });
+  assertEquals(result.outcome, 'reranked');
+});
+
+Deno.test('rerank — one deadline for the chain: the rest of it, then no attempt at all', async () => {
+  const started = performance.now();
+  const both = await rerankChunks('q', POOL, {
+    rerankers: BOTH, fetchImpl: hangs, timeoutMs: 60, attemptTimeoutMs: 40,
+  });
+  assertEquals(both.attempts.map((a) => a.outcome), ['timeout', 'timeout']);
+  assert(performance.now() - started < 500);
+
+  let clock = 0;
+  const { fetchImpl, requests } = rerankFetch({
+    voyage: () => {
+      clock += RERANK_TIMEOUT_MS;
+      return new Response('', { status: 500 });
+    },
+  });
+  const spent = await rerankChunks('q', POOL, { rerankers: BOTH, fetchImpl, now: () => clock });
+  assertEquals(spent.attempts.map((a) => a.provider), ['voyage']);
+  assertEquals(requests.length, 1);
+  assertEquals(spent.chunks, FIRST_SIX);
+});
+
+Deno.test('rerank — fewer than 6 chunks: all of them are needed, and all come back', async () => {
+  const three = POOL.slice(0, 3);
+  const ok = await rerankChunks('q', three, {
+    rerankers: [OPENROUTER],
+    ...rerankFetch({ openrouter: () => Response.json(openrouterBody(scores([2, 1], [1, 0.5], [0, 0.1]))) }),
+  });
+  assertEquals(ok.chunks, [POOL[2], POOL[1], POOL[0]]);
+  const short = await rerankChunks('q', three, {
+    rerankers: [OPENROUTER],
+    ...rerankFetch({ openrouter: () => Response.json(openrouterBody(scores([2, 1], [1, 0.5]))) }),
+  });
+  assertEquals([short.outcome, short.chunks], ['invalid_response', three]);
 });

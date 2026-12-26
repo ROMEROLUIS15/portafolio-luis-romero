@@ -59,8 +59,19 @@ export const STRUCTURED_ATTEMPT_TIMEOUT_MS = 6_000;
 // With less than this left an attempt cannot realistically answer.
 export const STRUCTURED_MIN_ATTEMPT_MS = 1_000;
 
+// Re-ranking: a wider pool is retrieved and reordered, and the best
+// RAG_MATCH_COUNT reach the model. Same model behind both providers.
+export const VOYAGE_RERANK_URL   = 'https://api.voyageai.com/v1/rerank';
+export const VOYAGE_RERANK_MODEL = 'rerank-3';
+export const RERANK_URL          = 'https://openrouter.ai/api/v1/rerank';
+export const RERANK_MODEL        = 'mongodb/rerank-3';
+export const RERANK_POOL         = 18;
+/** For the whole chain, and the most a provider may take while another waits behind it. */
+export const RERANK_TIMEOUT_MS         = 1800;
+export const RERANK_ATTEMPT_TIMEOUT_MS = 1000;
+
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v8';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v9';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
@@ -195,6 +206,184 @@ export function shouldUseFallback(chunks: ChunkResult[]): boolean {
   if (chunks.length === 0) return true;
   const maxSimilarity = chunks.reduce((max, c) => Math.max(max, c.similarity), 0);
   return maxSimilarity < SIMILARITY_THRESHOLD;
+}
+
+// ─── Re-ranking ───────────────────────────────────────────────────────────────
+
+export interface Reranker {
+  name:   'voyage' | 'openrouter';
+  url:    string;
+  apiKey: string;
+  model:  string;
+}
+
+/** Voyage (free quota) first, then OpenRouter (paid). A provider with no key is left out. */
+export function buildRerankers(keys: { voyage?: string; openrouter?: string }): Reranker[] {
+  const rerankers: Reranker[] = [];
+  if (keys.voyage) {
+    rerankers.push({ name: 'voyage', url: VOYAGE_RERANK_URL, apiKey: keys.voyage, model: VOYAGE_RERANK_MODEL });
+  }
+  if (keys.openrouter) {
+    rerankers.push({ name: 'openrouter', url: RERANK_URL, apiKey: keys.openrouter, model: RERANK_MODEL });
+  }
+  return rerankers;
+}
+
+export type RerankOutcome = 'reranked' | 'timeout' | 'network' | 'http_error' | 'invalid_response';
+
+export interface RerankAttempt {
+  provider:     string;
+  model:        string;
+  outcome:      RerankOutcome;
+  httpStatus?:  number;
+  latencyMs:    number;
+  costUsd?:     number;
+  totalTokens?: number;
+}
+
+export interface RerankResult<T> {
+  chunks:       T[];
+  outcome:      RerankOutcome;
+  httpStatus?:  number;
+  costUsd?:     number;
+  totalTokens?: number;
+  attempts:     RerankAttempt[];
+}
+
+/**
+ * The attempts worth a warning. Voyage's free quota allows 3 requests a minute,
+ * so its 429 is normal when another provider then answers.
+ */
+export function rerankWarnings(attempts: RerankAttempt[]): RerankAttempt[] {
+  const resolved = attempts.some(a => a.outcome === 'reranked');
+  return attempts.filter(a =>
+    a.outcome !== 'reranked' && !(resolved && a.provider === 'voyage' && a.httpStatus === 429));
+}
+
+type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & { order?: number[] };
+
+const nonNegative = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** Indexes best first, or null unless every entry is valid and there are enough. */
+function rerankOrder(results: unknown, size: number, needed: number): number[] | null {
+  if (!Array.isArray(results) || results.length < needed) return null;
+  const scored = new Map<number, number>();
+  for (const entry of results) {
+    const { index, relevance_score: score } = (entry ?? {}) as { index?: unknown; relevance_score?: unknown };
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= size
+      || scored.has(index) || typeof score !== 'number' || !Number.isFinite(score)) return null;
+    scored.set(index, score);
+  }
+  return [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([index]) => index);
+}
+
+async function rerankOnce(
+  reranker: Reranker, query: string, documents: string[], needed: number,
+  fetchImpl: typeof fetch, timeoutMs: number,
+): Promise<RerankReply> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let httpStatus: number | undefined;
+  try {
+    const response = await fetchImpl(reranker.url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${reranker.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: reranker.model, query, documents,
+        ...(reranker.name === 'openrouter' ? { provider: { data_collection: 'deny' } } : {}),
+      }),
+    });
+    httpStatus = response.status;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { outcome: 'http_error', httpStatus };
+    }
+    // Piped through the signal, so a stalled body is cut and cancelled too.
+    const data = await new Response(
+      response.body?.pipeThrough(new TransformStream(), { signal: controller.signal }),
+    ).json() as { data?: unknown; results?: unknown; usage?: Record<string, unknown> | null } | null;
+    // Voyage calls the array `data` and reports no cost.
+    const voyage = reranker.name === 'voyage';
+    const order = rerankOrder(voyage ? data?.data : data?.results, documents.length, needed);
+    const usage = {
+      httpStatus,
+      costUsd: voyage ? 0 : nonNegative(data?.usage?.cost),
+      totalTokens: nonNegative(data?.usage?.total_tokens),
+    };
+    return order ? { outcome: 'reranked', order, ...usage } : { outcome: 'invalid_response', ...usage };
+  } catch (err) {
+    const outcome = controller.signal.aborted ? 'timeout'
+      : err instanceof SyntaxError ? 'invalid_response' : 'network';
+    return { outcome, httpStatus };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The first `limit`, giving the last place to the best cosine match when it ranked below. */
+function unrankedChunks<T extends { similarity: number }>(chunks: T[], limit: number): T[] {
+  const kept = chunks.slice(0, limit);
+  const best = chunks.reduce((top, c) => c.similarity > top.similarity ? c : top, chunks[0]);
+  return limit < 2 || !best || kept.some(c => c.similarity >= best.similarity)
+    ? kept : [...kept.slice(0, -1), best];
+}
+
+/**
+ * Reorders `chunks` by relevance to `message` and keeps the first `limit`,
+ * trying each provider once. Never throws: when all fail, `limit` chunks
+ * come back in their original order.
+ */
+export async function rerankChunks<T extends { content: string; similarity: number }>(
+  message: string,
+  chunks: T[],
+  opts: {
+    rerankers: Reranker[];
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    attemptTimeoutMs?: number;
+    now?: () => number;
+    limit?: number;
+  },
+): Promise<RerankResult<T>> {
+  const {
+    rerankers, fetchImpl = fetch, timeoutMs = RERANK_TIMEOUT_MS,
+    attemptTimeoutMs = RERANK_ATTEMPT_TIMEOUT_MS, now = () => performance.now(), limit = RAG_MATCH_COUNT,
+  } = opts;
+  const documents = chunks.map(c => c.content.slice(0, MAX_CHUNK_CHARS));
+  const needed = Math.min(limit, chunks.length);
+  const deadline = now() + timeoutMs;
+  const attempts: RerankAttempt[] = [];
+  let order: number[] | undefined;
+
+  for (const [i, reranker] of rerankers.entries()) {
+    const start = now();
+    const remaining = deadline - start;
+    if (remaining <= 0) break;
+    const { order: ranked, ...reply } = await rerankOnce(
+      reranker, message, documents, needed, fetchImpl,
+      i === rerankers.length - 1 ? remaining : Math.min(attemptTimeoutMs, remaining));
+    attempts.push({
+      provider: reranker.name, model: reranker.model, ...reply,
+      latencyMs: Math.max(0, Math.round(now() - start)),
+    });
+    order = ranked;
+    if (order) break;
+  }
+
+  const last = attempts.at(-1);
+  const costs = attempts.flatMap(a => a.costUsd ?? []);
+  return {
+    chunks: order ? order.slice(0, limit).map(i => chunks[i]) : unrankedChunks(chunks, limit),
+    // With no attempt there was no time or no provider for one.
+    outcome: last?.outcome ?? 'timeout',
+    httpStatus: last?.httpStatus,
+    costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : undefined,
+    totalTokens: last?.totalTokens,
+    attempts,
+  };
 }
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────

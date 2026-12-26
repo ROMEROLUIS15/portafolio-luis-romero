@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { cacheKey, GROQ_MODELS, GROQ_URL, OPENROUTER_MODELS, OPENROUTER_URL } from './lib.ts';
+import {
+  cacheKey, GROQ_MODELS, GROQ_URL, OPENROUTER_MODELS, OPENROUTER_URL, RERANK_POOL, RERANK_URL,
+} from './lib.ts';
 
 const ORIGIN = 'https://portfolio.fixture.invalid';
 const DATABASE = 'https://supabase.fixture.invalid';
@@ -51,7 +53,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
   const writes = new Map<string, PromiseWithResolvers<void>>();
   const responses: Telemetry[] = [];
   const unexpected: string[] = [];
-  const counts = { rateLimit: 0, cacheRead: 0, generationRead: 0, embedding: 0, retrieval: 0, groq: 0, openrouter: 0, timeout: 0 };
+  const counts = { rateLimit: 0, cacheRead: 0, generationRead: 0, embedding: 0, retrieval: 0, rerank: 0, groq: 0, openrouter: 0, timeout: 0 };
   const warmMessage = 'What is the Cronix test count in the warm fixture?';
   const timeoutMessage = 'What is the Cronix test count in the timeout fixture?';
   const allowedIp = '192.0.2.10';
@@ -109,7 +111,11 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
       case `POST ${DATABASE}/rest/v1/rpc/match_documents_hybrid`:
         counts.retrieval++;
-        return Response.json([{ id: 1, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 }]);
+        assert.equal((await request.json()).match_count, RERANK_POOL);
+        return Response.json([1, 2].map(id => ({ id, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 })));
+      case `POST ${RERANK_URL}`:
+        counts.rerank++;
+        return Response.json({ results: [{ index: 0, relevance_score: 0.9 }, { index: 1, relevance_score: 0.8 }] });
       case `POST ${GROQ_URL}`:
       case `POST ${OPENROUTER_URL}`: {
         const { messages, model } = await request.json();
@@ -213,7 +219,7 @@ Deno.test('local load: staged Chat requests, spike, timeout fallback and recover
         [key, value - before[key as keyof typeof counts]]));
       assert.equal(peak, concurrency, name);
       assert.deepEqual(measured, { rateLimit: samples.length, cacheRead: hits + misses, generationRead: misses, embedding: misses,
-        retrieval: misses, groq: misses, openrouter: fallback, timeout: fallback }, name);
+        retrieval: misses, rerank: misses, groq: misses, openrouter: fallback, timeout: fallback }, name);
       const events = responses.slice(eventStart);
       const eventsFor = (event: string, outcome: string, cache?: string) =>
         events.filter(row => row.event === event && row.outcome === outcome && row.cache === cache).length;
@@ -276,6 +282,7 @@ Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async (
   const written = Promise.withResolvers<void>();
   const attempts: Telemetry[] = [];
   const models: string[] = [];
+  let reranked = 0;
   let handler: Handler | undefined;
 
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -299,7 +306,12 @@ Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async (
     if (path.endsWith('/get_profile_metrics_cache_generation')) return Response.json(null);
     if (path.endsWith('/embed')) return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
     if (path.endsWith('/match_documents_hybrid')) {
-      return Response.json([{ id: 1, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 }]);
+      assert.equal((await request.json()).match_count, RERANK_POOL);
+      return Response.json([1, 2].map(id => ({ id, content: answer.answer, source: SOURCE, lang: 'en', similarity: 0.99 })));
+    }
+    if (request.url === RERANK_URL) {
+      reranked++;
+      return Response.json({ results: [{ index: 0, relevance_score: 0.9 }, { index: 1, relevance_score: 0.8 }] });
     }
     if (path.endsWith('/chat_cache')) {
       if (request.method === 'GET') return Response.json([]);
@@ -328,6 +340,7 @@ Deno.test('local load: a saturated Groq 120b is answered by OpenRouter', async (
     assert.deepEqual([row.outcome, row.provider, row.model, row.cited_count],
       ['answered', 'openrouter', 'openai/gpt-oss-120b', 1]);
     assert.deepEqual(models, [GROQ_MODELS[0], 'openai/gpt-oss-120b']);
+    assert.equal(reranked, 1);
     assert.deepEqual(attempts.map(event => [event.provider, event.outcome]),
       [['groq', 'rate_limited'], ['openrouter', 'answered']]);
   } finally {

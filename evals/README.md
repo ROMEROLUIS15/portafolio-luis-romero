@@ -70,41 +70,65 @@ Los reportes contienen solo preguntas de prueba y respuestas públicas.
 
 # Evaluación de la búsqueda
 
-Mide solo el primer paso del RAG: si la búsqueda trae un fragmento que alcance para
-responder. Usa 40 preguntas etiquetadas (20 temas en español e inglés) de
-`evals/retrieval-cases.ts`.
+Mide solo la recuperación del RAG (búsqueda y reordenamiento): si trae lo que hace
+falta para responder. Usa dos grupos de preguntas etiquetadas de
+`evals/retrieval-cases.ts`, en español e inglés:
+
+- 40 preguntas (20 temas) a las que alcanza con un fragmento (`CASES`).
+- 20 preguntas (10 temas) que necesitan varios datos (`COMPLETE_CASES`).
 
 ```bash
 npm run eval:retrieval
 ```
 
-No necesita `.env`: toma la dirección y la clave pública de `index.html`. No usa Groq
-ni OpenRouter y no cambia nada en producción; solo lee los fragmentos, calcula
-embeddings y ejecuta búsquedas.
+Toma la dirección y la clave pública de `index.html`. Para reordenar necesita
+`OPENROUTER_API_KEY` (exportada o en `.env`); sin ella termina con código 2. **Cada
+corrida es paga** (OpenRouter, unos 0,0002 USD por pregunta); el reporte informa el
+costo total y la latencia p50/p95 del reordenamiento. No usa Groq y no cambia nada en
+producción.
+
+El chat prueba primero Voyage y luego OpenRouter. La evaluación usa solo OpenRouter:
+el mismo modelo (`rerank-3`), sin el límite de 3 solicitudes por minuto de la cuota
+gratuita de Voyage, que haría durar más de 20 minutos una corrida de 60 preguntas.
 
 | Método | Qué ordena |
 |---|---|
 | `vector` | Todos los fragmentos elegibles por similitud semántica |
 | `keywords` | Solo los que coinciden por palabras, según la búsqueda de texto de PostgreSQL |
-| `hybrid` | La búsqueda de producción, que combina ambos y devuelve 6 |
+| `hybrid` | La búsqueda híbrida, que combina ambos y devuelve 6 |
+| `reranked` | Los 18 de la búsqueda híbrida reordenados; los primeros 6 son el orden de producción cuando hay reordenador |
 
 - **hit@k:** porcentaje de preguntas con al menos un fragmento suficiente entre los primeros k (1, 3 y 6).
 - **MRR@6:** promedio de `1 / posición` del primer fragmento suficiente; vale 0 si no está entre los 6.
+- **complete@6:** porcentaje de preguntas con varios datos que tienen todos entre los primeros 6.
+- **coverage@6:** promedio de la proporción de datos presentes entre los primeros 6.
 
 El reporte (`evals/reports`, Markdown y JSON) incluye la posición por caso, lo que
-devolvió la búsqueda híbrida cuando falló y los casos que acierta un método y no el
-otro. Con 40 preguntas las diferencias son orientativas, no estadísticamente
-significativas.
+devolvió la búsqueda híbrida cuando falló, los casos que acierta un método y no el
+otro (híbrida contra vectorial) y los datos que faltan en cada pregunta con varios,
+para `hybrid` y `reranked`. Con tan pocas preguntas las diferencias son
+orientativas, no estadísticamente significativas.
+
+Línea base del 2026-12-26 (70 fragmentos):
+
+| Método | hit@1 | hit@3 | hit@6 | complete@6 | coverage@6 |
+|---|---|---|---|---|---|
+| `hybrid` | 67,5 % | 92,5 % | 100 % | 20 % | 44,2 % |
+| `reranked` | 97,5 % | 100 % | 100 % | 85 % | 94,2 % |
+
+Si el reordenador falla, el comando lo reintenta una vez; si vuelve a fallar, la
+corrida no sirve (código 2). El orden híbrido nunca se informa como reordenado.
 
 Las etiquetas se ajustan leyendo los fragmentos, nunca según los resultados. Si el
 contenido cambia y una etiqueta deja de coincidir, el comando lo informa antes de medir.
 
 `npm run eval:retrieval -- --save-baseline` guarda la corrida en
-`evals/retrieval-baseline.json`. Las siguientes listan los casos que la búsqueda
-híbrida ganó o perdió respecto de ella.
+`evals/retrieval-baseline.json`. Las siguientes listan los casos en que `reranked`
+ganó o perdió un hit@6 o un complete@6 respecto de ella. Con una línea base anterior al
+reordenamiento se compara su orden híbrido con el reordenado, sin complete@6.
 
 | Código | Significado |
 |---|---|
 | 0 | Sin aciertos perdidos (o sin línea base) |
-| 1 | La búsqueda híbrida perdió al menos un acierto de la línea base |
-| 2 | No se pudo medir: una etiqueta sin fragmento, una solicitud fallida, una línea base ilegible u otro error |
+| 1 | `reranked` perdió al menos un hit@6 o un complete@6 de la línea base |
+| 2 | No se pudo medir: falta la clave, una etiqueta sin fragmento, una solicitud o el reordenador fallaron, una línea base ilegible u otro error |

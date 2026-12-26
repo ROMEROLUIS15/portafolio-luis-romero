@@ -76,6 +76,16 @@ interface StructuredChatAnswer {
   citedCount: number;
 }
 
+/**
+ * gpt-oss sometimes writes the citations and then repeats the key with an empty
+ * list, which JSON.parse keeps. Returns the last list that is not empty. Quotes
+ * inside the answer text are escaped, so it never matches there.
+ */
+function repeatedSourceIds(raw: string): unknown[] {
+  const lists = [...raw.matchAll(/(?<!\\)"sourceIds"\s*:\s*(\[[^\]]*\])/g)];
+  return lists.map(([, list]) => JSON.parse(list) as unknown[]).findLast(list => list.length) ?? [];
+}
+
 function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang): StructuredChatAnswer {
   let value: unknown;
   try {
@@ -101,7 +111,7 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
   }
   const cited = new Set<string>();
   const sources = new Set<string>();
-  for (const id of sourceIds) {
+  for (const id of sourceIds.length ? sourceIds : repeatedSourceIds(raw)) {
     const source = typeof id === 'string' ? sourceById.get(id) : undefined;
     if (!source) throw new InvalidLlmResponseError('invalid_evidence', 'unknown_source_id');
     cited.add(id);

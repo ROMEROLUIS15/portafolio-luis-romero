@@ -17,9 +17,11 @@ import {
   RAG_MATCH_COUNT,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_S,
+  RERANK_POOL,
   REPORT_RATE_LIMIT_MAX,
   buildAllowedOrigins,
   buildCorsHeaders,
+  buildRerankers,
   cacheKey,
   checkRateLimitWithRpc,
   buildProviders,
@@ -27,6 +29,8 @@ import {
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
+  rerankChunks,
+  rerankWarnings,
   resolveEmbedding,
   resolveMessageLang,
   resolveTraffic,
@@ -77,6 +81,7 @@ const ENV = {
   supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   groqApiKey:         Deno.env.get('GROQ_API_KEY')              ?? '',
   openrouterApiKey:   Deno.env.get('OPENROUTER_API_KEY')        ?? '',
+  voyageApiKey:       Deno.env.get('VOYAGE_API_KEY')            ?? '',
   allowedOrigins:     Deno.env.get('ALLOWED_ORIGINS')           ?? '',
 } as const;
 
@@ -87,12 +92,18 @@ const LLM_PROVIDERS = buildProviders({
   openrouter: ENV.openrouterApiKey,
 });
 
+// Optional re-ranking chain; with neither key, retrieval order is used as is.
+const RERANKERS = buildRerankers({
+  voyage:     ENV.voyageApiKey,
+  openrouter: ENV.openrouterApiKey,
+});
+
 // Fail fast at cold start if critical env vars are missing.
-// The fallback provider key is deliberately not critical: its absence must
+// The optional provider keys are deliberately not critical: their absence must
 // leave the function working on Groq, not kill it at boot. Listing one without
 // this exemption would take the agent down the moment this file deployed, which
 // is the opposite of what a fallback is for.
-const OPTIONAL_VARS = new Set(['openrouterApiKey']);
+const OPTIONAL_VARS = new Set(['openrouterApiKey', 'voyageApiKey']);
 
 const MISSING_VARS = Object.entries(ENV)
   .filter(([k, v]) => !v && !OPTIONAL_VARS.has(k))
@@ -183,7 +194,7 @@ async function generateEmbedding(text: string): Promise<number[]> {
 async function retrieveChunks(embedding: number[], queryText: string, lang: Lang): Promise<ChunkResult[]> {
   return await retrieveHybridChunks(
     (fn, params) => supabase.rpc(fn, params),
-    { embedding, queryText, lang, matchCount: RAG_MATCH_COUNT },
+    { embedding, queryText, lang, matchCount: RERANKERS.length ? RERANK_POOL : RAG_MATCH_COUNT },
   );
 }
 
@@ -443,7 +454,19 @@ async function runRagPipeline(
   // Below threshold — return fallback without invoking the LLM or poisoning cache
   if (shouldUseFallback(chunks)) {
     return finish({ answer: FALLBACK[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
-      retrievedCount: chunks.length, citedCount: 0 });
+      retrievedCount: Math.min(chunks.length, RAG_MATCH_COUNT), citedCount: 0 });
+  }
+
+  let rerankFailed = false;
+  if (RERANKERS.length && chunks.length > 1) {
+    const startMs = Date.now();
+    const ranked = await rerankChunks(message, chunks, { rerankers: RERANKERS });
+    trace.timing.rerank = { startMs, attempts: ranked.attempts };
+    for (const { outcome, httpStatus } of rerankWarnings(ranked.attempts)) {
+      console.warn(`[chat] rerank failed: ${outcome}${httpStatus === undefined ? '' : ` ${httpStatus}`}`);
+    }
+    rerankFailed = ranked.outcome !== 'reranked';
+    chunks = ranked.chunks;
   }
 
   // Correlate only these provider attempts and their terminal decision, never visitor sessions.
@@ -466,7 +489,8 @@ async function runRagPipeline(
       },
     });
     trace.generationMs = Date.now() - generationStart;
-    if (!trace.skipCache && shouldCacheAnswer(result.outcome, result.sources)) {
+    // A failed re-ranking is transient and weakens the answer: do not keep it for days.
+    if (!trace.skipCache && !rerankFailed && shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
     }
