@@ -85,6 +85,7 @@
         'profile-overview':        'Career Overview',
         'profile-availability':    'Availability',
         'profile-contact':         'Contact',
+        'profile-chat':            'About this chat',
       },
     },
     es: {
@@ -118,6 +119,7 @@
         'profile-overview':        'Perfil profesional',
         'profile-availability':    'Disponibilidad',
         'profile-contact':         'Contacto',
+        'profile-chat':            'Sobre este chat',
       },
     },
   });

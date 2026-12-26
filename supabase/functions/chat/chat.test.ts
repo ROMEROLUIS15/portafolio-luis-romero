@@ -39,6 +39,7 @@ import {
   buildAllowedOrigins,
   buildCorsHeaders,
   buildSystemPrompt,
+  CHAT_SOURCE,
   cacheKey,
   callGroqWithFallback,
   checkRateLimitWithRpc,
@@ -208,6 +209,24 @@ Deno.test('Property 6 — System prompt always restricts the agent to Luis Romer
     ),
     { numRuns: 50 }
   );
+});
+
+Deno.test('system prompt — facts about this chat go apart from other projects and keep their citation number', () => {
+  const chunks = [
+    chunk(0.9, { content: 'CRONIX FACT', source: 'cv' }),
+    chunk(0.9, { content: 'CHAT FACT', source: CHAT_SOURCE }),
+  ];
+  for (const [lang, about, others] of [
+    ['es', 'INFORMACIÓN SOBRE ESTE CHAT', 'Y SUS OTROS PROYECTOS'],
+    ['en', 'ABOUT THIS CHAT', 'AND HIS OTHER PROJECTS'],
+  ] as const) {
+    const prompt = buildSystemPrompt(chunks, lang);
+    const order = [about, `[2] (${CHAT_SOURCE})\nCHAT FACT`, others, '[1] (cv)\nCRONIX FACT'].map(s => prompt.indexOf(s));
+    assertEquals(order.includes(-1), false);
+    assertEquals(order, order.toSorted((a, b) => a - b));
+    const plain = buildSystemPrompt([chunks[0]], lang);
+    assertEquals(plain.includes(about) || plain.includes(others), false);
+  }
 });
 
 Deno.test('Property 6 — System prompt forbids markdown (widget renders textContent)', () => {
@@ -774,7 +793,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v9:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v10:es:esta disponible'));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {

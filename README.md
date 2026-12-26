@@ -154,6 +154,7 @@ El almacén vectorial contiene seis fuentes lógicas:
 | `profile-overview`         | EN y ES | `scripts/seed-profile.ts`           | `npm run seed:profile`                             |
 | `profile-availability`     | EN y ES | `scripts/seed-availability.ts`      | `npm run seed:availability`                        |
 | `profile-contact`          | EN y ES | `scripts/seed-contact.ts`           | `npm run seed:contact`                             |
+| `profile-chat`             | EN y ES | `scripts/seed-chat.ts`              | `npm run seed:chat`                                |
 
 Para los CVs en Markdown, `scripts/ingest-content.ts` corta secciones largas por
 viñetas completas (`SECTION_MAX_CHARS = 1200`) repitiendo encabezado y
@@ -629,7 +630,7 @@ Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rat
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
 el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
-despliegue actual usa el espacio de caché `chat-answer-v9` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v10` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
@@ -721,7 +722,7 @@ hora (`created_at`), `outcome` y `traffic`.
 - Copie `.env.example` a `.env` en la raíz del proyecto con `SUPABASE_URL`,
   `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY`.
 - `npm run ingest`, `npm run seed:availability`, `npm run seed:contact`,
-  `npm run seed:profile` y `npm run dedupe` cargan `.env` automáticamente si
+  `npm run seed:chat`, `npm run seed:profile` y `npm run dedupe` cargan `.env` automáticamente si
   existe. Las variables ya definidas en el entorno tienen prioridad (si falta el
   archivo, Deno emite un aviso y sigue usando el entorno, como en CI).
 - `dedupe` solo requiere `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`.
@@ -770,7 +771,16 @@ esa fuente sin duplicar y sin afectar a las demás):
      npm run seed:contact
      ```
 
-5. **Métricas de Cronix (`cronix-stats.json`):**
+5. **Cómo funciona este chat (`profile-chat`):**
+   - Edite `CONTENT` (`es` y `en`) en `scripts/seed-chat.ts` cuando cambie el
+     pipeline: cada frase debe ser cierta en el código desplegado.
+   - Despliegue `chat` primero y después ejecute:
+     ```bash
+     npm run seed:chat
+     ```
+   - Limpia de `chat_cache` las respuestas que citaban esta fuente.
+
+6. **Métricas de Cronix (`cronix-stats.json`):**
    - Se actualiza automáticamente cuando Cronix dispara el workflow
      `.github/workflows/update-cronix-stats.yml`.
    - Para actualizar solo Cronix manualmente desde local:
@@ -785,12 +795,13 @@ esa fuente sin duplicar y sin afectar a las demás):
 #### 2. Cómo volver a insertar toda la información completa
 
 Si actualizó todo su perfil y desea refrescar por completo el vector store en
-producción, ejecute los cuatro comandos en orden:
+producción, ejecute los cinco comandos en orden:
 
 ```bash
 npm run ingest
 npm run seed:availability
 npm run seed:contact
+npm run seed:chat
 npm run seed:profile
 ```
 

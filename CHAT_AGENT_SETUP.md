@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v9` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v10` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -91,7 +91,7 @@ in the repository root.
 
 Copy `.env.example` to `.env` at the repository root and fill in
 `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_ANON_KEY`, or provide
-them in the shell environment. All four data scripts load the optional `.env`
+them in the shell environment. All five data scripts load the optional `.env`
 file, and existing environment variables take precedence. `dedupe` requires
 only the URL and service role key.
 
@@ -99,6 +99,7 @@ only the URL and service role key.
 npm run ingest
 npm run seed:availability
 npm run seed:contact
+npm run seed:chat
 npm run seed:profile
 ```
 
