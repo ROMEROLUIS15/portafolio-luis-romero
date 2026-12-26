@@ -186,3 +186,11 @@ jobs:
         run: |
           set -euo pipefail
           deno run --config supabase/functions/deno.json --no-lock --allow-read --allow-net --allow-env scripts/profile-metrics-ingest.ts
+
+      # Last on purpose: everything measured is already published. Without this
+      # the run ends green while tests_total goes stale.
+      - name: Fail when the tests could not be measured
+        if: steps.stats.outputs.profile_metrics_updated != 'true'
+        run: |
+          echo "::error::The Cronix tests could not be measured: tests_total keeps its stored value. The other figures were published. See the warning above."
+          exit 1

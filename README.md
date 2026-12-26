@@ -1015,8 +1015,8 @@ Cronix repo — envía las cifras que midió
 ```
 
 `tests_total` no viaja en el payload. Si la evidencia de CI falla (por ejemplo,
-logs vencidos), el workflow emite un aviso, conserva `tests_total` y
-`profile-metrics.json`, y continúa. Usa el token temporal de la
+logs vencidos), el workflow conserva `tests_total` y
+`profile-metrics.json`, publica las demás cifras y termina en rojo para que se note. Usa el token temporal de la
 ejecución (`github.token`), que solo recibe el paso de evidencia.
 
 **Para configurar en el repo de Cronix** (ver guía completa en [CRONIX_SETUP.md](./CRONIX_SETUP.md)):
