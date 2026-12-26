@@ -97,7 +97,7 @@ takes it from Cronix CI evidence.
 ## Step 4 — Verify the portfolio workflow
 
 The portfolio already has `.github/workflows/update-cronix-stats.yml`.
-It needs the `CRONIX_ACTIONS_READ_TOKEN` secret (fine-grained, Cronix only, `Actions: read`) for the test evidence, and migrations 011–013 applied. It listens for the `cronix-stats-update` dispatch event and validates that the `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets are set. If any is missing, the workflow fails before updating `cronix-stats.json`, without logging secret values. Otherwise it updates the file and runs `scripts/ingest.ts --source=cronix-stats.json` to refresh pgvector and purge cached answers that cited `cronix-stats.json`.
+It reads the test evidence with the run's own `github.token`, which works because Cronix is public, and needs migrations 011–013 applied. It listens for the `cronix-stats-update` dispatch event and validates that the `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets are set. If any is missing, the workflow fails before updating `cronix-stats.json`, without logging secret values. Otherwise it updates the file and runs `scripts/ingest.ts --source=cronix-stats.json` to refresh pgvector and purge cached answers that cited `cronix-stats.json`.
 
 To test manually:
 1. Go to portafolio-luis-romero → Actions → "Update Cronix Stats"

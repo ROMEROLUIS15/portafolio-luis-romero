@@ -59,6 +59,7 @@ function runWorkflow({ secrets = complete, payload = null, inputs = null, stats 
       if (expression.startsWith('secrets.')) return secrets[expression.slice(8)] ?? `sentinel-${expression.slice(8)}`;
       if (expression === 'toJSON(github.event.client_payload)') return JSON.stringify(payload);
       if (expression === 'toJSON(inputs)') return JSON.stringify(inputs);
+      if (expression === 'github.token') return 'sentinel-run-token';
       throw new Error(`Unexpected expression: ${expression}`);
     };
     for (const step of steps.filter(({ shell }) => shell)) {
@@ -205,8 +206,8 @@ test('payload values are never executed by the shell', () => {
   assert.equal(run.stats.appointments_total, stored.appointments_total);
 });
 
-test('the Cronix read token reaches only the evidence step, and runs do not overlap', () => {
-  assert.equal(steps.filter((step) => step.env.some(([, value]) => value === 'secrets.CRONIX_ACTIONS_READ_TOKEN')).length, 1);
-  assert.equal(workflow.split('CRONIX_ACTIONS_READ_TOKEN }}').length, 2);
+test('the run token reaches only the evidence step, and runs do not overlap', () => {
+  assert.equal(steps.filter((step) => step.env.some(([, value]) => value === 'github.token')).length, 1);
+  assert.equal(workflow.split('github.token').length, 2);
   assert.match(workflow, /^concurrency:\n  group: \S+\n  cancel-in-progress: false$/m);
 });

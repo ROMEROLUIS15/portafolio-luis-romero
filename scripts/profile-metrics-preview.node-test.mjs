@@ -67,10 +67,9 @@ function fixture(actionsToken) {
   return { options, calls, run, jobList, headers, job, log };
 }
 
-test('dispatches only on main with read-only permissions and no raw evidence output', () => {
+test('dispatches manually without secrets, with read-only permissions and no raw evidence output', () => {
   const workflow = readFileSync(new URL('../.github/workflows/profile-metrics-preview.yml', import.meta.url), 'utf8');
   assert.match(workflow, /^on:\n  workflow_dispatch:\n\n/m);
-  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /^permissions:\n  contents: read\n\n/m);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /timeout-minutes: (?:8|9|10)\b/);
@@ -80,12 +79,11 @@ test('dispatches only on main with read-only permissions and no raw evidence out
   assert.match(workflow, /metrics:smoke:local >"\$temp\/rag\.json" 2>&1/);
   assert.match(workflow, /node scripts\/profile-metrics-preview\.mjs "\$temp\/rag\.json" profile-metrics\.json \\\n\s+--candidate-output "\$temp\/profile-metrics-candidate\.json"/);
   const [prepare, preview, remaining] = workflow.split(/      - (?:name: Validate evidence without publishing|name: Upload candidate for review)\n/);
-  assert.doesNotMatch(prepare, /secrets\.|CRONIX_ACTIONS_READ_TOKEN/);
-  assert.match(preview, /CRONIX_ACTIONS_READ_TOKEN: \$\{\{ secrets\.CRONIX_ACTIONS_READ_TOKEN \}\}/);
+  assert.doesNotMatch(prepare, /github\.token|CRONIX_ACTIONS_READ_TOKEN/);
+  assert.match(preview, /CRONIX_ACTIONS_READ_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(preview, /\b(?:npm|deno)\b|\$\{?CRONIX_ACTIONS_READ_TOKEN/);
-  assert.doesNotMatch(remaining, /secrets\.|CRONIX_ACTIONS_READ_TOKEN/);
-  assert.equal([...workflow.matchAll(/secrets\./g)].length, 1);
-  assert.doesNotMatch(workflow, /github\.token|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
+  assert.doesNotMatch(remaining, /github\.token|CRONIX_ACTIONS_READ_TOKEN/);
+  assert.doesNotMatch(workflow, /secrets\.|repository:|\bwrite\b|\bdeploy\b|\btee\b|\bcat\b/);
   assert.match(remaining, /^        uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 /m);
   assert.match(remaining, /^          name: profile-metrics-candidate-\$\{\{ github\.run_attempt \}\}$/m);
   assert.match(remaining, /^          path: \$\{\{ steps\.prepare\.outputs\.directory \}\}\/profile-metrics-candidate\.json$/m);
