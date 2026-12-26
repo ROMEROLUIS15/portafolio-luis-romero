@@ -47,6 +47,14 @@ ALLOWED_ORIGINS=https://your-portfolio.vercel.app,https://your-custom-domain.com
 key with a spending limit in OpenRouter. When it is set, the chain is Groq
 `gpt-oss-120b`, OpenRouter, Groq `gpt-oss-20b`. Without it the agent uses only
 Groq.
+Re-ranking is optional and uses the `rerank-3` model: `chat` retrieves 18 chunks and
+hands the model the 6 most relevant. It tries Voyage first (`VOYAGE_API_KEY`, free
+quota of 3 requests and 10K tokens per minute), then OpenRouter
+(`OPENROUTER_API_KEY`, paid per use, about 0.0002 USD per question). The chain has
+1.8 s at most (1 s for Voyage, the rest for OpenRouter); if it fails, 6 in hybrid order are used and the answer is not cached.
+With neither key, `chat` retrieves 6 and does not re-rank. `OPENROUTER_API_KEY`
+enables both the generation fallback and re-ranking.
+
 The hosted runtime injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
 `SUPABASE_SERVICE_ROLE_KEY`. Keep the root `.env` file for local tooling.
 OpenRouter requests skip the Google host (`google-vertex`), which returned answers
@@ -57,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v8` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v9` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the

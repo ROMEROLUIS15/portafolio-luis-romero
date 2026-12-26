@@ -111,7 +111,8 @@ Deno.test('offline Chat handler passes profile metrics evidence to the provider 
         return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents_hybrid`: {
         readsBeforeRetrieval.push(generationRead);
-        const { query_text, query_lang } = await request.json();
+        const { query_text, query_lang, match_count } = await request.json();
+        assert.equal(match_count, 6);
         assert.equal(query_lang, lang);
         assert.equal(query_text, QUESTIONS[lang]);
         const docs = profileMetricsDocuments(fixture, query_lang);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL } from './lib.ts';
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, VOYAGE_RERANK_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -125,8 +125,9 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents_hybrid`: {
         calls.retrieval++;
-        const { query_text, query_lang } = await request.json();
+        const { query_text, query_lang, match_count } = await request.json();
         assert.equal(query_text, activeMessage);
+        assert.equal(match_count, 6, 'No re-ranker key: the pool is not widened');
         retrievalLanguage = query_lang;
         return Response.json(fixture.source ? [{
           id: 1, content: fixture.answer, source: fixture.source, lang: fixture.lang, similarity: 0.99,
@@ -1087,5 +1088,145 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
     console.info = restore.info;
     console.warn = restore.warn;
     console.error = restore.error;
+  }
+});
+
+Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing chain changes no answer', async (t) => {
+  const POOL = Array.from({ length: 8 }, (_, i) =>
+    ({ id: i + 1, content: `pool-chunk-${i}`, source: 'profile-overview', lang: 'en', similarity: 0.99 }));
+  const env: Record<string, string> = {
+    ...ENV_FIXTURE, VOYAGE_API_KEY: 'synthetic-voyage-key', OPENROUTER_API_KEY: 'synthetic-openrouter-key',
+  };
+  const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
+    warn: console.warn };
+  const warnings: string[] = [];
+  const telemetry: Array<Record<string, unknown>> = [];
+  const reranks: string[] = [];
+  const unexpected: string[] = [];
+  const matchCounts: number[] = [];
+  let handler: Handler | undefined;
+  let logged = Promise.withResolvers<Record<string, unknown>>();
+  let pool = POOL;
+  let cached: Answer | undefined;
+  let prompt = '';
+  let cacheWrites = 0;
+  let voyage: () => Response;
+  let openrouter: () => Response;
+  // Best first: 7, 6, ... 0.
+  const reversed = POOL.map((_, index) => ({ index, relevance_score: index / 10 }));
+
+  Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+  Deno.env.get = (name: string) => env[name];
+  console.info = (line?: unknown) => { telemetry.push(JSON.parse(String(line))); };
+  console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.url === VOYAGE_RERANK_URL) { reranks.push('voyage'); return voyage(); }
+    if (request.url === RERANK_URL) { reranks.push('openrouter'); return openrouter(); }
+    if (request.url === GROQ_URL) {
+      prompt = (await request.json()).messages[0].content;
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        status: 'answered', answer: 'A fixture answer.', sourceIds: ['chunk-1'],
+      }) } }] });
+    }
+    if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
+    if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
+    if (path.endsWith('/match_documents_hybrid')) {
+      matchCounts.push((await request.json()).match_count);
+      return Response.json(pool);
+    }
+    if (path.endsWith('/chat_cache')) {
+      if (request.method === 'GET') return Response.json(cached ? [cached] : []);
+      cacheWrites++;
+      return new Response(null, { status: 201 });
+    }
+    if (path.endsWith('/chat_logs')) {
+      logged.resolve(await request.json());
+      return new Response(null, { status: 201 });
+    }
+    unexpected.push(path);
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  async function ask() {
+    logged = Promise.withResolvers();
+    reranks.length = warnings.length = telemetry.length = 0;
+    prompt = '';
+    cacheWrites = 0;
+    const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': crypto.randomUUID() },
+      body: JSON.stringify({ message: 'What is the profile?', lang: 'en' }),
+    }));
+    const body = await response.json();
+    const timer = setTimeout(() => logged.reject(new Error('Missing chat audit write')), 1000);
+    try {
+      return { status: response.status, body, row: await logged.promise };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const inPrompt = () => prompt.match(/pool-chunk-\d/g)?.map(found => Number(found.at(-1)));
+
+  try {
+    await import('./index.ts?rerank');
+
+    await t.step('the re-ranked order reaches the model prompt', async () => {
+      voyage = () => Response.json({ data: reversed, usage: { total_tokens: 10 } });
+      const result = await ask();
+      assert.equal(result.status, 200);
+      assert.equal(matchCounts.at(-1), 18);
+      assert.deepEqual(reranks, ['voyage']);
+      assert.deepEqual(inPrompt(), [7, 6, 5, 4, 3, 2]);
+      assert.equal(result.row.chunks_retrieved, 6);
+      assert.equal(cacheWrites, 1);
+      assert.deepEqual(warnings, []);
+    });
+
+    await t.step('a Voyage 429 is answered by OpenRouter without a warning', async () => {
+      voyage = () => new Response('synthetic-private-body', { status: 429 });
+      openrouter = () => Response.json({ results: reversed, usage: { total_tokens: 10, cost: 0.0002 } });
+      assert.equal((await ask()).status, 200);
+      assert.deepEqual(reranks, ['voyage', 'openrouter']);
+      assert.deepEqual(inPrompt(), [7, 6, 5, 4, 3, 2]);
+      assert.deepEqual(warnings, []);
+    });
+
+    await t.step('when every re-ranker fails, the answer is 200 from the retrieval order', async () => {
+      openrouter = () => new Response('synthetic-private-body', { status: 500 });
+      const result = await ask();
+      assert.deepEqual([result.status, result.body.answer], [200, 'A fixture answer.']);
+      assert.deepEqual(inPrompt(), [0, 1, 2, 3, 4, 5]);
+      assert.equal(result.row.chunks_retrieved, 6);
+      assert.equal(cacheWrites, 0, 'A weaker answer must not be served for days');
+      assert.deepEqual(warnings, ['[chat] rerank failed: http_error 429', '[chat] rerank failed: http_error 500']);
+    });
+
+    await t.step('below the threshold no re-ranker is called', async () => {
+      pool = POOL.map(row => ({ ...row, similarity: 0.5 }));
+      const result = await ask();
+      assert.equal(result.body.answer, FALLBACK.en);
+      assert.equal(result.row.chunks_retrieved, 0);
+      assert.equal(telemetry.find(event => event.event === 'chat_response')?.retrievedCount, 6);
+      assert.deepEqual(reranks, []);
+      pool = POOL;
+    });
+
+    await t.step('a cache hit calls no re-ranker', async () => {
+      cached = { answer: 'Cached.', sources: ['profile-overview'] };
+      const result = await ask();
+      assert.deepEqual(result.body, cached);
+      assert.equal(result.row.outcome, 'cache_hit');
+      assert.deepEqual(reranks, []);
+    });
+    assert.deepEqual(unexpected, []);
+  } finally {
+    Deno.serve = restore.serve;
+    Deno.env.get = restore.getEnv;
+    globalThis.fetch = restore.fetch;
+    console.info = restore.info;
+    console.warn = restore.warn;
   }
 });

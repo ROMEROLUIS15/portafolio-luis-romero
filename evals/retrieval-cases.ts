@@ -103,3 +103,66 @@ export const CASES: RetrievalCase[] = [
     ['¿Participaste en algún hackathon?', /Hackathon Frontier/],
     ['Have you taken part in a hackathon?', /BOG26 Hackathon/]),
 ];
+
+// ─── Multi-fact questions ─────────────────────────────────────────────────────
+
+/** Complete at 6 when every `needs` matches some chunk among the first 6. Labelled as `expected` is. */
+export interface CompleteCase {
+  name:  string;
+  lang:  'es' | 'en';
+  ask:   string;
+  needs: RegExp[];
+}
+
+type FactsSide = [ask: string, needs: RegExp[]];
+
+function facts(name: string, es: FactsSide, en: FactsSide): CompleteCase[] {
+  return [
+    { name, lang: 'es', ask: es[0], needs: es[1] },
+    { name, lang: 'en', ask: en[0], needs: en[1] },
+  ];
+}
+
+export const COMPLETE_CASES: CompleteCase[] = [
+  ...facts('langgraph',
+    ['¿Qué experiencia tiene Luis con LangGraph?',
+      [/agente LangGraph con estado/, /FastAPI \+ LangGraph/, /LangGraph \+ RAG/]],
+    ["What is Luis's experience with LangGraph?",
+      [/stateful LangGraph agent/i, /FastAPI \+ LangGraph/, /LangGraph \+ RAG/]]),
+  ...facts('stack',
+    ['¿Cuál es tu stack tecnológico?',
+      [/Orquestación Multi-Agente, LangGraph/, /TypeScript, Node\.js, NestJS, Python/, /\*\*Backend y Datos:\*\*/]],
+    ['What is your tech stack?',
+      [/Multi-Agent Orchestration, LangGraph/, /TypeScript, Node\.js, NestJS, Python/, /\*\*Backend (and|&) Data:\*\*/]]),
+  ...facts('rag',
+    ['¿Qué experiencia tiene con RAG?', [/embeddings Gemini de 768/, /RAG persistido en pgvector/]],
+    ['What RAG experience does he have?', [/768-dimension/i, /RAG persisted on pgvector/i]]),
+  ...facts('clients',
+    ['¿Qué proyectos hizo para clientes?',
+      [/### Motosmax|Motosmax Cordialidad/, /### CMMS Hidrobombas|Hidrobombas/]],
+    ['What projects has he built for clients?',
+      [/### Motosmax|Motosmax Cordialidad/, /### CMMS Hidrobombas|Hidrobombas/]]),
+  ...facts('evals',
+    ['¿Cómo evalúa la calidad de sus agentes de IA?',
+      [/DeepEval y golden/, /dataset golden/, /evals contra la decisión/]],
+    ['How does he evaluate the quality of his AI agents?', [/DeepEval/, /golden dataset/i, /evals against/i]]),
+  ...facts('hallucination',
+    ['¿Cómo evita que la IA invente datos?',
+      [/6 capas de control/, /modelo fuera del flujo de decisión/, /dos modelos deben coincidir/]],
+    ['How does he prevent AI hallucinations?',
+      [/6 (control )?layers|six layers/i, /model out of the decision/i, /two models must agree/i]]),
+  ...facts('security',
+    ['¿Qué problemas de seguridad encontró y resolvió?',
+      [/13 funciones de base de datos/, /escalada de privilegios/]],
+    ['What security problems has he found and fixed?', [/13 database functions/, /privilege escalation/i]]),
+  ...facts('load',
+    ['¿Hizo pruebas de carga?', [/200 usuarios simultáneos/, /398\.000/]],
+    ['Has he done load testing?', [/200 (concurrent|simultaneous) users/i, /398[,.]000|398k/i]]),
+  ...facts('python',
+    ['¿Qué construyó con Python?', [/Python 3\.12, FastAPI, Deepgram/, /Python \(FastAPI \+ LangGraph/]],
+    ['What has he built with Python?',
+      [/Python 3\.12, FastAPI, Deepgram/, /Python (microservice )?\(FastAPI \+ LangGraph/]]),
+  ...facts('voice',
+    ['¿Qué agentes de voz construyó?', [/Pipecat 1\.14/, /agentes de WhatsApp y voz/]],
+    ['What voice agents has he built?', [/Pipecat 1\.14/, /WhatsApp and voice agents/i]]),
+];

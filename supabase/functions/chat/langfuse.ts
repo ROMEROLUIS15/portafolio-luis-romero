@@ -3,7 +3,7 @@
 // TraceInput has no field for the question, the answer, the session token or
 // the message hash, and the builder reads only the fields it names.
 
-import type { Lang, LlmAttempt } from './lib.ts';
+import { type Lang, type LlmAttempt, type RerankAttempt, rerankWarnings } from './lib.ts';
 
 const LANGFUSE_TIMEOUT_MS = 3000;
 
@@ -24,6 +24,8 @@ export interface TraceTiming {
   cacheLookup?: Phase;
   embedding?: Phase;
   retrieval?: Phase;
+  /** Provider attempts run one after another from `startMs`. */
+  rerank?: { startMs: number; attempts: RerankAttempt[] };
   /** Model attempts run one after another from here. */
   generationStartMs?: number;
 }
@@ -120,6 +122,27 @@ export function buildTracePayload(input: TraceInput) {
     ['embedding', timing.embedding], ['retrieval', timing.retrieval],
   ] as const) {
     if (phase) spans.push(span(name, phase.startMs, phase.startMs + phase.durationMs));
+  }
+
+  const rerankAttempts = timing.rerank?.attempts ?? [];
+  const warnings = new Set(rerankWarnings(rerankAttempts));
+  let rerankStart = timing.rerank?.startMs ?? timing.startMs;
+  for (const attempt of rerankAttempts) {
+    const end = rerankStart + attempt.latencyMs;
+    const warned = warnings.has(attempt);
+    spans.push(span('rerank', rerankStart, end, {
+      // A generation, so that Langfuse counts the model and its cost.
+      'langfuse.observation.type': 'generation',
+      'langfuse.observation.level': warned ? 'WARNING' : undefined,
+      'langfuse.observation.status_message': warned ? attempt.outcome : undefined,
+      'langfuse.observation.model.name': attempt.model,
+      'langfuse.observation.cost_details': attempt.costUsd === undefined
+        ? undefined : JSON.stringify({ total: attempt.costUsd }),
+      'langfuse.observation.metadata.provider': attempt.provider,
+      'langfuse.observation.metadata.outcome': attempt.outcome,
+      'langfuse.observation.metadata.http_status': attempt.httpStatus,
+    }));
+    rerankStart = end;
   }
 
   let attemptStart = timing.generationStartMs ?? timing.startMs;

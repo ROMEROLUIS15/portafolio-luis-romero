@@ -103,3 +103,38 @@ Deno.test('langfuse export: one POST with Basic auth; a failure leaves one line 
     console.warn = warn;
   }
 });
+
+Deno.test('langfuse payload: one rerank span per attempt, sequential, with outcome, status, model and cost', () => {
+  const rerank = { startMs: 1_700_000_000_010, attempts: [
+    { provider: 'voyage', model: 'rerank-3', outcome: 'http_error', httpStatus: 429, latencyMs: 100 },
+    { provider: 'openrouter', model: 'mongodb/rerank-3', outcome: 'reranked', httpStatus: 200, latencyMs: 300,
+      costUsd: 0.0002, totalTokens: 4200, text: 'synthetic-private-chunk' },
+  ] } as unknown as TraceInput['timing']['rerank'];
+  const payload = buildTracePayload({ ...INPUT, timing: { startMs: INPUT.timing.startMs, rerank } });
+  const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+  assert.deepEqual(spans.map(span => span.name), ['chat', 'rerank', 'rerank']);
+  const read = (span: typeof spans[number]) => Object.fromEntries(
+    span.attributes.map(({ key, value }) => [key.replace('langfuse.observation.', ''), value.stringValue]));
+  const [voyage, openrouter] = spans.slice(1).map(read);
+  assert.deepEqual([voyage.level, voyage.status_message, voyage['model.name'], voyage['metadata.outcome'],
+    voyage['metadata.http_status'], voyage['metadata.provider']],
+    [undefined, undefined, 'rerank-3', 'http_error', '429', 'voyage']);
+  assert.deepEqual([openrouter.level, openrouter['model.name'], openrouter['metadata.outcome'],
+    openrouter.cost_details], [undefined, 'mongodb/rerank-3', 'reranked', '{"total":0.0002}']);
+  assert.deepEqual([spans[1].endTimeUnixNano, spans[2].startTimeUnixNano, spans[2].endTimeUnixNano],
+    ['1700000000110000000', '1700000000110000000', '1700000000410000000']);
+  assert.equal(JSON.stringify(payload).includes('synthetic-private'), false);
+});
+
+Deno.test('langfuse payload: a failed rerank is a WARNING with its outcome; no span without one', () => {
+  const rerank = { startMs: INPUT.timing.startMs, attempts: [
+    { provider: 'voyage', model: 'rerank-3', outcome: 'http_error' as const, httpStatus: 429, latencyMs: 5 },
+    { provider: 'openrouter', model: 'mongodb/rerank-3', outcome: 'timeout' as const, latencyMs: 9 },
+  ] };
+  const spans = spansOf({ ...INPUT, timing: { startMs: INPUT.timing.startMs, rerank } });
+  const warnings = spans.slice(1).map(span => Object.fromEntries(
+    span.attributes.map(({ key, value }) => [key, value.stringValue])));
+  assert.deepEqual(warnings.map(a => [a['langfuse.observation.level'], a['langfuse.observation.status_message']]),
+    [['WARNING', 'http_error'], ['WARNING', 'timeout']]);
+  assert.equal(spansOf(INPUT).some(span => span.name === 'rerank'), false);
+});
