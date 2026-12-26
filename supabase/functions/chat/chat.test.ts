@@ -68,6 +68,7 @@ import {
   VOYAGE_RERANK_MODEL,
   VOYAGE_RERANK_URL,
   buildRerankers,
+  InvalidLlmResponseError,
   rerankChunks,
   rerankWarnings,
 } from './lib.ts';
@@ -1257,6 +1258,25 @@ Deno.test('contact — a hiring question always ends with the email and the What
   assertEquals(await reply('en', 'He built Cronix.'), 'He built Cronix.');
   assertEquals(await reply('en', 'He built Cronix', true),
     'He built Cronix. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.');
+});
+
+Deno.test('structured answer — a repeated empty sourceIds does not drop the citations, which stay validated', async () => {
+  const reply = (tail: string) => generateStructuredChatAnswer('q', [chunk(0.9)], 'en', {
+    providers: buildProviders({ openrouter: 'synthetic' }),
+    fetchImpl: () => Promise.resolve(Response.json({ choices: [{ message: {
+      content: `{"status":"answered","needsContact":false,"answer":"He built Cronix.",${tail}}`,
+    } }] })),
+  });
+  assertEquals((await reply('"sourceIds":["chunk-1"],"sourceIds":[]')).citedCount, 1);
+  for (const tail of ['"sourceIds":[]', '"sourceIds":["chunk-9"],"sourceIds":[]', '"sourceIds":[],"sourceIds":[]']) {
+    await assertRejects(() => reply(tail), InvalidLlmResponseError);
+  }
+  await assertRejects(() => generateStructuredChatAnswer('q', [chunk(0.9)], 'en', {
+    providers: buildProviders({ openrouter: 'synthetic' }),
+    fetchImpl: () => Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+      status: 'answered', needsContact: false, answer: 'See "sourceIds": ["chunk-1"]', sourceIds: [],
+    }) } }] })),
+  }), InvalidLlmResponseError);
 });
 
 // ─── Re-ranking ───────────────────────────────────────────────────────────────
