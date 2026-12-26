@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "publishedAt": "2026-12-25T13:48:05.886Z",
+  "publishedAt": "2026-12-26T14:44:48.262Z",
   "metrics": [
     {
       "key": "cronix.tests_passed",
@@ -19,9 +19,9 @@
       "environment": "local-offline",
       "unit": "cases",
       "sample": "portfolio-local-rag-smoke-suite",
-      "measuredAt": "2026-12-25T13:48:04.228Z",
-      "revision": "82d8d27250d9f664bcb8058345fe9f7757de2d28",
-      "evidenceId": "8a017edfe521fe5462ca0cd6017a56c02c9e2b5b26cb33b71a449827d90b9008",
+      "measuredAt": "2026-12-26T14:44:46.591Z",
+      "revision": "51e6c44dc0984be909e728693bb86070e8b95f4f",
+      "evidenceId": "37c1a56f555717f39b37529e93ad6fde2de0be57df63c1e1aa2de7d492eff7f8",
       "status": "verified"
     }
   ]
