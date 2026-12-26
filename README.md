@@ -464,17 +464,16 @@ aún se debe verificar el estado alojado y su respaldo antes de publicar.
 
 ### Simulación manual de métricas en GitHub Actions
 
-`Profile Metrics Preview` solo ejecuta la validación si se inicia manualmente
-desde `main`. Usa el smoke RAG local sin acceso a la red durante la prueba y
+`Profile Metrics Preview` solo ejecuta la validación si se inicia manualmente,
+desde cualquier rama. Usa el smoke RAG local sin acceso a la red durante la prueba y
 consulta la última ejecución pública exitosa de
 `test.yml` por un push a `main` de Cronix. Valida el job unitario del intento
 exacto y contrasta ambas mediciones con `profile-metrics.json`.
 
-La consulta es anónima si no se configura el secreto opcional
-`CRONIX_ACTIONS_READ_TOKEN`. Si se configura, debe ser un token de acceso
-personal de granularidad fina, limitado al repositorio de Cronix con
-`Actions: read`. Solo el paso de validación recibe el token y lo envía
-exclusivamente a la API de Actions de Cronix, nunca al destino de descarga.
+La consulta usa el token temporal que GitHub crea para cada ejecución
+(`github.token`): alcanza porque Cronix es público y no hay nada que renovar.
+Solo el paso de validación recibe el token y lo envía exclusivamente a la API
+de Actions de Cronix, nunca al destino de descarga.
 
 La simulación informa cuántas observaciones y documentos se validaron.
 Si termina correctamente, en **Actions → Profile Metrics Preview → ejecución**
@@ -1017,8 +1016,8 @@ Cronix repo — envía las cifras que midió
 
 `tests_total` no viaja en el payload. Si la evidencia de CI falla (por ejemplo,
 logs vencidos), el workflow emite un aviso, conserva `tests_total` y
-`profile-metrics.json`, y continúa. Usa el secreto `CRONIX_ACTIONS_READ_TOKEN`
-(Actions: read sobre Cronix), que solo recibe el paso de evidencia.
+`profile-metrics.json`, y continúa. Usa el token temporal de la
+ejecución (`github.token`), que solo recibe el paso de evidencia.
 
 **Para configurar en el repo de Cronix** (ver guía completa en [CRONIX_SETUP.md](./CRONIX_SETUP.md)):
 

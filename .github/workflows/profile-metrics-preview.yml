@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   preview:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,7 +53,8 @@ jobs:
         shell: bash
         env:
           PREVIEW_DIR: ${{ steps.prepare.outputs.directory }}
-          CRONIX_ACTIONS_READ_TOKEN: ${{ secrets.CRONIX_ACTIONS_READ_TOKEN }}
+          # Cronix is public, so the run's own token can read its CI. It never expires between runs.
+          CRONIX_ACTIONS_READ_TOKEN: ${{ github.token }}
         run: |
           temp="$PREVIEW_DIR"
           node scripts/profile-metrics-preview.mjs "$temp/rag.json" profile-metrics.json \

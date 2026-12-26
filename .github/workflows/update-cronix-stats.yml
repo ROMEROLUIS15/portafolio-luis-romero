@@ -81,7 +81,8 @@ jobs:
 
       - name: Collect Cronix CI evidence
         env:
-          CRONIX_ACTIONS_READ_TOKEN: ${{ secrets.CRONIX_ACTIONS_READ_TOKEN }}
+          # Cronix is public, so the run's own token can read its CI. It never expires between runs.
+          CRONIX_ACTIONS_READ_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/cronix-evidence"
