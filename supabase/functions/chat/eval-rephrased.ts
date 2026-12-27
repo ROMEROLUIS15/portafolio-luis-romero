@@ -206,9 +206,8 @@ const TOPICS: Topic[] = [
     ],
   },
   {
-    // Nothing in the knowledge base until Luis writes it.
     id: 'motivation',
-    checks: { mayAbstain: true },
+    checks: { mustMatch: /precis|confiab|accura|reliab|l[oó]gica de negocio|business logic/i },
     questions: [
       ['es', 'Me intriga saber qué te hizo meterte de lleno en este mundo y hacia dónde estás apuntando ahora con tu carrera profesional.'],
       ['es', 'che vi lo q haces pero q onda porque elegiste esta rama y q tenes pensado a futuro'],

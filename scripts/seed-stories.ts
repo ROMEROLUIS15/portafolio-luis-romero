@@ -93,6 +93,13 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'Tendía a hacer cambios demasiado grandes: en Cronix integró pull requests de más de 38.000 líneas, muy difíciles ' +
     'de revisar. Hoy divide el trabajo en entregas pequeñas, cada una con sus pruebas. También sigue mejorando su ' +
     'inglés hablado: lee y escribe textos técnicos con soltura, y practica la conversación.',
+    // Approved by Luis on 2026-12-27
+    'Motivación profesional de Luis: por qué eligió la ingeniería de IA y hacia dónde orienta su carrera. ' +
+    'A Luis le interesa el problema que aparece después de conectar un modelo de IA: lograr que sea preciso y confiable ' +
+    'cuando trabaja con datos reales. Su enfoque es el de un ingeniero de backend: entender a fondo la lógica de negocio ' +
+    'y construir la arquitectura interna que sostiene el producto. Disfruta hacerse cargo de un producto completo, desde ' +
+    'el problema del cliente hasta su puesta en producción. Orienta su carrera hacia AI Engineer y Forward Deployed ' +
+    'Engineer, roles que unen ingeniería, criterio de negocio y trabajo directo con el cliente.',
   ],
   en: [
     '### Voice Call Agent - The hardest problem Luis has solved\n' +
@@ -154,6 +161,12 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'He used to make changes that were too large: in Cronix he merged pull requests of more than 38,000 lines, very hard ' +
     'to review. Today he splits the work into small deliveries, each with its tests. He also keeps improving his spoken ' +
     'English: he reads and writes technical texts with ease, and practices conversation.',
+    'Luis\'s professional motivation: why he chose AI engineering and where he is taking his career. ' +
+    'Luis is drawn to the problem that begins after an AI model is connected: making it accurate and reliable when it ' +
+    'works with real data. He approaches it as a backend engineer, understanding the business logic in depth and ' +
+    'building the internal architecture that supports the product. He enjoys owning a complete product, from the ' +
+    'client\'s problem to production. He is steering his career toward AI Engineer and Forward Deployed Engineer roles, ' +
+    'which combine engineering, business judgment and direct work with clients.',
   ],
 };
 
