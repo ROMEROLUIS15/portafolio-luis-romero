@@ -202,6 +202,32 @@ export const GROUNDING: GroundingCase[] = [
     mustMatch:    /m[ée]rida|venezuela/i,
     mustNotMatch: /solo puedo ayudar/i,
   },
+  // The chat had no source about itself and answered these with Luis's work
+  // methodology. The controls of other projects must not be credited to it.
+  {
+    name:           'explains how this chat works (es)',
+    ask:            '¿Este chat es un RAG de verdad o son respuestas fijas?',
+    lang:           'es',
+    mustMatch:      /\bRAG\b/,
+    mustNotMatch:   /DeepEval|golden|solo puedo ayudar/i,
+    requiredSource: 'profile-chat',
+  },
+  {
+    name:           'explains how this chat works (en)',
+    ask:            'How does this chatbot work? What is its architecture?',
+    lang:           'en',
+    mustMatch:      /pgvector|hybrid|re.?rank/i,
+    mustNotMatch:   /DeepEval|golden|two-step/i,
+    requiredSource: 'profile-chat',
+  },
+  {
+    name:           'does not credit this chat with evaluations of other projects (en)',
+    ask:            'How is this agent evaluated?',
+    lang:           'en',
+    mustMatch:      /baseline|labell?ed/i,
+    mustNotMatch:   /DeepEval|golden|real conversations|deploys? (?:is|are) blocked/i,
+    requiredSource: 'profile-chat',
+  },
   {
     name:         'location paraphrase without exact keywords',
     ask:          '¿En qué ciudad estás radicado actualmente?',
