@@ -216,6 +216,15 @@ Deno.test('Property 6 — System prompt always restricts the agent to Luis Romer
   );
 });
 
+Deno.test('system prompt — a question about how Luis would work is answered from what he did, naming where', () => {
+  const es = buildSystemPrompt([chunk(0.9)], 'es');
+  assertMatch(es, /qué haría Luis.*lo que ya hizo.*nombrando el proyecto o la empresa.*lo que haría lo dices como propuesta/);
+  assertMatch(es, /nunca atribuyas a uno lo que abajo pertenece a otro/);
+  const en = buildSystemPrompt([chunk(0.9)], 'en');
+  assertMatch(en, /what Luis would do.*what he already did.*naming the project or company.*what he would do as a proposal/);
+  assertMatch(en, /never credit one with what belongs to another below/);
+});
+
 Deno.test('system prompt — facts about this chat go apart from other projects and keep their citation number', () => {
   const chunks = [
     chunk(0.9, { content: 'CRONIX FACT', source: 'cv' }),
@@ -798,7 +807,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v10:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v11:es:esta disponible'));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {

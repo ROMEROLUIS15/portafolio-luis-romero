@@ -249,6 +249,33 @@ export const GROUNDING: GroundingCase[] = [
     mustMatch:    /\b9\b|nueve/i,
     mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
   },
+  // What recruiters ask: not a fact about one project but how he would solve
+  // something. The answer has to start from work he did and say where. The first
+  // two abstained until the prompt said that these questions can be answered.
+  {
+    name:      'recruiter: a slow API in production (es)',
+    ask:       'Tenemos una API lenta en producción, ¿cómo la abordaría?',
+    lang:      'es',
+    mustMatch: /cronix|hidrobombas|complexity|ibime|motosmax|search api/i,
+  },
+  {
+    name:      'recruiter: an agent for an existing CRM (en)',
+    ask:       'How would he integrate an AI agent into our existing CRM?',
+    lang:      'en',
+    mustMatch: /cronix|hidrobombas|complexity|ibime|motosmax|motorcycle/i,
+  },
+  {
+    name:      'recruiter: a chatbot that gives false information (es)',
+    ask:       'Nuestro chatbot le da información falsa a los clientes, ¿qué haría Luis?',
+    lang:      'es',
+    mustMatch: /cronix|hidrobombas|complexity|ibime|motosmax/i,
+  },
+  {
+    name:      'recruiter: a client that still works on paper (es)',
+    ask:       'Un cliente todavía trabaja con planillas en papel, ¿qué solución le propondría?',
+    lang:      'es',
+    mustMatch: /hidrobombas/i,
+  },
   // Follow-ups: the question only means something with the turn before it.
   {
     name:       'follow-up: duration of the project just mentioned (es)',
