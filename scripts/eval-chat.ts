@@ -9,6 +9,7 @@
 import { parseArgs } from 'node:util';
 import { BUSY_MESSAGE } from '../supabase/functions/chat/lib.ts';
 import { AVAILABILITY, type EvalCase, GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
+import { REPHRASED } from '../supabase/functions/chat/eval-rephrased.ts';
 
 const ALL_CASES: EvalCase[] = [...GROUNDING, ...AVAILABILITY];
 
@@ -320,8 +321,9 @@ function readOptions(argv: string[]) {
     options: {
       cases:           { type: 'string' },
       all:             { type: 'boolean', default: false },
-      repeats:         { type: 'string', default: '3' },
-      burst:           { type: 'string', default: String(MAX_BURST) },
+      rephrased:       { type: 'boolean', default: false },
+      repeats:         { type: 'string' },
+      burst:           { type: 'string' },
       out:             { type: 'string', default: 'evals/reports' },
       baseline:        { type: 'string', default: 'evals/baseline.json' },
       'save-baseline': { type: 'boolean', default: false },
@@ -330,6 +332,9 @@ function readOptions(argv: string[]) {
       'cooldown-ms':   { type: 'string', default: String(COOLDOWN_MS) },
     },
   });
+  // Many wordings once each say more than a few repeated, and need no burst.
+  values.repeats ??= values.rephrased ? '1' : '3';
+  values.burst ??= values.rephrased ? '0' : String(MAX_BURST);
   const integer = (name: 'repeats' | 'burst' | 'pace-ms' | 'cooldown-ms', min: number, max: number) => {
     const value = Number(values[name]);
     if (!Number.isInteger(value) || value < min || value > max) {
@@ -338,8 +343,8 @@ function readOptions(argv: string[]) {
     return value;
   };
   const pattern = values.cases === undefined ? undefined : new RegExp(values.cases, 'i');
-  const cases = ALL_CASES.filter((c) =>
-    pattern ? pattern.test(c.name) : values.all || RECRUITER_CASES.includes(c.name)
+  const cases = (values.rephrased ? REPHRASED : ALL_CASES).filter((c) =>
+    pattern ? pattern.test(c.name) : values.rephrased || values.all || RECRUITER_CASES.includes(c.name)
   );
   if (!cases.length) throw new Error(`No case name matches ${values.cases}`);
   return {

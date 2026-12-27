@@ -8,6 +8,7 @@ import {
 } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { BUSY_MESSAGE, FALLBACK } from '../supabase/functions/chat/lib.ts';
 import { AVAILABILITY, GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
+import { REPHRASED } from '../supabase/functions/chat/eval-rephrased.ts';
 import { createPacer, type Deps, fisherOneSided, gradeAnswer, type Report, run } from './eval-chat.ts';
 
 const [availabilityEs] = AVAILABILITY;
@@ -270,4 +271,38 @@ Deno.test('follow-up cases — the checks match the answers they are meant for',
   assertEquals(verdict('was it secure?', 'Yes, Motosmax uses authentication.'), 'pass');
   assertEquals(verdict('¿Dónde vive Luis?', 'Luis vive en Mérida.'), 'pass');
   assertEquals(verdict('¿Dónde vive Luis?', 'Cronix se hizo en Mérida.'), 'fail');
+});
+
+Deno.test('rephrased cases — 80 of them, 4 per topic, with unique names', () => {
+  const topics = new Map<string, number>();
+  for (const { name, lang } of REPHRASED) {
+    const [, topic, spoken] = name.match(/^rephrased: (\w+) [1-4] \((es|en)\)$/)!;
+    assertEquals(spoken, lang);
+    topics.set(topic, (topics.get(topic) ?? 0) + 1);
+  }
+  assertEquals(REPHRASED.length, 80);
+  assertEquals(new Set(REPHRASED.map((c) => c.name)).size, 80);
+  assertEquals([...topics.values()], Array(20).fill(4));
+});
+
+Deno.test('run — --rephrased asks only the rephrased cases, once each and with no burst', async () => {
+  const h = harness();
+  assertEquals(await run(['--rephrased'], h.deps), 2);
+  assertEquals(h.calls.length, 0);
+  assertEquals(await run(['--rephrased', '--allow-many'], h.deps), 0);
+  assertEquals(h.calls.map((c) => c.body.message), REPHRASED.map((c) => c.ask));
+  assertEquals([h.report().repeats, h.report().burst], [1, null]);
+});
+
+Deno.test('run — --cases filters inside the rephrased cases, and repeats and burst can still be given', async () => {
+  const h = harness();
+  assertEquals(await run(['--rephrased', '--cases', 'hardest', '--repeats', '2', '--burst', '1'], h.deps), 0);
+  assertEquals(h.calls.length, 9);
+  assertEquals(h.report().cases.map((c) => c.name.startsWith('rephrased: hardest')), [true, true, true, true]);
+});
+
+Deno.test('run — without --rephrased no rephrased case is asked, not even with --all', async () => {
+  const h = harness();
+  await run(['--all', '--allow-many', '--repeats', '1', '--burst', '0'], h.deps);
+  assert(h.report().cases.every((c) => !c.name.startsWith('rephrased:')));
 });

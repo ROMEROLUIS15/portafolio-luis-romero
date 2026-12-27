@@ -24,6 +24,7 @@ Se pasan después de `--`, por ejemplo
 |---|---|---|
 | `--cases <patrón>` | Casos cuyo nombre coincide (expresión regular) | los de reclutador |
 | `--all` | Todos los casos | no |
+| `--rephrased` | Las preguntas reformuladas en lugar de la lista normal | no |
 | `--repeats <n>` | Repeticiones por caso (1 a 50) | 3 |
 | `--burst <n>` | Preguntas simultáneas (0 a 9) | 9 |
 | `--out <carpeta>` | Destino de los reportes | `evals/reports` |
@@ -34,6 +35,22 @@ Se pasan después de `--`, por ejemplo
 
 El plan gratuito de Groq admite 100 solicitudes diarias por modelo y OpenRouter es
 pago; por eso el comando informa la cantidad antes de empezar.
+
+## Preguntas reformuladas
+
+```bash
+npm run eval:chat -- --rephrased --allow-many
+```
+
+Hace 20 preguntas de reclutador con 4 redacciones cada una (80 casos, en
+`supabase/functions/chat/eval-rephrased.ts`): la redacción no debe cambiar la
+respuesta. Con `--rephrased`, `--repeats` vale 1 y `--burst` 0 salvo que se indiquen,
+y `--cases` filtra dentro de estos casos. Son más de 60 solicitudes, por eso pide
+`--allow-many`; tarda unos 9 minutos al ritmo del límite de 10 por minuto.
+
+Los patrones no ven un dato inventado con otras palabras: después de cambiar el
+prompt o el contenido, lea las respuestas en el reporte (el JSON tiene todas; el
+Markdown, solo las que no pasaron).
 
 ## Cómo leer el reporte
 

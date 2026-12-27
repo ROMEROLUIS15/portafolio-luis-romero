@@ -23,6 +23,7 @@
     "seed:availability": "deno run --env-file=.env --allow-net --allow-env scripts/seed-availability.ts",
     "seed:contact": "deno run --env-file=.env --allow-net --allow-env scripts/seed-contact.ts",
     "seed:chat": "deno run --env-file=.env --allow-net --allow-env scripts/seed-chat.ts",
+    "seed:stories": "deno run --env-file=.env --allow-net --allow-env scripts/seed-stories.ts",
     "seed:profile": "deno run --env-file=.env --allow-net --allow-env scripts/seed-profile.ts",
     "dedupe": "deno run --env-file=.env --allow-net --allow-env scripts/dedupe-documents.ts",
     "deploy:chat": "supabase functions deploy chat --remote=dsrxcqjivhvhvpqumcvb --no-verify-jwt --use-api",

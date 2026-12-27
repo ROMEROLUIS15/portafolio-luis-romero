@@ -88,6 +88,7 @@
         'profile-availability':    'Availability',
         'profile-contact':         'Contact',
         'profile-chat':            'About this chat',
+        'profile-stories':         'Cases and decisions',
       },
     },
     es: {
@@ -122,6 +123,7 @@
         'profile-availability':    'Disponibilidad',
         'profile-contact':         'Contacto',
         'profile-chat':            'Sobre este chat',
+        'profile-stories':         'Casos y decisiones',
       },
     },
   });

@@ -10,6 +10,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
+import { CONTENT as STORIES } from './seed-stories.ts';
+import { MAX_CHUNK_CHARS } from '../supabase/functions/chat/lib.ts';
 import { GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
 
 Deno.test('chunkMarkdown — preserves bullet boundaries and metadata lines without mid-sentence cuts', () => {
@@ -317,4 +319,12 @@ Deno.test('clearCachedAnswers — filters the jsonb sources with JSON and report
 
   const failing = clientAnswering(() => Response.json({ message: 'invalid input syntax for type json' }, { status: 400 }));
   assertEquals(await clearCachedAnswers(failing, 'cv.md'), 'invalid input syntax for type json');
+});
+
+Deno.test('seed stories — both languages have the same chunks, headed alike and within the size limit', () => {
+  const headed = (chunks: string[]) => chunks.map((c) => c.startsWith('### '));
+  assertEquals(headed(STORIES.es), headed(STORIES.en));
+  for (const chunk of [...STORIES.es, ...STORIES.en]) {
+    assert(chunk.length <= MAX_CHUNK_CHARS, `${chunk.length} characters: ${chunk.slice(0, 60)}`);
+  }
 });

@@ -226,6 +226,17 @@ Deno.test('system prompt — a question about how Luis would work is answered fr
   assertMatch(en, /never credit one with what belongs to another below/);
 });
 
+Deno.test('system prompt — nothing is inferred, assumed from the question or compared', () => {
+  const es = buildSystemPrompt([chunk(0.9)], 'es');
+  assertMatch(es, /No lo deduzcas de su stack ni de sus proyectos/);
+  assertMatch(es, /Lo que la pregunta da por hecho no es un dato/);
+  assertMatch(es, /por qué elegirlo a él.*no compares con nadie/);
+  const en = buildSystemPrompt([chunk(0.9)], 'en');
+  assertMatch(en, /Do not infer it from his stack or his projects/);
+  assertMatch(en, /What the question takes for granted is not a fact/);
+  assertMatch(en, /why to choose him.*do not compare him with anyone/);
+});
+
 Deno.test('system prompt — a project named in the question gets its own section, apart from the others', () => {
   const chunks = [
     chunk(0.9, { content: '### Backend Developer | Complexity\nRLS FACT' }),
@@ -671,6 +682,16 @@ function ask(opts: Parameters<typeof generateStructuredChatAnswer>[3]) {
   return generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], 'en', opts);
 }
 
+Deno.test('structured instructions — a partial answer is allowed, abstaining only with nothing related', async () => {
+  for (const [lang, phrase] of [['en', 'cover only part of the question'], ['es', 'cubren solo una parte de la pregunta']] as const) {
+    const { fetchImpl, requests } = recordingFetch(structuredOk);
+    await generateStructuredChatAnswer('Synthetic question', [chunk(0.9)], lang, {
+      providers: buildProviders({ openrouter: 'o' }), fetchImpl,
+    });
+    assertStringIncludes(JSON.parse(String(requests[0].init.body)).messages[0].content, phrase);
+  }
+});
+
 const FULL_CHAIN = [
   'groq openai/gpt-oss-120b',
   'openrouter openai/gpt-oss-120b',
@@ -858,7 +879,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v12:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v13:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
