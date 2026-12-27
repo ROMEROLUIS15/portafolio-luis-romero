@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, VOYAGE_RERANK_URL } from './lib.ts';
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, sha256hex,
+  VOYAGE_RERANK_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -1225,6 +1226,177 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
   } finally {
     Deno.serve = restore.serve;
     Deno.env.get = restore.getEnv;
+    globalThis.fetch = restore.fetch;
+    console.info = restore.info;
+    console.warn = restore.warn;
+  }
+});
+
+Deno.test('local conversation memory: a follow-up runs the pipeline on the standalone question', async (t) => {
+  const FOLLOW_UP = 'synthetic-private-follow-up and how long?';
+  const STANDALONE = 'synthetic-private-standalone How long did Cronix take?';
+  const HISTORY = [{ question: 'synthetic-private-earlier', answer: 'synthetic-private-earlier-answer' }];
+  const LANGFUSE_URL = 'https://langfuse.fixture.invalid/api/public/otel/v1/traces';
+  const env: Record<string, string> = {
+    ...ENV_FIXTURE, OPENROUTER_API_KEY: 'synthetic-openrouter-key', VOYAGE_API_KEY: 'synthetic-voyage-key',
+    LANGFUSE_PUBLIC_KEY: 'synthetic-public', LANGFUSE_SECRET_KEY: 'synthetic-secret',
+    LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid',
+  };
+  const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
+    warn: console.warn };
+  const runtimeHost = globalThis as { EdgeRuntime?: unknown };
+  const lines: string[] = [];
+  const background: Array<Promise<unknown>> = [];
+  let handler: Handler | undefined;
+  // What each step of the pipeline received.
+  let seen: Record<string, string[]>;
+  let rows: Array<Record<string, unknown>> = [];
+  let exports: string[] = [];
+  let groqRewrite: () => Response;
+  let openrouterRewrite: () => Response;
+
+  const rewrite = (question: string) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify({ question }) } }] });
+  const note = (step: string, value: string) => (seen[step] ??= []).push(value);
+
+  Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
+  Deno.env.get = (name: string) => env[name];
+  runtimeHost.EdgeRuntime = { waitUntil: (task: Promise<unknown>) => { background.push(task); } };
+  console.info = console.warn = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (request.url === LANGFUSE_URL) { exports.push(await request.text()); return new Response('{}'); }
+    if (request.url === GROQ_URL || request.url === OPENROUTER_URL) {
+      const body = await request.json();
+      if (body.response_format?.json_schema?.name === 'standalone_question') {
+        note('rewrite', JSON.parse(body.messages[1].content).last_message);
+        return request.url === GROQ_URL ? groqRewrite() : openrouterRewrite();
+      }
+      note('generation', body.messages.at(-1).content);
+      assert.equal(JSON.stringify(body).includes('synthetic-private-earlier'), false, 'the generator sees no history');
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        status: 'answered', answer: 'A fixture answer.', sourceIds: ['chunk-1'],
+      }) } }] });
+    }
+    if (request.url === VOYAGE_RERANK_URL) {
+      note('rerank', (await request.json()).query);
+      return Response.json({ data: [{ index: 0, relevance_score: 1 }, { index: 1, relevance_score: 0 }] });
+    }
+    if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
+    if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/embed')) {
+      note('embedding', (await request.json()).input);
+      return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
+    }
+    if (path.endsWith('/match_documents_hybrid')) {
+      note('retrieval', (await request.json()).query_text);
+      return Response.json([1, 2].map(id =>
+        ({ id, content: 'fixture', source: 'profile-overview', lang: 'en', similarity: 0.99 })));
+    }
+    if (path.endsWith('/chat_cache')) {
+      if (request.method === 'GET') {
+        note('cacheRead', url.searchParams.get('cache_key')!.replace(/^eq\./, ''));
+        return Response.json([]);
+      }
+      note('cacheWrite', (await request.json()).cache_key);
+      return new Response(null, { status: 201 });
+    }
+    if (path.endsWith('/chat_logs')) { rows.push(await request.json()); return new Response(null, { status: 201 }); }
+    throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
+  }) as typeof fetch;
+
+  async function ask(body: Record<string, unknown>) {
+    seen = {};
+    rows = [];
+    exports = [];
+    lines.length = 0;
+    const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+      method: 'POST',
+      headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': crypto.randomUUID() },
+      body: JSON.stringify(body),
+    }));
+    const answer = await response.json();
+    await Promise.all(background);
+    assert.deepEqual([response.status, answer.answer], [200, 'A fixture answer.']);
+    assert.equal(rows.length, 1);
+    return rows[0];
+  }
+  const everyStep = async (question: string) => ({
+    embedding: [question], retrieval: [question], rerank: [question], generation: [question],
+    cacheRead: [await cacheKey(question, 'en')], cacheWrite: [await cacheKey(question, 'en')],
+  });
+  const assertNoText = () => {
+    for (const out of [lines.join('\n'), exports.join('\n')]) assert.equal(out.includes('synthetic-private'), false);
+  };
+  const rewriteWarnings = () => lines.filter(line => line.includes('rewrite failed'));
+  const followUp = { message: FOLLOW_UP, lang: 'en', history: HISTORY };
+
+  try {
+    await import('./index.ts?memory');
+
+    await t.step('the standalone question reaches every step, and the row keeps both texts', async () => {
+      groqRewrite = () => rewrite(STANDALONE);
+      const row = await ask(followUp);
+      assert.deepEqual(seen, { rewrite: [FOLLOW_UP], ...await everyStep(STANDALONE) });
+      assert.deepEqual([row.question, row.standalone_question], [FOLLOW_UP, STANDALONE]);
+      assert.equal(row.message_hash, await sha256hex(FOLLOW_UP));
+      assert.match(exports[0], /"name":"rewrite"/);
+      assert.deepEqual(rewriteWarnings(), []);
+      assertNoText();
+    });
+
+    await t.step('NUL is stripped from the stored standalone question', async () => {
+      groqRewrite = () => rewrite('How long\0 was it?');
+      assert.equal((await ask(followUp)).standalone_question, 'How long was it?');
+    });
+
+    await t.step('no history or a malformed one: no extra call, no new column', async () => {
+      for (const history of [undefined, [], 'x', { question: 'q' }, [{ question: '', answer: 'a' }], null]) {
+        const row = await ask({ message: FOLLOW_UP, lang: 'en', ...(history === undefined ? {} : { history }) });
+        assert.deepEqual(seen, await everyStep(FOLLOW_UP), JSON.stringify(history));
+        assert.equal('standalone_question' in row, false);
+      }
+    });
+
+    await t.step('an unchanged question is cached and adds no column', async () => {
+      groqRewrite = () => rewrite(FOLLOW_UP);
+      const row = await ask(followUp);
+      assert.deepEqual(seen, { rewrite: [FOLLOW_UP], ...await everyStep(FOLLOW_UP) });
+      assert.equal('standalone_question' in row, false);
+    });
+
+    await t.step('a Groq 429 that OpenRouter resolves is not warned', async () => {
+      groqRewrite = () => new Response('synthetic-private-body', { status: 429 });
+      openrouterRewrite = () => rewrite(STANDALONE);
+      assert.equal((await ask(followUp)).standalone_question, STANDALONE);
+      assert.deepEqual(rewriteWarnings(), []);
+    });
+
+    await t.step('a failed rewrite answers with the original and is not cached', async () => {
+      groqRewrite = () => new Response('synthetic-private-body', { status: 429 });
+      openrouterRewrite = () => new Response('synthetic-private-body', { status: 500 });
+      const row = await ask(followUp);
+      const { cacheWrite: _write, ...expected } = await everyStep(FOLLOW_UP);
+      assert.deepEqual(seen, { rewrite: [FOLLOW_UP, FOLLOW_UP], ...expected });
+      assert.equal('standalone_question' in row, false);
+      assert.deepEqual(rewriteWarnings(),
+        ['[chat] rewrite failed: http_error 429', '[chat] rewrite failed: http_error 500']);
+      assertNoText();
+    });
+
+    await t.step('a follow-up too short to show its language gets the one of the standalone question', async () => {
+      const standalone = '¿Con quién hizo Luis el proyecto Cronix?';
+      groqRewrite = () => rewrite(standalone);
+      const row = await ask({ ...followUp, message: '¿con quién?' });
+      assert.deepEqual(seen.cacheRead, [await cacheKey(standalone, 'es')]);
+      assert.equal(row.lang, 'es');
+    });
+  } finally {
+    Deno.serve = restore.serve;
+    Deno.env.get = restore.getEnv;
+    delete runtimeHost.EdgeRuntime;
     globalThis.fetch = restore.fetch;
     console.info = restore.info;
     console.warn = restore.warn;

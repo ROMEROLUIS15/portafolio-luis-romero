@@ -29,12 +29,15 @@ import {
   isOriginAllowed,
   isValidMessage,
   isValidUUIDv4,
+  normalizeHistory,
   rerankChunks,
   rerankWarnings,
   resolveEmbedding,
   resolveMessageLang,
   resolveTraffic,
   retrieveHybridChunks,
+  rewriteQuestion,
+  rewriteWarnings,
   runInBackground,
   sha256hex,
   shouldCacheAnswer,
@@ -44,6 +47,7 @@ import {
   type Lang,
   type LlmAttempt,
   type LocalAiSession,
+  type Turn,
 } from './lib.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
 import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
@@ -54,6 +58,7 @@ interface ChatRequest {
   message: string;
   lang: Lang;
   report?: unknown;
+  history?: unknown;
 }
 
 interface RateLimitResult {
@@ -209,6 +214,8 @@ interface LogEntry {
   // A widget report knows no language or pipeline figures, and may carry no question.
   lang:            Lang | null;
   message:         string | null;
+  // Only for a follow-up that was rewritten.
+  standaloneQuestion?: string;
   chunksRetrieved: number | null;
   responseTimeMs:  number | null;
   outcome:         string;
@@ -222,8 +229,9 @@ interface LogEntry {
   generationMs:    number | null;
 }
 
-// The only place the question is written: the chat_logs.question column, which
-// visitors cannot read and cleanup erases after 90 days. Never log it elsewhere.
+// The only place the question is written: the chat_logs.question and
+// standalone_question columns, which visitors cannot read and cleanup erases
+// after 90 days. Never log it elsewhere.
 async function logRequest(opts: LogEntry): Promise<void> {
   const { error } = await supabaseAdmin.from('chat_logs').insert({
     session_token:    opts.sessionToken,
@@ -231,6 +239,9 @@ async function logRequest(opts: LogEntry): Promise<void> {
     lang:             opts.lang,
     // Postgres text cannot hold NUL, and one would lose the whole row.
     question:         opts.message?.replaceAll('\0', '') ?? null,
+    // Omitted otherwise, so other rows still insert without migration 016.
+    ...(opts.standaloneQuestion === undefined
+      ? {} : { standalone_question: opts.standaloneQuestion.replaceAll('\0', '') }),
     message_hash:     opts.message === null ? null : await sha256hex(opts.message),
     chunks_retrieved: opts.chunksRetrieved,
     response_time_ms: opts.responseTimeMs,
@@ -276,6 +287,8 @@ interface QuestionTrace {
   traffic:      'visitor' | 'eval';
   lang:         Lang;
   message:      string;
+  history:      Turn[];
+  standalone?:  string;
   skipCache:    boolean;
   startTime:    number;
   // Start times of the steps, for the trace only.
@@ -308,6 +321,7 @@ function logQuestion(
     traffic:         trace.traffic,
     lang:            trace.lang,
     message:         trace.message,
+    standaloneQuestion: trace.standalone,
     chunksRetrieved,
     responseTimeMs:  elapsedMs,
     outcome,
@@ -393,7 +407,8 @@ async function runRagPipeline(
   trace: QuestionTrace,
   corsHeaders: Record<string, string>
 ): Promise<Response> {
-  const { message, lang, startTime } = trace;
+  const { message, startTime } = trace;
+  let { lang } = trace;
   const finish = (result: ChatResponse, event: Omit<Parameters<typeof emitChatTelemetry>[0], 'elapsedMs'>) => {
     const elapsedMs = logQuestion(trace, event.outcome,
       event.outcome === 'no_evidence' ? 0 : event.retrievedCount, event.citedCount, event.diagnosticId ?? null);
@@ -405,8 +420,26 @@ async function runRagPipeline(
         ? {} : { providerRetryAfterSeconds: result.providerRetryAfterSeconds }),
     }, 200, corsHeaders);
   };
+  // A follow-up is rewritten first; everything below answers the standalone question.
+  let question = message;
+  let rewriteFailed = false;
+  if (trace.history.length) {
+    const startMs = Date.now();
+    const rewrite = await rewriteQuestion(message, trace.history, { providers: LLM_PROVIDERS });
+    trace.timing.rewrite = { startMs, attempts: rewrite.attempts };
+    for (const { outcome, httpStatus } of rewriteWarnings(rewrite.attempts)) {
+      console.warn(`[chat] rewrite failed: ${outcome}${httpStatus === undefined ? '' : ` ${httpStatus}`}`);
+    }
+    rewriteFailed = rewrite.outcome === 'failed';
+    question = rewrite.question;
+    if (rewrite.outcome === 'rewritten') {
+      trace.standalone = question;
+      // "¿con quién?" alone does not show its language; the whole question does.
+      trace.lang = lang = resolveMessageLang(question, lang);
+    }
+  }
   // Cache lookup — serve repeated questions instantly, skipping embed + RAG + LLM
-  const key    = await cacheKey(message, lang);
+  const key    = await cacheKey(question, lang);
   let cached: CachedAnswer | null = null;
   if (!trace.skipCache) {
     const lookupStart = Date.now();
@@ -426,7 +459,7 @@ async function runRagPipeline(
       (async () => {
         const start = Date.now();
         try {
-          return await generateEmbedding(message);
+          return await generateEmbedding(question);
         } finally {
           trace.embeddingMs = Date.now() - start;
           trace.timing.embedding = { startMs: start, durationMs: trace.embeddingMs };
@@ -439,7 +472,7 @@ async function runRagPipeline(
     profileMetricsGeneration = profileMetricsToken;
     const retrievalStart = Date.now();
     try {
-      chunks = await retrieveChunks(embedding, message, lang);
+      chunks = await retrieveChunks(embedding, question, lang);
     } finally {
       trace.retrievalMs = Date.now() - retrievalStart;
       trace.timing.retrieval = { startMs: retrievalStart, durationMs: trace.retrievalMs };
@@ -460,7 +493,7 @@ async function runRagPipeline(
   let rerankFailed = false;
   if (RERANKERS.length && chunks.length > 1) {
     const startMs = Date.now();
-    const ranked = await rerankChunks(message, chunks, { rerankers: RERANKERS });
+    const ranked = await rerankChunks(question, chunks, { rerankers: RERANKERS });
     trace.timing.rerank = { startMs, attempts: ranked.attempts };
     for (const { outcome, httpStatus } of rerankWarnings(ranked.attempts)) {
       console.warn(`[chat] rerank failed: ${outcome}${httpStatus === undefined ? '' : ` ${httpStatus}`}`);
@@ -479,7 +512,7 @@ async function runRagPipeline(
   const generationStart = Date.now();
   trace.timing.generationStartMs = generationStart;
   try {
-    const result = await generateStructuredChatAnswer(message, chunks, lang, {
+    const result = await generateStructuredChatAnswer(question, chunks, lang, {
       providers: LLM_PROVIDERS,
       observeAttempt: event => {
         trace.lastAttempt = event;
@@ -489,8 +522,8 @@ async function runRagPipeline(
       },
     });
     trace.generationMs = Date.now() - generationStart;
-    // A failed re-ranking is transient and weakens the answer: do not keep it for days.
-    if (!trace.skipCache && !rerankFailed && shouldCacheAnswer(result.outcome, result.sources)) {
+    // A failed rewrite or re-ranking is transient and weakens the answer: do not keep it for days.
+    if (!trace.skipCache && !rewriteFailed && !rerankFailed && shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
     }
@@ -618,7 +651,8 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
   // ── RAG pipeline ──────────────────────────────────────────────────────────
   const lang = resolveMessageLang(message, body.lang);
   state.question = {
-    sessionToken, traffic, lang, message, skipCache: skipsCache(req.headers.get('x-chat-cache')),
+    sessionToken, traffic, lang, message, history: normalizeHistory(body.history),
+    skipCache: skipsCache(req.headers.get('x-chat-cache')),
     startTime: state.startTime, failure: 'unhandled_error', chunks: 0,
     timing: { startMs: state.startTime, rateLimit: state.rateLimit },
     diagnosticId: null, lastAttempt: null, attempts: null, embeddingMs: null, retrievalMs: null, generationMs: null,

@@ -31,6 +31,8 @@
     requestTimeoutMs:  20000,
     retryDelaysMs:     [1000, 2000],
     maxPendingReports: 5,
+    historyTurns:      3,
+    historyChars:      600,
   });
 
   /**
@@ -606,7 +608,7 @@
     state.providerRetry = null;
   }
 
-  function offerProviderRetry(text, seconds) {
+  function offerProviderRetry(text, seconds, history) {
     const button = el('button', {
       type: 'button',
       className: 'cw-provider-retry cw-contact-btn',
@@ -615,7 +617,7 @@
         if (state.providerRetry !== button || button.disabled || state.isLoading ||
           (state.rateLimitUntil && Date.now() < state.rateLimitUntil)) return;
         clearProviderRetry();
-        void sendMessage(text, 0, true);
+        void sendMessage(text, 0, true, history);
       },
     });
     button.disabled = true;
@@ -692,8 +694,22 @@
 
     if (!state.hasHadExchange) hideSuggestions();
 
+    const history = completedTurns(); // before this message joins the list
     addMessage('user', text);
-    await sendMessage(text, 0);
+    await sendMessage(text, 0, false, history);
+  }
+
+  /** The last answered questions, so the server can understand a follow-up. */
+  function completedTurns() {
+    const turns = [];
+    for (const { role, content, error } of state.messages) {
+      if (role === 'user') turns.push({ question: content });
+      // The last answer wins: a provider retry adds the real one after the busy message.
+      else if (turns.length && !error && typeof content === 'string') {
+        turns.at(-1).answer = content.slice(0, CONFIG.historyChars);
+      }
+    }
+    return turns.filter((turn) => turn.answer).slice(-CONFIG.historyTurns);
   }
 
   /**
@@ -701,8 +717,9 @@
    * @param {string} text
    * @param {number} attempt  0-indexed
    * @param {boolean} providerRetry  An explicit one-shot retry after a provider limit.
+   * @param {Array<{question: string, answer: string}>} history  Turns before this message.
    */
-  async function sendMessage(text, attempt, providerRetry = false) {
+  async function sendMessage(text, attempt, providerRetry, history) {
     state.isLoading = true;
     setInputDisabled(true);
     if (attempt === 0) showTyping();
@@ -717,7 +734,7 @@
       const response = await fetch(ENDPOINT, {
         method:  'POST',
         headers,
-        body:    JSON.stringify({ message: text, lang }),
+        body:    JSON.stringify({ message: text, lang, ...(history.length ? { history } : {}) }),
         signal:  controller.signal,
       });
 
@@ -754,7 +771,7 @@
       flushReports(); // the connection works again
       const wait = data.providerRetryAfterSeconds;
       if (!providerRetry && Number.isInteger(wait) && wait >= 1 && wait <= 8) {
-        offerProviderRetry(text, wait);
+        offerProviderRetry(text, wait, history);
       } else {
         setInputDisabled(false);
         dom.input.focus();
@@ -779,7 +796,7 @@
       // server may still be answering, so a resend would spend the LLM quota twice.
       if (!isTimeout && !providerRetry && attempt < CONFIG.retryDelaysMs.length) {
         await new Promise((r) => setTimeout(r, CONFIG.retryDelaysMs[attempt]));
-        return sendMessage(text, attempt + 1);
+        return sendMessage(text, attempt + 1, false, history);
       }
 
       dom.typing?.remove(); dom.typing = null;

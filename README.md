@@ -103,7 +103,8 @@ El agente es un sistema RAG (Retrieval-Augmented Generation) con dos capas:
 flowchart TD
     V["Visitor (chat-widget.js IIFE EN/ES)"] -->|"POST /functions/v1/chat"| G["CORS + UUID v4 + Mensajes 1-1000 chars"]
     G --> RL["Rate Limit 10/min/IP (check_rate_limit RPC)"]
-    RL --> C{"Hit en chat_cache?"}
+    RL --> MEM["Con historial: un modelo reescribe la pregunta como pregunta completa"]
+    MEM --> C{"Hit en chat_cache?"}
     C -->|"Si"| R1["Respuesta instantanea + chips"]
     C -->|"No"| E["Embedding gte-small 384 dims + token cronix_generation"]
     E --> H["Hybrid Search: pgvector HNSW + tsvector GIN + RRF (18 con reordenador, 6 sin el)"]
@@ -122,7 +123,7 @@ Visitor
 chat-widget.js          ← Vanilla JS IIFE, burbuja flotante, i18n EN/ES
   │  POST /functions/v1/chat
   │  Headers: X-Session-Token (UUID v4)
-  │  Body: { message, lang }
+  │  Body: { message, lang, history? }
   ▼
 Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   │
@@ -130,6 +131,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Session token      ← UUID v4 RFC 4122
   ├─ Message validation ← 1–1000 caracteres
   ├─ Rate limiting      ← 10 req/min/IP vía RPC atómica check_rate_limit()
+  ├─ Memoria            ← Solo con historial: una llamada corta reescribe la pregunta; el generador no ve el historial
   ├─ Cache lookup       ← sha256(namespace + lang + normalized), hit corta el pipeline
   ├─ Embedding + token  ← gte-small en proceso (fallback HTTP a embed) + get_cronix_cache_generation()
   ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF con el mejor candidato vectorial; 18 si hay reordenador, 6 si no)
@@ -138,7 +140,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
-  ├─ Log (async)        ← pregunta + SHA-256 + outcome/provider/model/cited_count en chat_logs
+  ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
 ```
 
@@ -250,7 +252,8 @@ portafolio_lerh/
 │   │   ├── 012_fence_cronix_cache_writes.sql # Token cronix_generation y trigger anti-escritura tardía
 │   │   ├── 013_fence_profile_metrics_cache_writes.sql # Fencing de caché de métricas del perfil
 │   │   ├── 014_chat_attempt_observability.sql # Intentos por modelo y tiempos por fase en chat_logs
-│   │   └── 015_chat_failure_capture.sql      # Pregunta, origen del tráfico, fallas del widget y borrado a 90 días
+│   │   ├── 015_chat_failure_capture.sql      # Pregunta, origen del tráfico, fallas del widget y borrado a 90 días
+│   │   └── 016_chat_standalone_question.sql  # Pregunta reescrita de un seguimiento, con el mismo borrado
 │   ├── queries/
 │   │   └── chat-health.sql                   # Consultas de solo lectura sobre la salud del chat
 │   └── tests/
@@ -626,10 +629,11 @@ secrets de la función.
 
 ### 4. Deploy de la Edge Function
 
-Aplique las migraciones hasta la `015` (incluyendo búsqueda híbrida `008`, rate
+Aplique las migraciones hasta la `016` (incluyendo búsqueda híbrida `008`, rate
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
-fallas `015`) antes de desplegar `chat`. Si despliega la función sin la `015`,
-el chat responde igual, pero no se guarda ninguna fila en `chat_logs`. El
+fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
+la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
+`chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
 despliegue actual usa el espacio de caché `chat-answer-v10` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
@@ -650,6 +654,11 @@ guardan además `diagnostic_id` (el mismo de los eventos de consola) y
 `upstream` (el host que informa OpenRouter), `model`, `outcome`, `reason`
 (motivo del rechazo, de una lista cerrada), `httpStatus`, `latencyMs`,
 `promptTokens`, `completionTokens` y `costUsd`. Los valores ausentes se omiten.
+
+Si la pregunta dependía de la conversación y se reescribió, la fila guarda además
+`standalone_question`, que se borra a los 90 días como `question`. El historial que
+envía el navegador no se guarda, y cada intento de reescritura se exporta a
+Langfuse como un span `rewrite`, sin texto.
 
 El reordenamiento no tiene columnas propias: cada intento se exporta a Langfuse como
 un span `rerank` (proveedor, modelo, resultado, estado HTTP y costo), en nivel

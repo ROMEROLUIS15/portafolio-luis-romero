@@ -31,7 +31,7 @@ import {
 // function's the moment the wording changes, and the drift is invisible — the
 // suite would just stop recognising a busy agent and start failing on grounding.
 import { BUSY_MESSAGE } from './lib.ts';
-import { AVAILABILITY, GROUNDING } from './eval-cases.ts';
+import { AVAILABILITY, type GroundingCase, GROUNDING } from './eval-cases.ts';
 
 const SUPABASE_URL      = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE_ROLE_KEY  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -68,7 +68,7 @@ async function throttle(): Promise<void> {
 const EVAL_HEADERS = { 'x-chat-traffic': 'eval' };
 
 /** Sends the request as-is. Callers are responsible for pacing. */
-async function rawAsk(message: string, lang: 'es' | 'en', origin = ORIGIN) {
+async function rawAsk(message: string, lang: 'es' | 'en', origin = ORIGIN, history?: GroundingCase['history']) {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/chat`, {
     method: 'POST',
     headers: {
@@ -76,8 +76,10 @@ async function rawAsk(message: string, lang: 'es' | 'en', origin = ORIGIN) {
       'Origin':          origin,
       'x-session-token': crypto.randomUUID(),
       ...EVAL_HEADERS,
+      // The rewrite may drop the nonce, so a follow-up opts out of the cache to stay live.
+      ...(history ? { 'x-chat-cache': 'skip' } : {}),
     },
-    body: JSON.stringify({ message, lang }),
+    body: JSON.stringify({ message, lang, ...(history ? { history } : {}) }),
   });
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
@@ -97,10 +99,10 @@ const BUSY = new Set<string>(Object.values(BUSY_MESSAGE));
 const BUSY_RETRIES    = 2;
 const BUSY_BACKOFF_MS = 30_000;
 
-async function askChat(message: string, lang: 'es' | 'en', origin = ORIGIN) {
+async function askChat(message: string, lang: 'es' | 'en', origin = ORIGIN, history?: GroundingCase['history']) {
   for (let attempt = 0; ; attempt++) {
     await throttle();
-    const res = await rawAsk(message, lang, origin);
+    const res = await rawAsk(message, lang, origin, history);
 
     if (typeof res.body?.answer !== 'string' || !BUSY.has(res.body.answer)) return res;
 
@@ -248,7 +250,7 @@ Deno.test('e2e — the answer cache serves a repeat question faster', opts, asyn
 
 for (const c of GROUNDING) {
   Deno.test(`e2e grounding — ${c.name}`, opts, async () => {
-    const { status, body } = await askChat(`${c.ask} (${nonce()})`, c.lang);
+    const { status, body } = await askChat(`${c.ask} (${nonce()})`, c.lang, ORIGIN, c.history);
     const answer: string = body.answer ?? '';
 
     assertEquals(status, 200);

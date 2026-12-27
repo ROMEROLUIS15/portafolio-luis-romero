@@ -17,6 +17,8 @@ export interface GroundingCase {
   name:          string;
   ask:           string;
   lang:          'es' | 'en';
+  /** Earlier turns, sent as the widget sends them, for a follow-up question. */
+  history?:      { question: string; answer: string }[];
   /** The answer has to contain this. */
   mustMatch?:    RegExp;
   /** And must never contain this — usually the superseded value. */
@@ -246,6 +248,39 @@ export const GROUNDING: GroundingCase[] = [
     lang:         'es',
     mustMatch:    /\b9\b|nueve/i,
     mustNotMatch: /no tengo ese detalle|no tengo esa informaci[oó]n/i,
+  },
+  // Follow-ups: the question only means something with the turn before it.
+  {
+    name:       'follow-up: duration of the project just mentioned (es)',
+    ask:        '¿Y cuánto tardó en hacerlo?',
+    lang:       'es',
+    history:    [{ question: '¿Qué es Cronix?', answer: 'Cronix es un SaaS de gestión de citas creado por Luis.' }],
+    mustMatch:  /\bmes(es)?\b|enero/i,
+  },
+  {
+    name:       'follow-up: the second item of a list (es)',
+    ask:        'contame más del segundo',
+    lang:       'es',
+    history:    [{
+      question: '¿Qué proyectos hizo para clientes?',
+      answer:   'Para clientes, Luis hizo primero Motosmax Cordialidad y segundo Hidrobombas.',
+    }],
+    mustMatch:  /hidrobombas/i,
+  },
+  {
+    name:       'follow-up: a pronoun after a project (en)',
+    ask:        'was it secure?',
+    lang:       'en',
+    history:    [{ question: 'Tell me about Motosmax', answer: 'Motosmax Cordialidad is a project Luis built for a client.' }],
+    mustMatch:  /motosmax/i,
+  },
+  {
+    name:         'follow-up: a change of subject drops the previous one (es)',
+    ask:          '¿Dónde vive Luis?',
+    lang:         'es',
+    history:      [{ question: '¿Qué es Cronix?', answer: 'Cronix es un SaaS de gestión de citas creado por Luis.' }],
+    mustMatch:    /m[ée]rida|venezuela/i,
+    mustNotMatch: /cronix/i,
   },
 ];
 
