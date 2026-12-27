@@ -99,7 +99,7 @@ Examples, after a conversation about a project called Acme:
 export const CHAT_SOURCE = 'profile-chat';
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v11';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v12';
 
 export const FALLBACK: Record<Lang, string> = {
   en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
@@ -662,14 +662,51 @@ export function buildCorsHeaders(
 
 // ─── System prompt ────────────────────────────────────────────────────────────
 
-export function buildSystemPrompt(chunks: ChunkResult[], lang: Lang): string {
+/** The project or company a chunk is about: every CV chunk opens with the heading of exactly one. */
+function projectOf({ content, source }: ChunkResult): string | undefined {
+  if (source.endsWith('cronix-stats.json')) return 'Cronix';
+  return content.match(/^### (?:.* \| )?(.+?)(?: - .*)?$/m)?.[1];
+}
+
+// Words of project names that a question can use without meaning that project.
+const GENERIC_NAME_WORDS = new Set(['voice', 'call', 'agent', 'advanced', 'product', 'search', 'clone', 'clon',
+  'access', 'acceso', 'portal', 'hackathon', 'cmms', 'merida', 'connect']);
+
+function namesProject(question: string, project: string): boolean {
+  const words = (text: string) => normalizeMessage(text).split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = words(question);
+  return ` ${asked.join(' ')} `.includes(` ${words(project).join(' ')} `)
+    || words(project).some(w => w.length > 3 && !GENERIC_NAME_WORDS.has(w) && asked.includes(w));
+}
+
+/** Recounts "11 months and ongoing (as of 11/2026)" up to today: the CV states it as of the day it was written. */
+function withCurrentDurations(content: string, now: Date): string {
+  const month = now.getUTCMonth() + 1;
+  const year = now.getUTCFullYear();
+  return content.replace(
+    /((\d{2})\/(\d{4}) - (?:Presente|Present)\b[^\n]*?(?:Duración|Duration): )\d+( (?:meses y en curso \(a|months and ongoing \(as of) )\d{2}\/\d{4}/g,
+    (_, start, m, y, middle) =>
+      `${start}${(year - Number(y)) * 12 + month - Number(m) + 1}${middle}${String(month).padStart(2, '0')}/${year}`,
+  );
+}
+
+export function buildSystemPrompt(chunks: ChunkResult[], lang: Lang, question = '', now = new Date()): string {
   const block = (keep: (c: ChunkResult) => boolean) => chunks
-    .flatMap((c, i) => keep(c) ? [`[${i + 1}] (${c.source})\n${c.content.slice(0, MAX_CHUNK_CHARS)}`] : [])
+    .flatMap((c, i) => keep(c) ? [`[${i + 1}] (${c.source})\n${withCurrentDurations(c.content.slice(0, MAX_CHUNK_CHARS), now)}`] : [])
     .join('\n\n');
   // Kept apart: in one list the model credited this chat with the controls of other projects.
   const aboutChat = (c: ChunkResult) => c.source.endsWith(CHAT_SOURCE);
   const chatFacts = block(aboutChat);
-  const context = block(c => !aboutChat(c));
+  // Same for a project the question names: its answer took the security controls of another.
+  const named = [...new Set(chunks.map(projectOf))].filter(p => p !== undefined).filter(p => namesProject(question, p));
+  const aboutNamed = (c: ChunkResult) => named.includes(projectOf(c) ?? '');
+  const projectFacts = named.map(p => (lang === 'es'
+    ? `DATOS DE ${p} (los únicos datos de este proyecto: responde con ellos. Si cubren solo una parte de lo que preguntan, cuenta esa parte y aclara qué detalle no tienes; no completes con datos de otros):`
+    : `FACTS ABOUT ${p} (the only facts of this project: answer with them. If they cover only part of what is asked, tell that part and state which detail you do not have; do not fill in with facts of others):`)
+    + `\n${block(c => projectOf(c) === p)}\n\n`).join('');
+  const context = block(c => !aboutChat(c) && !aboutNamed(c));
+  const notDescribed = [...(chatFacts ? [lang === 'es' ? 'este chat' : 'this chat'] : []), ...named]
+    .join(lang === 'es' ? ' ni a ' : ' or ');
 
   if (lang === 'es') {
     return `Eres el asistente IA de Luis Romero, un AI Engineer y Backend Developer. Hablas de él con seguridad y naturalidad, como alguien que conoce bien su trabajo.
@@ -694,7 +731,7 @@ CÓMO RESPONDER:
 ${chatFacts && `INFORMACIÓN SOBRE ESTE CHAT (lo único que vale para preguntas sobre este chat o agente):
 ${chatFacts}
 
-`}INFORMACIÓN SOBRE LUIS${chatFacts && ' Y SUS OTROS PROYECTOS (nada de esto describe a este chat)'}:
+`}${projectFacts}INFORMACIÓN SOBRE LUIS${notDescribed && ` Y SUS OTROS PROYECTOS (nada de esto describe a ${notDescribed}; si ayuda a responder, cuéntalo como algo que hizo en otro proyecto, con su nombre)`}:
 ${context}`;
   }
 
@@ -720,7 +757,7 @@ HOW TO RESPOND:
 ${chatFacts && `ABOUT THIS CHAT (the only facts that count for questions about this chat or agent):
 ${chatFacts}
 
-`}ABOUT LUIS${chatFacts && ' AND HIS OTHER PROJECTS (none of this describes this chat)'}:
+`}${projectFacts}ABOUT LUIS${notDescribed && ` AND HIS OTHER PROJECTS (none of this describes ${notDescribed}; if it helps to answer, tell it as something he did in another project, by its name)`}:
 ${context}`;
 }
 
@@ -778,6 +815,14 @@ export function stripMetaPrefix(text: string): string {
   return startsWithCaseSensitiveToken(stripped)
     ? stripped
     : stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
+/** Removes the ids that name the retrieved chunks in the prompt: the model sometimes writes them in the answer. */
+export function stripChunkIds(text: string): string {
+  const id = 'chunk[-\\u2010-\\u2015]\\d+';
+  return text
+    .replace(new RegExp(`\\s*[(\\[]\\s*${id}(?:\\s*(?:,|;|y|and)\\s*${id})*\\s*[)\\]]`, 'gi'), '')
+    .replace(new RegExp(`\\s*\\b${id}\\b`, 'gi'), '');
 }
 
 /**
@@ -860,8 +905,9 @@ export function normalizeMessage(message: string): string {
     .trim();
 }
 
-export async function cacheKey(message: string, lang: Lang): Promise<string> {
-  return await sha256hex(`${CHAT_CACHE_NAMESPACE}:${lang}:${normalizeMessage(message)}`);
+/** The month is part of the key: answers count durations up to it. */
+export async function cacheKey(message: string, lang: Lang, now = new Date()): Promise<string> {
+  return await sha256hex(`${CHAT_CACHE_NAMESPACE}:${now.toISOString().slice(0, 7)}:${lang}:${normalizeMessage(message)}`);
 }
 
 // ─── LLM ──────────────────────────────────────────────────────────────────────

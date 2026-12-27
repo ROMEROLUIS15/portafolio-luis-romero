@@ -1,5 +1,6 @@
 import {
   buildSystemPrompt,
+  stripChunkIds,
   callLlmWithFallback,
   FALLBACK,
   GROQ_MODELS,
@@ -104,7 +105,7 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
   if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence', 'missing_source_ids');
   if (status === 'abstained') return { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0 };
 
-  const text = stripMarkdown(stripMetaPrefix(answer)).trim();
+  const text = stripChunkIds(stripMarkdown(stripMetaPrefix(answer))).trim();
   if (!text) throw new InvalidLlmResponseError('invalid_output', 'empty_answer');
   if (EXPLICIT_REFUSALS.some(pattern => pattern.test(text))) {
     throw new InvalidLlmResponseError('invalid_output', 'refusal_text');
@@ -156,7 +157,7 @@ export async function generateStructuredChatAnswer(
       },
     },
   };
-  return await callLlmWithFallback(`${buildSystemPrompt(promptChunks, lang)}\n\n${RULES[lang]}`, message, {
+  return await callLlmWithFallback(`${buildSystemPrompt(promptChunks, lang, message)}\n\n${RULES[lang]}`, message, {
     ...opts,
     protocol: { responseFormat, observeAttempt: opts.observeAttempt, decode: raw => parseAnswer(raw, sourceById, lang) },
   });

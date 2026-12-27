@@ -276,6 +276,15 @@ export const GROUNDING: GroundingCase[] = [
     lang:      'es',
     mustMatch: /hidrobombas/i,
   },
+  {
+    // It used to answer with the RLS, Redis and SAST of Complexity. Naming
+    // Complexity as the place where he did that is fine; so is abstaining.
+    name:         'does not credit a project with the security of another (en)',
+    ask:          'Is the Hidrobombas project secure?',
+    lang:         'en',
+    mustNotMatch: /^(?!.*complexity).*(?:row.level|\bRLS\b|redis|\bSAST\b|rate.limit)/is,
+    mayAbstain:   true,
+  },
   // Follow-ups: the question only means something with the turn before it.
   {
     name:       'follow-up: duration of the project just mentioned (es)',

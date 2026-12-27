@@ -634,7 +634,7 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v11` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v12` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
