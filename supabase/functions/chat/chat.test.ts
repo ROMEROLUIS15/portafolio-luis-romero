@@ -44,6 +44,7 @@ import {
   buildAllowedOrigins,
   buildCorsHeaders,
   buildSystemPrompt,
+  stripChunkIds,
   CHAT_SOURCE,
   cacheKey,
   callGroqWithFallback,
@@ -223,6 +224,55 @@ Deno.test('system prompt — a question about how Luis would work is answered fr
   const en = buildSystemPrompt([chunk(0.9)], 'en');
   assertMatch(en, /what Luis would do.*what he already did.*naming the project or company.*what he would do as a proposal/);
   assertMatch(en, /never credit one with what belongs to another below/);
+});
+
+Deno.test('system prompt — a project named in the question gets its own section, apart from the others', () => {
+  const chunks = [
+    chunk(0.9, { content: '### Backend Developer | Complexity\nRLS FACT' }),
+    chunk(0.9, { content: '### CMMS Hidrobombas Mérida - AI Engineer / Backend\nK6 FACT' }),
+    chunk(0.9, { content: 'Cronix tests_total: 2104', source: 'cronix-stats.json' }),
+  ];
+  for (const [lang, question, about, others] of [
+    ['es', '¿Es seguro hidrobombas?', 'DATOS DE CMMS Hidrobombas Mérida', 'nada de esto describe a CMMS Hidrobombas Mérida'],
+    ['en', 'Is Hidrobombas secure?', 'FACTS ABOUT CMMS Hidrobombas Mérida', 'none of this describes CMMS Hidrobombas Mérida'],
+  ] as const) {
+    const prompt = buildSystemPrompt(chunks, lang, question);
+    const order = [about, '[2] (', 'K6 FACT', others, 'RLS FACT', 'tests_total'].map(s => prompt.indexOf(s));
+    assertEquals(order.includes(-1), false);
+    assertEquals(order, order.toSorted((a, b) => a - b));
+  }
+  const both = buildSystemPrompt(chunks, 'en', 'Compare Cronix and Hidrobombas');
+  assertStringIncludes(both, 'FACTS ABOUT CMMS Hidrobombas Mérida');
+  assertStringIncludes(both, 'FACTS ABOUT Cronix');
+  assertStringIncludes(both, 'none of this describes CMMS Hidrobombas Mérida or Cronix');
+  for (const question of ['How would he secure an API?', '']) {
+    assertEquals(buildSystemPrompt(chunks, 'en', question).includes('FACTS ABOUT CMMS'), false);
+  }
+});
+
+Deno.test('system prompt — a generic word in a project name does not select it', () => {
+  const voice = [chunk(0.9, { content: '### Voice Call Agent - AI Engineer\nSTT FACT' })];
+  assertEquals(buildSystemPrompt(voice, 'en', 'Has he worked with voice AI?').includes('FACTS ABOUT Voice'), false);
+  assertStringIncludes(buildSystemPrompt(voice, 'en', 'Tell me about the voice call agent'), 'FACTS ABOUT Voice Call Agent');
+});
+
+Deno.test('system prompt — the duration of ongoing work is counted up to today', () => {
+  const now = new Date('2027-01-15T12:00:00Z');
+  const es = chunk(0.9, { content: '### Cronix - Fundador\n01/2026 - Presente | Duración: 11 meses y en curso (a 11/2026) | cronix-app.vercel.app' });
+  assertStringIncludes(buildSystemPrompt([es], 'es', '', now), '01/2026 - Presente | Duración: 13 meses y en curso (a 01/2027) | cronix');
+  const en = chunk(0.9, { content: 'Remote | 06/2026 - Present (delivered in phases; in production) | Duration: 6 months and ongoing (as of 11/2026)' });
+  assertStringIncludes(buildSystemPrompt([en], 'en', '', now), 'Duration: 8 months and ongoing (as of 01/2027)');
+  const closed = '04/2024 - 12/2024 | Duration: 9 months';
+  assertStringIncludes(buildSystemPrompt([chunk(0.9, { content: closed })], 'en', '', now), closed);
+});
+
+Deno.test('stripChunkIds — internal ids never reach the visitor', () => {
+  assertEquals(stripChunkIds('En Search API (chunk-2) usó k6.'), 'En Search API usó k6.');
+  assertEquals(stripChunkIds('He used k6 (Chunk\u20112, chunk-4) and Redis [chunk-1].'), 'He used k6 and Redis.');
+  assertEquals(stripChunkIds('See chunk-3 for details.'), 'See for details.');
+  for (const text of ['He splits documents into chunks (500 tokens).', 'Uses k6 (load tests).']) {
+    assertEquals(stripChunkIds(text), text);
+  }
 });
 
 Deno.test('system prompt — facts about this chat go apart from other projects and keep their citation number', () => {
@@ -807,7 +857,10 @@ Deno.test('cacheKey — language is part of the key', async () => {
 });
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
-  assertEquals(await cacheKey('¿Está disponible?', 'es'), await sha256hex('chat-answer-v11:es:esta disponible'));
+  const now = new Date('2026-12-27T00:00:00Z');
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v12:2026-12:es:esta disponible'));
+  // Durations change with the month, so an answer does not outlive it.
+  assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
 
 Deno.test('cacheKey — normalization is idempotent', () => {
