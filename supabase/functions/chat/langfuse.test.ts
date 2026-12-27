@@ -138,3 +138,29 @@ Deno.test('langfuse payload: a failed rerank is a WARNING with its outcome; no s
     [['WARNING', 'http_error'], ['WARNING', 'timeout']]);
   assert.equal(spansOf(INPUT).some(span => span.name === 'rerank'), false);
 });
+
+Deno.test('langfuse payload: one rewrite generation per attempt, without text', () => {
+  const model = 'openai/gpt-oss-120b';
+  const limited = { provider: 'groq', model, outcome: 'http_error' as const, httpStatus: 429, latencyMs: 5 };
+  const answered = { provider: 'openrouter', model, outcome: 'rewritten' as const, httpStatus: 200, latencyMs: 9,
+    costUsd: 0.00002, promptTokens: 300, completionTokens: 20 };
+  const start = INPUT.timing.startMs;
+  const spansFor = (attempts: Array<typeof limited | typeof answered>) =>
+    spansOf({ ...INPUT, timing: { ...INPUT.timing, rewrite: { startMs: start + 1, attempts } } })
+      .filter(span => span.name === 'rewrite')
+      .map(span => ({
+        at: [span.startTimeUnixNano, span.endTimeUnixNano].map(nano => Number(BigInt(nano) / 1_000_000n) - start),
+        own: Object.fromEntries(span.attributes.filter(a => a.key.startsWith('langfuse.observation.'))
+          .map(a => [a.key.replace('langfuse.observation.', ''), a.value.stringValue])),
+      }));
+
+  assert.deepEqual(spansFor([limited, answered]), [
+    { at: [1, 6], own: { type: 'generation', 'model.name': model, 'metadata.provider': 'groq',
+      'metadata.outcome': 'http_error', 'metadata.http_status': '429' } },
+    { at: [6, 15], own: { type: 'generation', 'model.name': model, usage_details: '{"input":300,"output":20}',
+      cost_details: '{"total":0.00002}', 'metadata.provider': 'openrouter', 'metadata.outcome': 'rewritten',
+      'metadata.http_status': '200' } },
+  ]);
+  const [unresolved] = spansFor([limited]);
+  assert.deepEqual([unresolved.own.level, unresolved.own.status_message], ['WARNING', 'http_error']);
+});

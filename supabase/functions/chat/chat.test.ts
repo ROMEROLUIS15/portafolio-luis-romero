@@ -27,6 +27,11 @@ import {
   GROQ_MAX_TOKENS,
   GROQ_URL,
   buildProviders,
+  normalizeHistory,
+  rewriteQuestion,
+  GROQ_REASONING_EFFORT,
+  OPENROUTER_URL,
+  REWRITE_PROMPT,
   callLlmWithFallback,
   GROQ_MODELS,
   GroqEmptyCompletionError,
@@ -1527,4 +1532,140 @@ Deno.test('rerank — fewer than 6 chunks: all of them are needed, and all come 
     ...rerankFetch({ openrouter: () => Response.json(openrouterBody(scores([2, 1], [1, 0.5]))) }),
   });
   assertEquals([short.outcome, short.chunks], ['invalid_response', three]);
+});
+
+// ─── Conversation memory ──────────────────────────────────────────────────────
+
+Deno.test('normalizeHistory — anything but a list of valid turns is dropped, never thrown', () => {
+  for (const value of [undefined, null, 1, 'x', {}, { length: 3 }, [null, 1, 'x', [], {}],
+    [{ question: '', answer: 'a' }, { question: 'q'.repeat(1001), answer: 'a' }, { question: 1, answer: 'a' }],
+    [{ question: 'q', answer: '' }, { question: 'q', answer: '   ' }, { question: 'q', answer: 2 }, { question: 'q' }]]) {
+    assertEquals(normalizeHistory(value), [], JSON.stringify(value));
+  }
+});
+
+Deno.test('normalizeHistory — keeps the last 3 valid turns, answers cut to 600 characters', () => {
+  const turn = (n: number) => ({ question: `q${n}`, answer: `a${n}`, extra: true });
+  assertEquals(normalizeHistory([turn(1), turn(2), turn(3), null, turn(4), { question: 'q5' }]),
+    [{ question: 'q2', answer: 'a2' }, { question: 'q3', answer: 'a3' }, { question: 'q4', answer: 'a4' }]);
+  const [long] = normalizeHistory([{ question: 'q'.repeat(1000), answer: 'a'.repeat(900) }]);
+  assertEquals([long.question.length, long.answer.length], [1000, 600]);
+});
+
+Deno.test('normalizeHistory — only the last few entries of a huge list are read', () => {
+  const huge = new Array(100_000).fill({ question: 'q', answer: 'a' });
+  let reads = 0;
+  const watched = new Proxy(huge, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assertEquals(normalizeHistory(watched).length, 3);
+  assert(reads <= 20, `read ${reads} entries`);
+});
+
+const HISTORY = [{ question: 'What is Cronix?', answer: 'A SaaS.' }];
+const rewriteProviders = buildProviders({ groq: 'synthetic-groq', openrouter: 'synthetic-openrouter' });
+const rewritten = (question: unknown, extra: Record<string, unknown> = {}) =>
+  Response.json({ choices: [{ message: { content: JSON.stringify({ question }) } }], ...extra });
+
+/** Answers the calls in order and records them. */
+function fakeFetch(...replies: Array<(init: RequestInit) => Response | Promise<Response>>) {
+  const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
+    return await replies[calls.length - 1](init);
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+Deno.test('rewriteQuestion — the request each provider receives', async () => {
+  const { calls, fetchImpl } = fakeFetch(
+    () => new Response('nope', { status: 429 }),
+    () => rewritten('How long did Cronix take?', { usage: { prompt_tokens: 300, completion_tokens: 20, cost: 0.00002 } }),
+  );
+  const result = await rewriteQuestion('how long?', HISTORY, { providers: rewriteProviders, fetchImpl, now: () => 0 });
+
+  assertEquals(result, { question: 'How long did Cronix take?', outcome: 'rewritten', attempts: [
+    { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'http_error', httpStatus: 429, latencyMs: 0 },
+    { provider: 'openrouter', model: 'openai/gpt-oss-120b', outcome: 'rewritten', httpStatus: 200, latencyMs: 0,
+      costUsd: 0.00002, promptTokens: 300, completionTokens: 20 },
+  ] });
+  assertEquals(calls.map(c => [c.url, c.headers.Authorization]),
+    [[GROQ_URL, 'Bearer synthetic-groq'], [OPENROUTER_URL, 'Bearer synthetic-openrouter']]);
+  const shared = {
+    model: 'openai/gpt-oss-120b',
+    temperature: 0,
+    messages: [
+      { role: 'system', content: REWRITE_PROMPT },
+      { role: 'user', content: JSON.stringify({
+        conversation: [{ visitor: 'What is Cronix?', assistant: 'A SaaS.' }], last_message: 'how long?' }) },
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'standalone_question', strict: true, schema: {
+      type: 'object', properties: { question: { type: 'string' } }, required: ['question'],
+      additionalProperties: false } } },
+  };
+  assertEquals(calls[0].body, { ...shared, max_completion_tokens: 400, reasoning_effort: GROQ_REASONING_EFFORT });
+  assertEquals(calls[1].body, { ...shared, max_tokens: 400, reasoning: { effort: GROQ_REASONING_EFFORT },
+    provider: rewriteProviders[1].requestFields!.provider });
+});
+
+Deno.test('rewriteQuestion — the same text is unchanged', async () => {
+  const { fetchImpl } = fakeFetch(() => rewritten(' thanks '));
+  const result = await rewriteQuestion('thanks', HISTORY, { providers: rewriteProviders, fetchImpl });
+  assertEquals([result.question, result.outcome, result.attempts.length], ['thanks', 'unchanged', 1]);
+});
+
+Deno.test('rewriteQuestion — every kind of failure moves on, and ends with the original message', async () => {
+  const failures: Array<[string, () => Response]> = [
+    ['http_error', () => new Response('nope', { status: 500 })],
+    ['network', () => { throw new TypeError('offline'); }],
+    ['invalid_response', () => new Response('not json')],
+    ['invalid_response', () => Response.json(null)],
+    ['invalid_response', () => Response.json({ choices: [{ message: { content: 'prose' } }] })],
+    ['invalid_response', () => Response.json({ choices: [{ message: { content: 'null' } }] })],
+    ['invalid_response', () => rewritten(7)],
+    ['invalid_response', () => rewritten('')],
+    ['invalid_response', () => rewritten('   ')],
+    ['invalid_response', () => rewritten('q'.repeat(1001))],
+  ];
+  for (const [outcome, reply] of failures) {
+    const { fetchImpl } = fakeFetch(reply, reply);
+    const result = await rewriteQuestion('how long?', HISTORY, { providers: rewriteProviders, fetchImpl });
+    assertEquals([result.question, result.outcome], ['how long?', 'failed'], outcome);
+    assertEquals(result.attempts.map(a => a.outcome), [outcome, outcome]);
+  }
+});
+
+Deno.test('rewriteQuestion — a stalled call or body is cut; the last provider gets the time left', async () => {
+  const hang = (init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
+  });
+  const stalledBody = () => new Response(new ReadableStream({ start() {} }));
+  for (const first of [hang, stalledBody]) {
+    const { fetchImpl } = fakeFetch(first, async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      return rewritten('How long did Cronix take?');
+    });
+    const result = await rewriteQuestion('how long?', HISTORY,
+      { providers: rewriteProviders, fetchImpl, timeoutMs: 500, attemptTimeoutMs: 15 });
+    assertEquals(result.attempts.map(a => a.outcome), ['timeout', 'rewritten']);
+  }
+  const { fetchImpl, calls } = fakeFetch(hang, hang);
+  // A fixed clock: a real timer can fire just before the deadline and let a second call start.
+  const spent = await rewriteQuestion('how long?', HISTORY, {
+    providers: rewriteProviders, fetchImpl, timeoutMs: 30, attemptTimeoutMs: 100, now: () => calls.length * 30,
+  });
+  assertEquals([spent.outcome, spent.question, calls.length], ['failed', 'how long?', 1]);
+});
+
+Deno.test('rewriteQuestion — without a provider of that model nothing is called', async () => {
+  const { fetchImpl, calls } = fakeFetch();
+  const smallOnly = [{ ...rewriteProviders[2] }];
+  for (const providers of [[], smallOnly]) {
+    assertEquals(await rewriteQuestion('how long?', HISTORY, { providers, fetchImpl }),
+      { question: 'how long?', outcome: 'failed', attempts: [] });
+  }
+  assertEquals(calls.length, 0);
 });

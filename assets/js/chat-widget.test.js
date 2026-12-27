@@ -968,3 +968,80 @@ describe('Chat Widget — privacy notice', () => {
     expect(getPanel().lastElementChild).toBe(notice);
   });
 });
+
+describe('Chat Widget — conversation history', () => {
+  useIsolatedTimers();
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    loadWidget('en');
+    clickBubble();
+  });
+
+  const reply = (answer, extra = {}) =>
+    Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ answer, sources: [], ...extra }) });
+  // By session: widgets from earlier tests still listen on the shared window.
+  const bodies = (mock) => questionCalls(mock)
+    .filter(([, init]) => init.headers['X-Session-Token'] === sessionStorage.getItem('cw_session_token'))
+    .map(([, init]) => JSON.parse(init.body));
+
+  async function send(text) {
+    getInput().value = text;
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(5000);
+  }
+
+  it('sends no history until a turn is complete, then the previous turns only', async () => {
+    let n = 0;
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(() => reply(`a${++n}`));
+    await send('q1');
+    await send('q2');
+    expect(bodies(fetchMock)).toEqual([
+      { message: 'q1', lang: 'en' },
+      { message: 'q2', lang: 'en', history: [{ question: 'q1', answer: 'a1' }] },
+    ]);
+  });
+
+  it('keeps the last 3 turns, with each answer cut to 600 characters', async () => {
+    let n = 0;
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(() => reply(`${++n}`.repeat(700)));
+    for (const text of ['q1', 'q2', 'q3', 'q4', 'q5']) await send(text);
+    const { history } = bodies(fetchMock).at(-1);
+    expect(history.map(turn => turn.question)).toEqual(['q2', 'q3', 'q4']);
+    expect(history.map(turn => turn.answer)).toEqual(['2', '3', '4'].map(d => d.repeat(600)));
+  });
+
+  it('leaves out failed turns and repeats the same body on automatic retries', async () => {
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation((_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.message === 'q2') return Promise.reject(new TypeError('Failed to fetch'));
+      return reply(`answer to ${body.message}`);
+    });
+    for (const text of ['q1', 'q2', 'q3']) await send(text);
+    const history = [{ question: 'q1', answer: 'answer to q1' }];
+    const sent = bodies(fetchMock);
+    expect(sent.filter(b => b.message === 'q2')).toEqual(Array(3).fill({ message: 'q2', lang: 'en', history }));
+    expect(sent.at(-1)).toEqual({ message: 'q3', lang: 'en', history });
+    const reports = fetchMock.mock.calls.filter(([, init]) => isReport(init));
+    expect(reports.map(([, init]) => JSON.parse(init.body))).toContainEqual({ report: 'network', message: 'q2' });
+  });
+
+  it('the provider retry button sends what the first attempt sent', async () => {
+    let n = 0;
+    const fetchMock = vi.spyOn(global, 'fetch').mockImplementation(() =>
+      reply(`a${++n}`, n === 2 ? { providerRetryAfterSeconds: 2 } : {}));
+    await send('q1');
+    getInput().value = 'q2';
+    getSendBtn().click();
+    await vi.advanceTimersByTimeAsync(5000);
+    document.querySelector('.cw-provider-retry').click();
+    await vi.advanceTimersByTimeAsync(100);
+    const [, first, retried] = bodies(fetchMock);
+    expect(retried).toEqual(first);
+    expect(retried.history).toEqual([{ question: 'q1', answer: 'a1' }]);
+    // The next question remembers the real answer, not the busy message before it.
+    await vi.advanceTimersByTimeAsync(5000);
+    await send('q3');
+    expect(bodies(fetchMock).at(-1).history).toEqual(
+      [{ question: 'q1', answer: 'a1' }, { question: 'q2', answer: 'a3' }]);
+  });
+});

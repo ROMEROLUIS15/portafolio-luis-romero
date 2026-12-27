@@ -84,7 +84,7 @@ Deno.test('statistics — one-sided Fisher exact test', () => {
 // ─── The whole command, with a fake endpoint, clock and file system ───────────
 
 const SECRET = 'synthetic-secret-value';
-interface Call { at: number; headers: Headers; body: { message: string; lang: string } }
+interface Call { at: number; headers: Headers; body: { message: string; lang: string; history?: unknown } }
 
 function harness(reply: (call: Call, index: number) => Response = () => Response.json(answered(GOOD))) {
   let time = Date.parse('2026-12-23T10:00:00Z');
@@ -235,4 +235,39 @@ Deno.test('comparison — a case whose question or checks changed is not compare
   h.files.set('evals/baseline.json', JSON.stringify(baseline));
   assertEquals(await run(ONE, h.deps), 0);
   assertEquals(h.report().comparison!.cases[0].result, 'not in baseline');
+});
+
+const FOLLOW_UP = 'follow-up: duration of the project just mentioned \\(es\\)';
+
+Deno.test('run — a follow-up case sends its history; other cases send none', async () => {
+  const h = harness(() => Response.json(answered('Un mes', ['cronix-stats.json'])));
+  assertEquals(await run(['--cases', `${FOLLOW_UP}|${availabilityEs.name.replace(/[()]/g, '.')}`,
+    '--repeats', '1', '--burst', '0'], h.deps), 0);
+  const followUp = GROUNDING.find((c) => c.history && c.ask === '¿Y cuánto tardó en hacerlo?')!;
+  assertEquals(h.calls.map((c) => c.body), [
+    { message: followUp.ask, lang: 'es', history: followUp.history },
+    { message: availabilityEs.ask, lang: 'es' },
+  ]);
+});
+
+Deno.test('comparison — history is part of the criteria only where a case has it', async () => {
+  const h = harness();
+  await run(['--cases', `${FOLLOW_UP}|current employer .en.`, '--repeats', '1', '--burst', '0'], h.deps);
+  const [plain, followUp] = h.report().cases;
+  assertEquals(plain.criteria, [employer.lang, employer.ask, employer.mustMatch, undefined, undefined,
+    [employer.requiredSource!].flat().join('|'), undefined].map(String).join(' ; '));
+  assertStringIncludes(followUp.criteria, '¿Qué es Cronix?');
+});
+
+Deno.test('follow-up cases — the checks match the answers they are meant for', () => {
+  const byAsk = (ask: string) => GROUNDING.find((c) => c.history && c.ask === ask)!;
+  const verdict = (ask: string, answer: string) => gradeAnswer(byAsk(ask), 200, answered(answer)).verdict;
+  assertEquals(verdict('¿Y cuánto tardó en hacerlo?', 'Le llevó un mes, en enero.'), 'pass');
+  assertEquals(verdict('¿Y cuánto tardó en hacerlo?', 'Lleva 8 meses.'), 'pass');
+  assertEquals(verdict('¿Y cuánto tardó en hacerlo?', 'No tengo ese detalle.'), 'fail');
+  assertEquals(verdict('contame más del segundo', 'Hidrobombas es un sitio web.'), 'pass');
+  assertEquals(verdict('contame más del segundo', 'Motosmax es un taller.'), 'fail');
+  assertEquals(verdict('was it secure?', 'Yes, Motosmax uses authentication.'), 'pass');
+  assertEquals(verdict('¿Dónde vive Luis?', 'Luis vive en Mérida.'), 'pass');
+  assertEquals(verdict('¿Dónde vive Luis?', 'Cronix se hizo en Mérida.'), 'fail');
 });

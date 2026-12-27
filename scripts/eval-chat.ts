@@ -80,7 +80,9 @@ export function gradeAnswer(c: EvalCase, status: number, body: unknown): Graded 
 /** What the baseline must share with a run for their pass counts to be comparable. */
 function criteriaOf(c: EvalCase): string {
   return [c.lang, c.ask, c.mustMatch, c.mustNotMatch, c.mustMatchAll?.join(' & '),
-    c.requiredSource && [c.requiredSource].flat().join('|'), c.requiresSources].map(String).join(' ; ');
+    c.requiredSource && [c.requiredSource].flat().join('|'), c.requiresSources,
+    // Only where present, so baselines saved without it still match.
+    ...(c.history ? [JSON.stringify(c.history)] : [])].map(String).join(' ; ');
 }
 
 // ─── Measures ─────────────────────────────────────────────────────────────────
@@ -398,7 +400,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
           'x-chat-traffic':  'eval',
           'x-chat-cache':    'skip',
         },
-        body: JSON.stringify({ message: c.ask, lang: c.lang }),
+        body: JSON.stringify({ message: c.ask, lang: c.lang, ...(c.history ? { history: c.history } : {}) }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       status = res.status;

@@ -19,7 +19,7 @@ OpenRouter available as an optional paid fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply migrations `001` through `015` with the CLI.
+Dashboard. Preview and apply migrations `001` through `016` with the CLI.
 
 ```bash
 supabase login
@@ -70,6 +70,9 @@ not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
 chat still answers, but no `chat_logs` row is stored.
+
+Apply migration `016` before deploying `chat` with conversation memory. Without it the
+chat still answers, but the rows of rewritten follow-ups are not stored.
 
 ```bash
 supabase functions deploy embed --remote=YOUR_PROJECT_REF
@@ -147,6 +150,7 @@ Push to your repo. Vercel will auto-deploy. The chat widget will appear as a flo
 Visitor clicks bubble
   → chat-widget.js sends POST to Edge Function
     → Validates origin, session token, message, atomic check_rate_limit RPC
+    → With history (last 3 turns), one short LLM call rewrites the message as a standalone question, used by every step below; the generator never sees the history
     → In-process gte-small embedding (HTTP fallback to embed Edge Function)
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
@@ -169,6 +173,9 @@ also store `diagnostic_id` (the one in the console events) and `attempts`: one e
 model call, in order, with `provider`, `upstream` (the host OpenRouter reports), `model`,
 `outcome`, `reason` (why it was rejected, from a closed list), `httpStatus`, `latencyMs`,
 `promptTokens`, `completionTokens` and `costUsd`. Absent values are omitted.
+
+A rewritten follow-up also stores `standalone_question`, erased after 90 days like
+`question`. Rewrite attempts are exported to Langfuse as `rewrite` spans, without text.
 
 Failure outcomes: `retrieval_error`, `provider_error`, `unhandled_error` (HTTP 500);
 `rate_limited`, `invalid_output`, `invalid_evidence` (no usable answer); and, reported by

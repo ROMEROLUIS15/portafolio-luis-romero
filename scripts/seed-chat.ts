@@ -33,7 +33,9 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     '3) un modelo de re-ranqueo (rerank-3) los ordena por relevancia y pasan los 6 mejores; ' +
     '4) un LLM (gpt-oss-120b en Groq, con OpenRouter como respaldo, temperatura 0,1) redacta la respuesta y cita sus fuentes. ' +
     'Stack de este chat: TypeScript y Deno en Supabase Edge Functions, PostgreSQL con pgvector y un widget en ' +
-    'JavaScript sin frameworks. El pipeline está escrito a mano, sin LangChain ni LlamaIndex.',
+    'JavaScript sin frameworks. El pipeline está escrito a mano, sin LangChain ni LlamaIndex. ' +
+    'Tiene memoria de la conversación: si la pregunta depende de lo anterior, un modelo la reescribe como ' +
+    'pregunta completa antes de buscar.',
     'Cómo se evalúa este chat del portafolio (este agente, asistente o chatbot) y cómo evita inventar datos o respuestas. ' +
     'Si ningún fragmento supera el umbral de similitud, responde que no tiene el dato sin llamar al modelo. ' +
     'El modelo debe citar los fragmentos que usó, y el código rechaza una respuesta sin citas o con una cita que no existe. ' +
@@ -54,7 +56,9 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     '3) a re-ranking model (rerank-3) sorts them by relevance and the best 6 go on; ' +
     '4) an LLM (gpt-oss-120b on Groq, with OpenRouter as fallback, temperature 0.1) writes the answer and cites its sources. ' +
     'Stack of this chat: TypeScript and Deno on Supabase Edge Functions, PostgreSQL with pgvector, and a ' +
-    'framework-free JavaScript widget. The pipeline is hand-written, without LangChain or LlamaIndex.',
+    'framework-free JavaScript widget. The pipeline is hand-written, without LangChain or LlamaIndex. ' +
+    'It has conversation memory: if a question depends on what came before, a model rewrites it as a ' +
+    'complete question before searching.',
     'How this portfolio chat (this agent, assistant or chatbot) is evaluated, and how it avoids making things up. ' +
     'If no chunk passes the similarity threshold, it says it does not have the detail without calling the model. ' +
     'The model must cite the chunks it used, and the code rejects an answer with no citation or with one that does not exist. ' +

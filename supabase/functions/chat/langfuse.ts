@@ -3,7 +3,9 @@
 // TraceInput has no field for the question, the answer, the session token or
 // the message hash, and the builder reads only the fields it names.
 
-import { type Lang, type LlmAttempt, type RerankAttempt, rerankWarnings } from './lib.ts';
+import {
+  type Lang, type LlmAttempt, type RerankAttempt, rerankWarnings, type RewriteAttempt, rewriteWarnings,
+} from './lib.ts';
 
 const LANGFUSE_TIMEOUT_MS = 3000;
 
@@ -25,6 +27,8 @@ export interface TraceTiming {
   embedding?: Phase;
   retrieval?: Phase;
   /** Provider attempts run one after another from `startMs`. */
+  rewrite?: { startMs: number; attempts: RewriteAttempt[] };
+  /** As above. */
   rerank?: { startMs: number; attempts: RerankAttempt[] };
   /** Model attempts run one after another from here. */
   generationStartMs?: number;
@@ -117,8 +121,34 @@ export function buildTracePayload(input: TraceInput) {
   const spans = [span('chat', timing.startMs, input.endMs, failed
     ? { 'langfuse.observation.level': 'ERROR', 'langfuse.observation.status_message': outcome } : {}, rootId)];
 
+  if (timing.rateLimit) {
+    spans.push(span('rate_limit', timing.rateLimit.startMs, timing.rateLimit.startMs + timing.rateLimit.durationMs));
+  }
+
+  const rewriteAttempts = timing.rewrite?.attempts ?? [];
+  const rewriteWarned = new Set(rewriteWarnings(rewriteAttempts));
+  let rewriteStart = timing.rewrite?.startMs ?? timing.startMs;
+  for (const attempt of rewriteAttempts) {
+    const end = rewriteStart + attempt.latencyMs;
+    const warned = rewriteWarned.has(attempt);
+    const { promptTokens, completionTokens, costUsd } = attempt;
+    spans.push(span('rewrite', rewriteStart, end, {
+      'langfuse.observation.type': 'generation',
+      'langfuse.observation.level': warned ? 'WARNING' : undefined,
+      'langfuse.observation.status_message': warned ? attempt.outcome : undefined,
+      'langfuse.observation.model.name': attempt.model,
+      'langfuse.observation.usage_details': promptTokens === undefined && completionTokens === undefined
+        ? undefined : JSON.stringify({ input: promptTokens, output: completionTokens }),
+      'langfuse.observation.cost_details': costUsd === undefined ? undefined : JSON.stringify({ total: costUsd }),
+      'langfuse.observation.metadata.provider': attempt.provider,
+      'langfuse.observation.metadata.outcome': attempt.outcome,
+      'langfuse.observation.metadata.http_status': attempt.httpStatus,
+    }));
+    rewriteStart = end;
+  }
+
   for (const [name, phase] of [
-    ['rate_limit', timing.rateLimit], ['cache_lookup', timing.cacheLookup],
+    ['cache_lookup', timing.cacheLookup],
     ['embedding', timing.embedding], ['retrieval', timing.retrieval],
   ] as const) {
     if (phase) spans.push(span(name, phase.startMs, phase.startMs + phase.durationMs));
