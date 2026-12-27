@@ -16,11 +16,8 @@
  * Requires: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { CHAT_SOURCE } from '../supabase/functions/chat/lib.ts';
-import { clearCachedAnswers } from './cached-answers.ts';
-
-const SOURCE = CHAT_SOURCE;
+import { seedSource } from './seed-source.ts';
 
 export const CONTENT: Record<'es' | 'en', string[]> = {
   es: [
@@ -45,6 +42,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'con una línea base. En la medición del 26 de diciembre de 2026, el re-ranqueo subió del 67,5 % al 97,5 % las veces ' +
     'en que el fragmento correcto queda primero (40 preguntas). ' +
     'El código es público en github.com/ROMEROLUIS15/portafolio-luis-romero.',
+    'Decisiones de diseño de este chat del portafolio y las alternativas que Luis descartó (trade-offs). ' +
+    'Comparó query rewrite, multi-query y HyDE con las mismas preguntas y no los adoptó para buscar: casi no ' +
+    'respondían más preguntas, y sumaban una llamada extra al modelo. Lo que sí mejoró fue agregar un re-ranqueo y ' +
+    'completar el contenido que faltaba. Solo reescribe la pregunta cuando depende de lo anterior en la conversación. ' +
+    'Prefirió escribir el pipeline a mano en lugar de usar un framework de orquestación.',
   ],
   en: [
     'How this portfolio chat (this chatbot, assistant or AI agent) works, and its architecture. ' +
@@ -68,43 +70,14 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'with a baseline. In the measurement of December 26, 2026, re-ranking raised how often the right chunk comes first ' +
     'from 67.5% to 97.5% (40 questions). ' +
     'The code is public at github.com/ROMEROLUIS15/portafolio-luis-romero.',
+    'Design decisions of this portfolio chat and the alternatives Luis rejected (trade-offs). ' +
+    'He compared query rewriting, multi-query and HyDE on the same questions and did not adopt them for the search: ' +
+    'they answered hardly any more questions and added an extra model call. What did improve it was adding re-ranking ' +
+    'and filling in the missing content. It only rewrites a question when it depends on what came before in the ' +
+    'conversation. He chose to write the pipeline by hand instead of using an orchestration framework.',
   ],
 };
 
-async function main(): Promise<void> {
-  const env = (name: string) => {
-    const value = Deno.env.get(name);
-    if (!value) throw new Error(`Missing env var: ${name}`);
-    return value;
-  };
-  const url     = env('SUPABASE_URL');
-  const anonKey = env('SUPABASE_ANON_KEY');
-  const supabase = createClient(url, env('SUPABASE_SERVICE_ROLE_KEY'));
-
-  const rows = [];
-  for (const lang of ['es', 'en'] as const) {
-    for (const [chunk_index, content] of CONTENT[lang].entries()) {
-      const res = await fetch(`${url}/functions/v1/embed`, {
-        method:  'POST',
-        headers: { Authorization: `Bearer ${anonKey}`, 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ input: content }),
-      });
-      if (!res.ok) throw new Error(`embed HTTP ${res.status}`);
-      const { embedding } = await res.json();
-      rows.push({ content, embedding, metadata: { source: SOURCE, lang, chunk_index, created_at: new Date().toISOString() } });
-    }
-  }
-
-  // Embedded first, so a failed request leaves the previous rows in place.
-  const del = await supabase.from('documents').delete().eq('metadata->>source', SOURCE);
-  if (del.error) throw new Error(`delete failed: ${del.error.message}`);
-  const { error } = await supabase.from('documents').insert(rows);
-  if (error) throw new Error(`insert failed: ${error.message}`);
-  const cacheError = await clearCachedAnswers(supabase, SOURCE);
-  if (cacheError) throw new Error(`rows inserted, but clearing cached answers failed: ${cacheError}`);
-  console.log(`[seed] Inserted ${rows.length} "${SOURCE}" rows and cleared the cached answers that cited it.`);
-}
-
 if (import.meta.main) {
-  await main();
+  await seedSource(CHAT_SOURCE, CONTENT);
 }

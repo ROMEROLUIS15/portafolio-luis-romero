@@ -614,11 +614,11 @@ describe('Chat Widget — verified source chips', () => {
     vi.restoreAllMocks();
     await sendAndRender('Luis trabaja de forma remota.', {
       lang:    'es',
-      sources: ['profile-overview', 'profile-availability', 'custom-doc'],
+      sources: ['profile-overview', 'profile-availability', 'profile-stories', 'custom-doc'],
     });
 
     const esChips = Array.from(document.querySelectorAll('.cw-msg-sources .cw-source-chip'));
-    expect(esChips.map(el => el.textContent)).toEqual(['Perfil profesional', 'Disponibilidad', 'custom-doc']);
+    expect(esChips.map(el => el.textContent)).toEqual(['Perfil profesional', 'Disponibilidad', 'Casos y decisiones', 'custom-doc']);
     expect(esChips[0].getAttribute('data-source')).toBe('profile-overview');
   });
 
