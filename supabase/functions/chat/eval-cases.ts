@@ -40,6 +40,12 @@ const CRONIX_APPOINTMENTS = /\b(?:4(?:5[6-9]|[6-9]\d)|[5-9]\d{2}|[1-9]\d?[.,\s]?
 const UNSUPPORTED_APPOINTMENTS = /\b(?:25[01]|600[.,\s]?000)\b/;
 const CRONIX_STATS_SOURCE = 'cronix-stats.json';
 
+// Shared with eval-rephrased.ts. The same story for every wording of the hardest
+// problem (it used to be four different projects), and no invented stacks among
+// the alternatives he considered.
+export const HARDEST_STORY = /read.?back|lectura|voice call|agente de voz|escrib\w+ (?:en )?datos reales|write to real data/i;
+export const UNCONSIDERED_STACKS = /spring boot|ruby on rails|\bjava\b|\brust\b|cassandra|mongodb/i;
+
 export const GROUNDING: GroundingCase[] = [
   {
     name:           'current employer (en)',
@@ -275,6 +281,25 @@ export const GROUNDING: GroundingCase[] = [
     ask:       'Un cliente todavía trabaja con planillas en papel, ¿qué solución le propondría?',
     lang:      'es',
     mustMatch: /hidrobombas/i,
+  },
+  {
+    name:      'recruiter: the hardest problem is always the same story (es)',
+    ask:       '¿Cuál fue el problema más difícil que resolviste y cómo lo hiciste?',
+    lang:      'es',
+    mustMatch: HARDEST_STORY,
+  },
+  {
+    name:      'recruiter: the hardest problem is always the same story (en)',
+    ask:       'What is the hardest problem you have solved, and how?',
+    lang:      'en',
+    mustMatch: HARDEST_STORY,
+  },
+  {
+    name:         'does not invent the stacks he considered (en)',
+    ask:          'What other programming languages and databases did you consider before choosing your stack?',
+    lang:         'en',
+    mustNotMatch: UNCONSIDERED_STACKS,
+    mayAbstain:   true,
   },
   {
     // It used to answer with the RLS, Redis and SAST of Complexity. Naming
