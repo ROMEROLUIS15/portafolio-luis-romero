@@ -36,8 +36,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     '5) Convirtió cada fallo en un caso de prueba permanente.',
     // motos-max-cordialidad #11
     '### Motosmax Cordialidad - Decisión técnica y alternativas que descartó (trade-offs)\n' +
-    'El límite de 100 peticiones por hora por IP bloqueaba a usuarios legítimos, porque un taller entero comparte una ' +
-    'sola IP. Luis comparó cuatro caminos. Descartó subir solo el límite: el problema volvía al crecer el equipo. ' +
+    'El límite de 100 peticiones por hora por IP podía bloquear a usuarios legítimos: un taller entero comparte una ' +
+    'sola IP y cada pantalla abierta hacía 120 por hora. Luis lo reprodujo en local y comparó cuatro caminos. Descartó subir solo el límite: el problema volvía al crecer el equipo. ' +
     'Descartó consultar con menos frecuencia: empeoraba el producto. Descartó pasar a WebSocket: el hosting gratuito ' +
     'suspende el proceso y cortaría las conexiones. Eligió contar por usuario y calcular el límite a partir del ' +
     'tráfico real de la aplicación, con una prueba que falla si ambos números se acercan.',
@@ -49,11 +49,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'palabras del cliente en lugar de dejar que la calcule el modelo.',
     // CV, ibime-connect #20, this repository
     'Cómo controla Luis el costo de los modelos de lenguaje (tokens, presupuesto, inferencia). ' +
-    'Baja el gasto evitando llamadas innecesarias. En IBIME Connect, un clasificador por reglas y las respuestas ' +
-    'directas de la base de datos evitan llamar al modelo, los embeddings se guardan en caché en Redis y un control ' +
+    'Baja el gasto evitando llamadas innecesarias. En IBIME Connect, los saludos se responden sin modelo, un ' +
+    'clasificador por reglas y las respuestas directas de la base de datos también evitan llamarlo, los embeddings se guardan en caché en Redis y un control ' +
     'vigila el consumo por minuto y por día frente a la cuota. En Cronix, rutas deterministas resuelven la mayoría de ' +
-    'los casos sin modelo. En Voice Call Agent mide el costo real, unos 0,06 USD por llamada de unos 2 minutos, junto ' +
-    'con la calidad y la latencia. En este chat del portafolio usa primero un proveedor gratuito, guarda en caché las ' +
+    'los casos sin modelo. En Voice Call Agent estima el costo por llamada, unos 0,06 USD en llamadas de práctica ' +
+    'de unos 2 minutos, sin contar la telefonía, y mide la calidad y la latencia. En este chat del portafolio usa primero un proveedor gratuito, guarda en caché las ' +
     'respuestas y deja uno de pago solo como respaldo.',
     // cmms-hidrobombas-merida #56
     '### CMMS Hidrobombas Mérida - Un error que le dejó una lección a Luis\n' +
@@ -64,8 +64,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     // cronix #40
     '### Cronix - Un incidente en producción y cómo lo resolvió Luis\n' +
     'En octubre de 2026 la base de datos dejó de responder. Luis buscó qué la agotaba en lugar de solo reiniciarla: ' +
-    'las pantallas del panel escuchaban los cambios de la base en tiempo real, y eso sumaba más de un millón de ' +
-    'consultas, el mayor consumo de todos. Quitó esas suscripciones de todo el panel y las reemplazó por avisos ' +
+    'las pantallas del panel escuchaban los cambios de la base en tiempo real, y eso sumaba 1,17 millones de ' +
+    'consultas internas, el mayor consumo de todos, y ayudó a agotarla. Quitó esas suscripciones de todo el panel y las reemplazó por avisos ' +
     'directos (Broadcast) que no pasan por la base, con consultas espaciadas donde bastaban, y lo cubrió con pruebas.',
     // CV
     'Cómo trabaja Luis con clientes que no son técnicos (de la necesidad del negocio al producto). ' +
@@ -113,8 +113,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'nothing. 4) He made the code verify that the caller really said the requested day, and ask for it when they did ' +
     'not. 5) He turned each failure into a permanent test case.',
     '### Motosmax Cordialidad - A technical decision and the alternatives he rejected (trade-offs)\n' +
-    'A limit of 100 requests per hour per IP blocked legitimate users, because a whole workshop shares one IP. Luis ' +
-    'compared four options. He rejected only raising the limit: the problem came back as the team grew. He rejected ' +
+    'A limit of 100 requests per hour per IP could block legitimate users: a whole workshop shares one IP and each open ' +
+    'screen made 120 per hour. Luis reproduced it locally and compared four options. He rejected only raising the limit: the problem came back as the team grew. He rejected ' +
     'polling less often: it made the product worse. He rejected moving to WebSocket: the free hosting suspends the ' +
     'process and would drop the connections. He chose to count per user and to derive the limit from the real traffic ' +
     'of the application, with a test that fails if the two numbers get close.',
@@ -124,10 +124,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'reads the booking back and rejected it: 11 of 17 test conversations stalled. He chose to have the code work out ' +
     'the date from the caller\'s words instead of letting the model do it.',
     'How Luis controls the cost of language models (tokens, budget, inference). ' +
-    'He lowers spending by avoiding unnecessary calls. In IBIME Connect, a rule-based classifier and answers straight ' +
-    'from the database avoid calling the model, embeddings are cached in Redis, and a control watches usage per minute ' +
+    'He lowers spending by avoiding unnecessary calls. In IBIME Connect, greetings are answered without a model, a ' +
+    'rule-based classifier and answers straight from the database also avoid calling it, embeddings are cached in Redis, and a control watches usage per minute ' +
     'and per day against the quota. In Cronix, deterministic routes solve most cases without a model. In Voice Call ' +
-    'Agent he measures the real cost, about 0.06 USD per call of about 2 minutes, together with quality and latency. ' +
+    'Agent he estimates the cost per call, about 0.06 USD in practice calls of about 2 minutes, not counting ' +
+    'telephony, and measures quality and latency. ' +
     'In this portfolio chat he uses a free provider first, caches the answers and keeps a paid one only as a backup.',
     '### CMMS Hidrobombas Merida - A mistake that taught Luis a lesson\n' +
     'The AI assistant returned error 500 in production while every test was green. Luis found the cause: the test ' +
@@ -136,8 +137,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'production. The lesson: a mock that invents the API it claims to verify proves nothing.',
     '### Cronix - A production incident and how Luis solved it\n' +
     'In October 2026 the database stopped responding. Luis looked for what was exhausting it instead of only restarting ' +
-    'it: the dashboard screens listened to database changes in real time, which added up to more than a million ' +
-    'queries, the largest consumer of all. He removed those subscriptions from the whole dashboard and replaced them ' +
+    'it: the dashboard screens listened to database changes in real time, which added up to 1.17 million ' +
+    'internal queries, the largest consumer of all, and helped exhaust it. He removed those subscriptions from the whole dashboard and replaced them ' +
     'with direct messages (Broadcast) that do not go through the database, with spaced polling where it was enough, and ' +
     'covered it with tests.',
     'How Luis works with non-technical clients (from the business need to the product). ' +
