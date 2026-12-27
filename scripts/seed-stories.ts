@@ -88,6 +88,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'cuenta únicamente si el agente acababa de proponerla. En el inventario, Luis corrigió una condición de carrera ' +
     'que podía vender dos veces el mismo repuesto: cada cambio de stock bloquea la fila y ocurre en una sola ' +
     'transacción, todo o nada.',
+    // Told by Luis on 2026-12-27
+    'Qué le cuesta a Luis, su debilidad como ingeniero y qué está mejorando. ' +
+    'Tendía a hacer cambios demasiado grandes: en Cronix integró pull requests de más de 38.000 líneas, muy difíciles ' +
+    'de revisar. Hoy divide el trabajo en entregas pequeñas, cada una con sus pruebas. También sigue mejorando su ' +
+    'inglés hablado: lee y escribe textos técnicos con soltura, y practica la conversación.',
   ],
   en: [
     '### Voice Call Agent - The hardest problem Luis has solved\n' +
@@ -145,6 +150,10 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'then does the model write with that data. A purchase order is only created as a draft, and a "yes" counts only if ' +
     'the agent had just proposed it. In the inventory, Luis fixed a race condition that could sell the same part ' +
     'twice: every stock change locks the row and happens in a single transaction, all or nothing.',
+    'What Luis finds hard, his weakness as an engineer and what he is improving. ' +
+    'He used to make changes that were too large: in Cronix he merged pull requests of more than 38,000 lines, very hard ' +
+    'to review. Today he splits the work into small deliveries, each with its tests. He also keeps improving his spoken ' +
+    'English: he reads and writes technical texts with ease, and practices conversation.',
   ],
 };
 

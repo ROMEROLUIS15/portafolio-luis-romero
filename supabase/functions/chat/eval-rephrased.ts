@@ -25,9 +25,8 @@ const TOPICS: Topic[] = [
     ],
   },
   {
-    // Nothing in the knowledge base until Luis writes it.
     id: 'weakness',
-    checks: { mayAbstain: true },
+    checks: { mustMatch: /grandes|too large|38[.,]000|ingl[eé]s|english/i },
     questions: [
       ['es', 'Si tuvieras que elegir una habilidad técnica que hoy te saca canas verdes y quieres dominar este año, ¿cuál sería?'],
       ['es', 'che una consulta en que sentis q te falta pulir un poco mas el perfil actualmente?'],
