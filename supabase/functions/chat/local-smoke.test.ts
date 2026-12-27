@@ -64,7 +64,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   const cache = new Map<string, Answer>();
   const events: Telemetry[] = [];
   const rejectedRequests: string[] = [];
-  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, models: 0, generationReads: 0, cronixWrites: 0 };
+  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, closest: 0, models: 0, generationReads: 0, cronixWrites: 0 };
   let cronixGeneration = GEN_BEFORE;
   let getterUnavailable = false;
   let pausedModel: { started: PromiseWithResolvers<void>; resume: PromiseWithResolvers<void>;
@@ -77,6 +77,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   let systemPrompt: string | undefined;
   let handler: Handler | undefined;
   let providerErrors: Array<{ status?: number; wait?: string }> = [];
+  let modelAbstains = false;
 
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info };
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -134,6 +135,13 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
           id: 1, content: fixture.answer, source: fixture.source, lang: fixture.lang, similarity: 0.99,
         }] : []);
       }
+      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents`: {
+        calls.closest++;
+        const { query_lang, match_count } = await request.json();
+        assert.equal(match_count, 8);
+        return Response.json([{ id: 2, content: 'A closer fixture fact.', source: 'profile-overview',
+          lang: query_lang, similarity: 0.9 }]);
+      }
       case `POST ${GROQ_URL}`: {
         calls.models++;
         const error = providerErrors.shift();
@@ -151,7 +159,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
           pausedModel.started.resolve();
           await pausedModel.resume.promise;
         }
-        return Response.json({ choices: [{ message: { content: JSON.stringify({
+        return Response.json({ choices: [{ message: { content: JSON.stringify(modelAbstains
+          ? { status: 'abstained', answer: '', sourceIds: [] } : {
           status: 'answered', answer: fixture.answer, sourceIds: ['chunk-1'],
         }) } }] });
       }
@@ -387,6 +396,31 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         }
         logged.delete(token);
       }
+    });
+
+    await t.step('an off-topic question that abstains twice returns the fallback and is not cached', async () => {
+      cache.clear();
+      const question = 'What is a carbonara recipe?';
+      fixture = FIXTURES[1];
+      activeMessage = question;
+      modelAbstains = true;
+      const token = crypto.randomUUID();
+      const completed = Promise.withResolvers<void>();
+      logged.set(token, completed);
+      const before = { ...calls };
+      const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+        method: 'POST',
+        headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
+        body: JSON.stringify({ message: question, lang: 'en' }),
+      }));
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { answer: FALLBACK.en, sources: [] });
+      await completed.promise;
+      logged.delete(token);
+      assert.deepEqual([calls.models - before.models, calls.closest - before.closest], [2, 1]);
+      assert.equal(events.filter(event => event.event === 'chat_response').at(-1)?.outcome, 'abstained');
+      assert.equal(cache.size, 0);
+      modelAbstains = false;
     });
 
     await t.step('the cache-skip header neither reads nor writes the cache', async () => {

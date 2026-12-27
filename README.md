@@ -139,6 +139,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Re-ranking         ← Opcional: Voyage y luego OpenRouter (rerank-3), quedan 6; si fallan, los primeros 6 híbridos
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
+  ├─ Segunda lectura    ← Solo si el modelo se abstiene: suma los 8 fragmentos más cercanos por coseno y vuelve a preguntar, dentro del mismo plazo
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
   ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
@@ -598,6 +599,9 @@ resultados del chat si RRF lo deja fuera. El umbral sigue siendo `0.75`. El chat
 usa `match_documents` solo si la RPC híbrida no está disponible; los errores
 durante la ejecución de la RPC no activan ese respaldo.
 
+Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 8
+fragmentos más cercanos por coseno (`match_documents`).
+
 ### 3. Secrets de la Edge Function
 
 En el dashboard, en **Edge Functions → Secrets**, configure `GROQ_API_KEY` y
@@ -635,7 +639,7 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v13` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v14` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash

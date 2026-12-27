@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v13` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v14` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -162,6 +162,7 @@ Visitor clicks bubble
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns fallback without calling the LLM
     → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
+    → If the model abstains, one second look adds the 8 closest chunks by cosine (match_documents), within the same deadline
     → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
