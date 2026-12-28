@@ -5,8 +5,8 @@
  * mistake, the cost of LLMs. Without them the agent had no answer, told a
  * different story for each wording, or invented one.
  *
- * Every statement comes from a merged pull request or from the code of the
- * project it names. A chunk about one project opens with its CV heading, which
+ * Every statement comes from a merged pull request, from the code of the
+ * project it names, or from Luis. A chunk about one project opens with its CV heading, which
  * is how the prompt keeps each project's facts apart.
  *
  * Idempotent, like the other seeds.
@@ -72,8 +72,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'Parte de cómo trabaja hoy la gente, no de la tecnología. En CMMS Hidrobombas Mérida la empresa inspeccionaba con ' +
     'una hoja de papel: la convirtió en un formulario guiado de 13 pasos que funciona sin señal, con firma en pantalla ' +
     'y PDF al final. En IBIME Connect priorizó el roadmap junto a bibliotecarios y el área de informática. En Motosmax ' +
-    'Cordialidad entregó por fases y llevó el agente a WhatsApp, donde ya estaban los clientes del taller. Cada cambio ' +
-    'parte de una especificación escrita antes de programar.',
+    'Cordialidad entregó por fases y llevó el agente a WhatsApp, donde ya estaban los clientes del taller. Los ' +
+    'proyectos nuevos y los cambios grandes parten de una especificación escrita antes de programar.',
     // cmms-hidrobombas-merida #17 and SECURITY.md
     '### CMMS Hidrobombas Mérida - Seguridad y protección de datos\n' +
     'El acceso se controla en dos capas: el rol del usuario y la pertenencia de cada dato. Un técnico solo ve sus ' +
@@ -100,6 +100,45 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'y construir la arquitectura interna que sostiene el producto. Disfruta hacerse cargo de un producto completo, desde ' +
     'el problema del cliente hasta su puesta en producción. Orienta su carrera hacia AI Engineer y Forward Deployed ' +
     'Engineer, roles que unen ingeniería, criterio de negocio y trabajo directo con el cliente.',
+    // Told by Luis on 2026-12-28; mobile-app-server #984 and #537, BACFAC-1065
+    'Cómo responde Luis ante una caída del servidor o un incidente en producción, también de madrugada. Primero ' +
+    'recupera el servicio: si la caída la causó un cambio reciente, vuelve a la versión anterior. Después busca la ' +
+    'causa en registros y métricas, la corrige y agrega una prueba o una alerta. En Complexity (Proyecto Factory) ' +
+    'operó y reforzó el despliegue automático en AWS (Auto Scaling con instance refresh): agregó un control que marca ' +
+    'como fallido el despliegue si la aplicación no responde, y envió los registros de staging a CloudWatch para ' +
+    'detectar caídas sin entrar a la máquina. También revirtió en 17 minutos un pase a producción integrado por ' +
+    'error, antes de que se publicara.',
+    // Told by Luis on 2026-12-28
+    'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura, y entiende mejor de lo que ' +
+    'habla: en una reunión sigue gran parte de la conversación, y hablar es lo que está practicando.',
+    // Told by Luis on 2026-12-28
+    'Experiencia de Luis con equipos, liderazgo y mentoría. No ha sido mentor formal de desarrolladores junior; ha ' +
+    'dado consejos puntuales. Su experiencia de liderazgo es la coordinación del desarrollo de software en IBIME ' +
+    'Connect.',
+    // Approved by Luis on 2026-12-28; from the CV and the documentation of each project
+    'Técnicas que usa Luis para crear agentes de IA y cómo construye un agente de IA. Orquestación con grafos de ' +
+    'estado: LangGraph en IBIME Connect (extractor, validador y corrector, con reintentos limitados), en CMMS ' +
+    'Hidrobombas Mérida (varios grafos) y en Motosmax Cordialidad; Pipecat Flows en Voice Call Agent, y un motor ' +
+    'propio, sin framework, en Cronix. Tool calling restringido: el modelo solo ve las herramientas y los argumentos ' +
+    'permitidos (Cronix). RAG: embeddings, búsqueda híbrida (semántica y por palabras), Reciprocal Rank Fusion, ' +
+    're-ranking y umbral de similitud (el chat de este portafolio). Enrutamiento determinista: las intenciones claras ' +
+    'se resuelven por código, sin llamar al modelo (Cronix, IBIME Connect). Memoria: de sesión en Motosmax ' +
+    'Cordialidad; en el chat de este portafolio, reescritura de la pregunta según la conversación. Salidas ' +
+    'estructuradas con esquema JSON y fallback entre modelos y proveedores (el chat de este portafolio). Evaluación: ' +
+    'golden conversations, DeepEval y LLM-as-a-Judge, con bloqueo del despliegue si el agente empeora (Cronix). ' +
+    'Observabilidad: trazas, tokens, latencia p50/p95 y errores, con LangSmith en Cronix y Langfuse en Complexity y ' +
+    'en el chat de este portafolio.',
+    'Técnicas anti-alucinación de Luis: cómo evita que un agente de IA invente datos o actúe mal (guardrails). Modelo ' +
+    'fuera del camino crítico: si el dato está en la base, responde el código (IBIME Connect, Cronix). Confirmation ' +
+    'gate de dos turnos: las herramientas quedan bloqueadas hasta que el usuario confirma (agente de WhatsApp de ' +
+    'Cronix). Filtro de argumentos: descarta los que el modelo agrega sin estar declarados (Cronix). Anclaje a lo ' +
+    'dicho (grounding): cada nombre, teléfono, fecha y hora debe venir del usuario; si no, se rechaza (Cronix). ' +
+    'Fechas calculadas por código, no por el modelo (Cronix). Resolución de entidades: comparación fonética y ' +
+    'aproximada con umbral de 0,80; ante la duda, pregunta (agente de voz de Cronix). Deduplicación, aislamiento por ' +
+    'negocio y reglas en la base de datos antes de escribir (Cronix). LLM-as-a-Judge: un segundo modelo revisa la ' +
+    'operación y puede vetarla (Cronix). Guardrail de salida: detecta afirmaciones falsas y las reemplaza por un ' +
+    'mensaje seguro (IBIME Connect). Cita de la fuente y acuerdo entre dos modelos para cada dato extraído ' +
+    '(Complexity). Citas obligatorias y abstención: sin evidencia, no responde (el chat de este portafolio).',
   ],
   en: [
     '### Voice Call Agent - The hardest problem Luis has solved\n' +
@@ -146,7 +185,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'with a paper sheet: he turned it into a guided 13-step form that works without signal, with an on-screen ' +
     'signature and a PDF at the end. At IBIME Connect he prioritized the roadmap together with librarians and the IT ' +
     'area. At Motosmax Cordialidad he delivered in phases and brought the agent to WhatsApp, where the workshop\'s ' +
-    'customers already were. Every change starts from a specification written before coding.',
+    'customers already were. New projects and large changes start from a specification ' +
+    'written before coding.',
     '### CMMS Hidrobombas Merida - Security and data protection\n' +
     'Access is controlled in two layers: the user\'s role and the ownership of each record. A technician only sees ' +
     'their own reports and the equipment assigned to them; any other direct access gets a 403. Sessions use JWT with ' +
@@ -168,6 +208,39 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'building the internal architecture that supports the product. He enjoys owning a complete product, from the ' +
     'client\'s problem to production. He is steering his career toward AI Engineer and Forward Deployed Engineer roles, ' +
     'which combine engineering, business judgment and direct work with clients.',
+    'How Luis responds to a server outage or a production incident, also in the middle of the night. He first ' +
+    'restores the service: if a recent change caused the outage, he goes back to the previous version. Then he looks ' +
+    'for the cause in logs and metrics, fixes it and adds a test or an alert. At Complexity (Factory project) he ' +
+    'operated and strengthened the automatic deployment on AWS (Auto Scaling with instance refresh): he added a check ' +
+    'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
+    'to detect outages without entering the machine. He also reverted in 17 minutes a promotion to production merged ' +
+    'by mistake, before it was published.',
+    'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease, and understands better ' +
+    'than he speaks: in a meeting he follows much of the conversation, and speaking is what he is practicing.',
+    'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
+    'has given occasional advice. His leadership experience is coordinating software development at IBIME Connect.',
+    'Techniques Luis uses to create AI agents and how he builds an AI agent. Orchestration with state graphs: ' +
+    'LangGraph at IBIME Connect (extractor, validator and corrector, with bounded retries), in CMMS Hidrobombas ' +
+    'Merida (several graphs) and in Motosmax Cordialidad; Pipecat Flows in Voice Call Agent, and his own engine, ' +
+    'without a framework, in Cronix. Restricted tool calling: the model only sees the allowed tools and arguments ' +
+    '(Cronix). RAG: embeddings, hybrid search (semantic and by words), Reciprocal Rank Fusion, re-ranking and a ' +
+    'similarity threshold (this portfolio chat). Deterministic routing: clear intents are solved by code, without ' +
+    'calling the model (Cronix, IBIME Connect). Memory: per session in Motosmax Cordialidad; in this portfolio chat, ' +
+    'rewriting the question from the conversation. Structured outputs with a JSON schema and fallback between models ' +
+    'and providers (this portfolio chat). Evaluation: golden conversations, DeepEval and LLM-as-a-Judge, blocking the ' +
+    'deployment if the agent gets worse (Cronix). Observability: traces, tokens, p50/p95 latency and errors, with ' +
+    'LangSmith in Cronix and Langfuse at Complexity and in this portfolio chat.',
+    'Luis\'s anti-hallucination techniques: how he keeps an AI agent from making up data or acting wrongly ' +
+    '(guardrails). Model out of the critical path: if the fact is in the database, the code answers (IBIME Connect, ' +
+    'Cronix). Two-turn confirmation gate: the tools stay blocked until the user confirms (Cronix WhatsApp agent). ' +
+    'Argument filter: drops the ones the model adds without being declared (Cronix). Grounding in what was said: ' +
+    'every name, phone, date and time must come from the user; otherwise it is rejected (Cronix). Dates computed by ' +
+    'code, not by the model (Cronix). Entity resolution: phonetic and fuzzy matching with a 0.80 threshold; when in ' +
+    'doubt, it asks (Cronix voice agent). Deduplication, isolation per business and rules in the database before ' +
+    'writing (Cronix). LLM-as-a-Judge: a second model reviews the operation and can veto it (Cronix). Output ' +
+    'guardrail: detects false claims and replaces them with a safe message (IBIME Connect). Source citation and ' +
+    'agreement between two models for each extracted fact (Complexity). Mandatory citations and abstention: without ' +
+    'evidence, it does not answer (this portfolio chat).',
   ],
 };
 

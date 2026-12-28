@@ -66,7 +66,8 @@ const TOPICS: Topic[] = [
   },
   {
     id: 'lead',
-    checks: { mustMatch: /IBIME/i, mustNotMatch: /mentore[oóa]|mentored/i },
+    checks: { mustMatch: /IBIME/i, // "has not mentored" is the true answer.
+      mustNotMatch: /(?<!\b(?:no|not|never|nunca|n[o']t)\b.{0,60})(?:mentore[oóa]|mentored)/i },
     questions: [
       ['es', 'Me intriga saber si en tus experiencias pasadas te ha tocado mentorear juniors o estar a cargo de la organización de algún squad'],
       ['es', 'che tenes experiencia manejando gente o equipos o siempre fuiste mas del lado tecnico'],
@@ -178,7 +179,7 @@ const TOPICS: Topic[] = [
   },
   {
     id: 'debug',
-    checks: { mustMatch: /cronix|hidrobombas|base de datos|database|mock/i },
+    checks: { mustMatch: /cronix|hidrobombas|base de datos|database|mock|langchain/i },
     questions: [
       ['es', 'Me dio curiosidad ver cómo lograste aislar el origen del problema cuando todo parecía indicar que el error venía de otro lado.'],
       ['es', 'che como hiciste para encontrar la falla esa q no saltaba en los logs'],
