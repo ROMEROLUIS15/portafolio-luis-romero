@@ -90,6 +90,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'cuenta únicamente si el agente acababa de proponerla. En el inventario, Luis corrigió una condición de carrera ' +
     'que podía vender dos veces el mismo repuesto: cada cambio de stock bloquea la fila y ocurre en una sola ' +
     'transacción, todo o nada.',
+    // cronix: fn_finalize_paypal_payment and app/api/webhooks/nowpayments
+    '### Cronix - Cómo evita procesar dos veces el mismo pago\n' +
+    'Cómo evita Cronix procesar dos veces el mismo pago. En PayPal, la base de datos bloquea la fila de la factura ' +
+    'antes de confirmar el pago; si esa factura ya estaba pagada, no vuelve a extender el plan. En NOWPayments, los ' +
+    'avisos pasan por una cola que descarta los repetidos del mismo pago y estado.',
     // Told by Luis on 2026-12-27
     'Qué le cuesta a Luis, su debilidad como ingeniero y qué está mejorando. ' +
     'Tendía a hacer cambios demasiado grandes: en Cronix integró pull requests de más de 38.000 líneas, muy difíciles ' +
@@ -108,7 +113,9 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'causa en registros y métricas, la corrige y agrega una prueba o una alerta. En Complexity (Proyecto Factory) ' +
     'operó y reforzó el despliegue automático en AWS (Auto Scaling con instance refresh): agregó un control que marca ' +
     'como fallido el despliegue si la aplicación no responde, y envió los registros de staging a CloudWatch para ' +
-    'detectar caídas sin entrar a la máquina.',
+    'detectar caídas sin entrar a la máquina. Son mejoras del proceso de despliegue. Un error que sí llegó a ' +
+    'producción fue el de CMMS Hidrobombas Mérida: el asistente de IA devolvía error 500 porque una prueba simulaba ' +
+    'un componente que no existía. Luis corrigió el import y agregó una prueba que carga el módulo real.',
     // Told by Luis on 2026-12-28
     'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura. En una reunión sigue gran ' +
     'parte de la conversación: escuchar le resulta más fácil que hablar, y hablar es lo que está practicando.',
@@ -239,6 +246,10 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'then does the model write with that data. A purchase order is only created as a draft, and a "yes" counts only if ' +
     'the agent had just proposed it. In the inventory, Luis fixed a race condition that could sell the same part ' +
     'twice: every stock change locks the row and happens in a single transaction, all or nothing.',
+    '### Cronix - How it avoids processing the same payment twice\n' +
+    'How Cronix avoids processing the same payment twice. With PayPal, the database locks the invoice row before ' +
+    'confirming the payment; if that invoice was already paid, it does not extend the plan again. With NOWPayments, ' +
+    'notifications go through a queue that discards repeats of the same payment and status.',
     'What Luis finds hard, his weakness as an engineer and what he is improving. ' +
     'He used to make changes that were too large: in Cronix he merged pull requests of more than 38,000 lines, very hard ' +
     'to review. Today he splits the work into small deliveries, each with its tests. He also keeps improving his spoken ' +
@@ -254,7 +265,9 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'for the cause in logs and metrics, fixes it and adds a test or an alert. At Complexity (Factory project) he ' +
     'operated and strengthened the automatic deployment on AWS (Auto Scaling with instance refresh): he added a check ' +
     'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
-    'to detect outages without entering the machine.',
+    'to detect outages without entering the machine. These are improvements to the deployment process. An error that ' +
+    'did reach production was the one in CMMS Hidrobombas Merida: the AI assistant returned a 500 error because a ' +
+    'test mocked a component that did not exist. Luis fixed the import and added a test that loads the real module.',
     'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease. In a meeting he follows ' +
     'much of the conversation: listening is easier for him than speaking, and speaking is what he is practicing.',
     'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
