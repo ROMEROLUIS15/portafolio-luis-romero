@@ -113,7 +113,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'causa en registros y métricas, la corrige y agrega una prueba o una alerta. En Complexity (Proyecto Factory) ' +
     'operó y reforzó el despliegue automático en AWS (Auto Scaling con instance refresh): agregó un control que marca ' +
     'como fallido el despliegue si la aplicación no responde, y envió los registros de staging a CloudWatch para ' +
-    'detectar caídas sin entrar a la máquina. Son mejoras del proceso de despliegue.',
+    'detectar caídas sin entrar a la máquina. Son mejoras del proceso de despliegue; aquí no se ' +
+    'relata ningún despliegue fallido.',
     // Told by Luis on 2026-12-28
     'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura. En una reunión sigue gran ' +
     'parte de la conversación: escuchar le resulta más fácil que hablar, y hablar es lo que está practicando.',
@@ -263,7 +264,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'for the cause in logs and metrics, fixes it and adds a test or an alert. At Complexity (Factory project) he ' +
     'operated and strengthened the automatic deployment on AWS (Auto Scaling with instance refresh): he added a check ' +
     'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
-    'to detect outages without entering the machine. These are improvements to the deployment process.',
+    'to detect outages without entering the machine. These are improvements to the deployment ' +
+    'process; no failed deployment is described here.',
     'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease. In a meeting he follows ' +
     'much of the conversation: listening is easier for him than speaking, and speaking is what he is practicing.',
     'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
