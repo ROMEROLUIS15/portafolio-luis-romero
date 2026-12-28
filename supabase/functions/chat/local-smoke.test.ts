@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, sha256hex,
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OFF_TOPIC_MESSAGE, OPENROUTER_URL, RERANK_URL, sha256hex,
   VOYAGE_RERANK_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
@@ -20,7 +20,7 @@ const FIXTURES = [
   { message: '¿Cuál es el perfil profesional?', lang: 'es', source: 'profile-overview',
     answer: 'El perfil de prueba describe a un ingeniero de software.' },
   { message: '¿Cuál es la receta de pasta carbonara?', lang: 'es', source: null,
-    answer: FALLBACK.es },
+    answer: OFF_TOPIC_MESSAGE.es },
 ] as const;
 
 type Fixture = { message: string; lang: 'en' | 'es'; source: string | null; answer: string };
@@ -1242,7 +1242,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     await t.step('below the threshold no re-ranker is called', async () => {
       pool = POOL.map(row => ({ ...row, similarity: 0.5 }));
       const result = await ask();
-      assert.equal(result.body.answer, FALLBACK.en);
+      assert.equal(result.body.answer, OFF_TOPIC_MESSAGE.en);
       assert.equal(result.row.chunks_retrieved, 0);
       assert.equal(telemetry.find(event => event.event === 'chat_response')?.retrievedCount, 6);
       assert.deepEqual(reranks, []);

@@ -600,7 +600,9 @@ usa `match_documents` solo si la RPC híbrida no está disponible; los errores
 durante la ejecución de la RPC no activan ese respaldo.
 
 Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 8
-fragmentos más cercanos por coseno (`match_documents`).
+fragmentos más cercanos por coseno (`match_documents`). Si tampoco hay respuesta,
+`FALLBACK` admite que falta el dato y da el contacto; `OFF_TOPIC_MESSAGE` se envía
+solo cuando la pregunta no es sobre Luis o queda por debajo del umbral.
 
 ### 3. Secrets de la Edge Function
 

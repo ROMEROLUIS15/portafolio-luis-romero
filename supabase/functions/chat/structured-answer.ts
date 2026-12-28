@@ -5,6 +5,7 @@ import {
   FALLBACK,
   GROQ_MODELS,
   InvalidLlmResponseError,
+  OFF_TOPIC_MESSAGE,
   stripMarkdown,
   stripMetaPrefix,
   type ChunkResult,
@@ -27,11 +28,12 @@ Devolvé únicamente un objeto JSON con status, needsContact, answer y sourceIds
 };
 
 // Only for the retry. Asked again whether to abstain, the model repeated it for questions the facts
-// cover, so this reading only lets it say that the question is not about Luis. plainQuestion comes
-// first in the reply: restating the question is what frees the answer from its literal wording.
+// cover, so this reading drops that status. plainQuestion comes first in the reply: restating the
+// question is what frees the answer from its literal wording. aboutLuis picks the message when there
+// is no answer: without it, a question about his salary was told that it is not about him.
 const SECOND_LOOK_RULE: Record<Lang, string> = {
-  en: `A first reading found no answer because it took the question literally. Now write first, in plainQuestion, what the visitor wants to know about Luis as a short and direct question in the third person: drop the imaginary situation, the example, the figures of speech and what it takes for granted, and if it asks about several things keep the one the facts cover. For example, "if your grandmother asked what you do on a Monday, what would you tell her?" becomes "What does Luis do in his job?". Then answer plainQuestion, not the original wording: start with what the facts state, tell the most similar real case if there is one, and leave what is missing for a short last sentence. Never answer only that you do not have the detail: if what was asked is not there, tell the closest thing that is. Without inventing anything or confirming what is not stated: tell what he did in the past tense, and never present as a habit or a procedure of his what the facts tell about one case. In this reading "abstained" is not a valid status: use "answered", or "unrelated" (answer "" and sourceIds []) only when the visitor is not asking about Luis, his work, the way he works or this chat.`,
-  es: `Una primera lectura no encontró respuesta porque tomó la pregunta al pie de la letra. Ahora escribí primero, en plainQuestion, qué quiere saber el visitante sobre Luis como una pregunta corta y directa en tercera persona: quitá la situación imaginaria, el ejemplo, las frases hechas y lo que da por hecho, y si pregunta por varias cosas quedate con la que los datos cubren. Por ejemplo, "si tu abuela te preguntara qué hacés un lunes, ¿qué le dirías?" pasa a ser "¿Qué hace Luis en su trabajo?". Después respondé plainQuestion, no la redacción original: empezá por lo que los datos dicen, contá el caso real más parecido si lo hay, y dejá lo que falte para una última frase corta. Nunca respondas solo que no tenés el detalle: si lo que piden no está, contá lo más cercano que sí esté. Sin inventar nada ni confirmar lo que no consta: lo que hizo contalo en pasado, y nunca presentes como costumbre o procedimiento suyo lo que los datos cuentan de un caso. En esta lectura "abstained" no es un status válido: usá "answered", o "unrelated" (answer "" y sourceIds []) solo cuando el visitante no pregunta por Luis, su trabajo, su forma de trabajar ni este chat.`,
+  en: `A first reading found no answer because it took the question literally. Now write first, in plainQuestion, what the visitor wants to know about Luis as a short and direct question in the third person: drop the imaginary situation, the example, the figures of speech and what it takes for granted, and if it asks about several things keep the one the facts cover. For example, "if your grandmother asked what you do on a Monday, what would you tell her?" becomes "What does Luis do in his job?". Next set aboutLuis: it says who the question is about, not whether you can answer it. True for anything about Luis as a person or a professional (salary, conditions, opinions, personal life, how he would react to a situation, a technology he may know) or about this chat, also when it speaks to him as "you": "what do you think of...?" and "do you like...?" ask for Luis's opinion and tastes, not the assistant's; false only for general knowledge or a task for a general assistant. If in doubt, true. Then answer plainQuestion, not the original wording: start with what the facts state, tell the most similar real case if there is one, and leave what is missing for a short last sentence. Never answer only that you do not have the detail: if what was asked is not there, tell the closest thing that is. Without inventing anything or confirming what is not stated: tell what he did in the past tense, and never present as a habit or a procedure of his what the facts tell about one case. In this reading "abstained" is not a valid status: use "answered", or "unrelated" (answer "" and sourceIds []) only when aboutLuis is false, or when it is true and no fact comes even close to what was asked.`,
+  es: `Una primera lectura no encontró respuesta porque tomó la pregunta al pie de la letra. Ahora escribí primero, en plainQuestion, qué quiere saber el visitante sobre Luis como una pregunta corta y directa en tercera persona: quitá la situación imaginaria, el ejemplo, las frases hechas y lo que da por hecho, y si pregunta por varias cosas quedate con la que los datos cubren. Por ejemplo, "si tu abuela te preguntara qué hacés un lunes, ¿qué le dirías?" pasa a ser "¿Qué hace Luis en su trabajo?". A continuación completá aboutLuis: dice de quién trata la pregunta, no si podés responderla. True para todo lo que sea sobre Luis como persona o profesional (salario, condiciones, opiniones, vida personal, cómo reaccionaría ante una situación, una tecnología que quizá conozca) o sobre este chat, también cuando le habla de "tú" o de "vos": "¿qué opinas de...?" y "¿te gusta...?" preguntan por la opinión y los gustos de Luis, no del asistente; false solo para cultura general o un encargo para un asistente cualquiera. Ante la duda, true. Después respondé plainQuestion, no la redacción original: empezá por lo que los datos dicen, contá el caso real más parecido si lo hay, y dejá lo que falte para una última frase corta. Nunca respondas solo que no tenés el detalle: si lo que piden no está, contá lo más cercano que sí esté. Sin inventar nada ni confirmar lo que no consta: lo que hizo contalo en pasado, y nunca presentes como costumbre o procedimiento suyo lo que los datos cuentan de un caso. En esta lectura "abstained" no es un status válido: usá "answered", o "unrelated" (answer "" y sourceIds []) solo cuando aboutLuis es false, o cuando es true y ningún dato se acerca siquiera a lo que piden.`,
 };
 
 const EXPLICIT_REFUSALS = [
@@ -108,13 +110,16 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
-  const { status, needsContact, answer, sourceIds } = value as Record<string, unknown>;
+  const { aboutLuis, status, needsContact, answer, sourceIds } = value as Record<string, unknown>;
   if ((status !== 'answered' && status !== 'abstained' && status !== 'unrelated') || typeof answer !== 'string'
-    || Object.keys(value).some(key => key !== 'plainQuestion' && key !== 'status' && key !== 'needsContact' && key !== 'answer' && key !== 'sourceIds')) {
+    || Object.keys(value).some(key => key !== 'plainQuestion' && key !== 'aboutLuis' && key !== 'status' && key !== 'needsContact' && key !== 'answer' && key !== 'sourceIds')) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
   if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence', 'missing_source_ids');
-  if (status !== 'answered') return { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0 };
+  if (status !== 'answered') {
+    const offTopic = status === 'unrelated' && aboutLuis === false;
+    return { outcome: 'abstained', answer: (offTopic ? OFF_TOPIC_MESSAGE : FALLBACK)[lang], sources: [], citedCount: 0 };
+  }
 
   const text = stripChunkIds(stripMarkdown(stripMetaPrefix(answer))).trim();
   if (!text) throw new InvalidLlmResponseError('invalid_output', 'empty_answer');
@@ -160,9 +165,9 @@ export async function generateStructuredChatAnswer(
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: [...(opts.secondLook ? ['plainQuestion'] : []), 'status', 'needsContact', 'answer', 'sourceIds'],
+        required: [...(opts.secondLook ? ['plainQuestion', 'aboutLuis'] : []), 'status', 'needsContact', 'answer', 'sourceIds'],
         properties: {
-          ...(opts.secondLook ? { plainQuestion: { type: 'string' } } : {}),
+          ...(opts.secondLook ? { plainQuestion: { type: 'string' }, aboutLuis: { type: 'boolean' } } : {}),
           status: { type: 'string', enum: ['answered', opts.secondLook ? 'unrelated' : 'abstained'] },
           needsContact: { type: 'boolean' },
           answer: { type: 'string' },

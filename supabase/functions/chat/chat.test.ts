@@ -37,6 +37,7 @@ import {
   GroqEmptyCompletionError,
   GroqRateLimitError,
   FALLBACK,
+  OFF_TOPIC_MESSAGE,
   MAX_CHUNK_CHARS,
   MAX_MESSAGE_LENGTH,
   OPENROUTER_MODELS,
@@ -1786,7 +1787,7 @@ function secondLook(
   return { result, requests, attempts, looked, state };
 }
 
-Deno.test('second look — restates the question first and can only say that it is not about Luis', async () => {
+Deno.test('second look — restates the question first and can no longer abstain', async () => {
   const { result, requests } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
     { plainQuestion: 'Who won?', status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })));
   const abstention = await result;
@@ -1796,6 +1797,21 @@ Deno.test('second look — restates the question first and can only say that it 
   assertEquals([second.properties.status.enum, second.required[0], Object.keys(second.properties)[0]],
     [['answered', 'unrelated'], 'plainQuestion', 'plainQuestion']);
 });
+
+for (const lang of ['en', 'es'] as const) {
+  Deno.test(`second look — only a question that is clearly not about Luis gets the off-topic message (${lang})`, async () => {
+    for (const [aboutLuis, expected] of [[false, OFF_TOPIC_MESSAGE], [true, FALLBACK], [undefined, FALLBACK]] as const) {
+      const { result } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
+        { plainQuestion: 'Synthetic?', aboutLuis, status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })),
+        undefined, lang);
+      assertEquals(await result, { outcome: 'abstained', answer: expected[lang], sources: [], citedCount: 0 });
+    }
+    for (const contact of ['lueduar15@gmail.com', '+58 424 709 2980']) {
+      assertStringIncludes(FALLBACK[lang], contact);
+      assertEquals(OFF_TOPIC_MESSAGE[lang].includes(contact), false);
+    }
+  });
+}
 
 Deno.test('second look — never asks the small backup model, which made up a procedure', async () => {
   for (const keys of [{ groq: 'g', openrouter: 'o' }, { groq: 'g' }]) {

@@ -160,7 +160,7 @@ Visitor clicks bubble
     → In-process gte-small embedding (HTTP fallback to embed Edge Function)
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
-    → If max similarity < 0.75: returns fallback without calling the LLM
+    → If max similarity < 0.75: returns the off-topic message without calling the LLM
     → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
     → If the model abstains, one second look adds the 8 closest chunks by cosine (match_documents), within the same deadline
     → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)

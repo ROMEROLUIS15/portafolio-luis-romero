@@ -11,6 +11,7 @@ import {
   BUSY_MESSAGE,
   CACHE_TTL_DAYS,
   FALLBACK,
+  OFF_TOPIC_MESSAGE,
   GroqRateLimitError,
   InvalidLlmResponseError,
   MAX_MESSAGE_LENGTH,
@@ -488,9 +489,9 @@ async function runRagPipeline(
     throw err;
   }
 
-  // Below threshold — return fallback without invoking the LLM or poisoning cache
+  // Below threshold, nothing resembles the question: answer without invoking the LLM or poisoning cache
   if (shouldUseFallback(chunks)) {
-    return finish({ answer: FALLBACK[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
+    return finish({ answer: OFF_TOPIC_MESSAGE[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
       retrievedCount: Math.min(chunks.length, RAG_MATCH_COUNT), citedCount: 0 });
   }
 

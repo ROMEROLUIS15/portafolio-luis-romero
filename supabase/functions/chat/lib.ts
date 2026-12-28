@@ -103,9 +103,23 @@ export const CHAT_SOURCE = 'profile-chat';
 export const CACHE_TTL_DAYS = 7;
 const CHAT_CACHE_NAMESPACE = 'chat-answer-v14';
 
+// Asked about Luis, or possibly so, without a stored fact that answers it. The
+// widget renders the contact buttons off the email and the number.
 export const FALLBACK: Record<Lang, string> = {
-  en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
-  es: 'No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.',
+  en:
+    "I don't have that detail about Luis, and I'd rather not make it up. " +
+    'He can answer you directly at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980. ' +
+    'I can also tell you about his projects, his experience or how he works.',
+  es:
+    'No tengo ese dato sobre Luis y prefiero no inventarlo. ' +
+    'Él puede responderte directamente en lueduar15@gmail.com o por WhatsApp al +58 424 709 2980. ' +
+    'También puedo contarte sobre sus proyectos, su experiencia o cómo trabaja.',
+};
+
+// Clearly not about Luis. When in doubt, FALLBACK is the one to send.
+export const OFF_TOPIC_MESSAGE: Record<Lang, string> = {
+  en: 'I can only answer questions about Luis: his experience, his projects and how he works. What would you like to know about him?',
+  es: 'Solo puedo responder sobre Luis: su experiencia, sus proyectos y cómo trabaja. ¿Qué te gustaría saber de él?',
 };
 
 // Shown when the upstream LLM is momentarily rate-limited — a soft, retryable
