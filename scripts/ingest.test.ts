@@ -10,6 +10,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import { seedProfile } from './seed-profile.ts';
+import { CONTENT as CRITERIA } from './seed-criteria.ts';
 import { CONTENT as STORIES } from './seed-stories.ts';
 import { MAX_CHUNK_CHARS } from '../supabase/functions/chat/lib.ts';
 import { GROUNDING } from '../supabase/functions/chat/eval-cases.ts';
@@ -325,6 +326,13 @@ Deno.test('seed stories — both languages have the same chunks, headed alike an
   const headed = (chunks: string[]) => chunks.map((c) => c.startsWith('### '));
   assertEquals(headed(STORIES.es), headed(STORIES.en));
   for (const chunk of [...STORIES.es, ...STORIES.en]) {
+    assert(chunk.length <= MAX_CHUNK_CHARS, `${chunk.length} characters: ${chunk.slice(0, 60)}`);
+  }
+});
+
+Deno.test('seed criteria — both languages have the same texts, within the size limit', () => {
+  assertEquals(CRITERIA.es.length, CRITERIA.en.length);
+  for (const chunk of [...CRITERIA.es, ...CRITERIA.en]) {
     assert(chunk.length <= MAX_CHUNK_CHARS, `${chunk.length} characters: ${chunk.slice(0, 60)}`);
   }
 });
