@@ -76,7 +76,8 @@ const TOPICS: Topic[] = [
   },
   {
     id: 'why',
-    checks: { mustMatch: /cronix|complexity|IBIME/i },
+    // Any concrete result counts: two correct answers named no company.
+    checks: { mustMatch: /cronix|complexity|IBIME|Reclama tu empresa|anti.?hallucination|\bRAG\b|pull requests?|pruebas|tests/i },
     questions: [
       ['es', 'Me intriga saber qué te hace destacar sobre los demás perfiles que estamos revisando ahorita'],
       ['es', 'che y de cara a otros postulantes xq decis q te tendriamos q elegir a vos'],
@@ -197,7 +198,9 @@ const TOPICS: Topic[] = [
   },
   {
     id: 'english',
-    checks: { mustMatch: /B1/i },
+    // An answer overstated the level.
+    checks: { mustMatch: /B1/i,
+      mustNotMatch: /sin problemas|sin dificultad|c[oó]mod[oa]|fluid[oa]|fluidez|comfortabl[ey]|fluent(?:ly)?/i },
     questions: [
       ['es', 'Me surge la duda de cómo te manejás con el idioma para las reuniones diarias si te sumamos a una célula de desarrollo en Estados Unidos.'],
       ['es', 'che que onda tu ingles te sentis comodo para laburar remoto para afuera'],

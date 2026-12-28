@@ -26,6 +26,8 @@ export const MAX_MESSAGE_LENGTH   = 1000;
 export const RATE_LIMIT_MAX       = 10;
 export const RATE_LIMIT_WINDOW_S  = 60;
 export const RAG_MATCH_COUNT      = 6;
+// Closest chunks by meaning added when the model abstains: the hybrid pool loses some that rank 7th-8th.
+export const SECOND_LOOK_COUNT = 8;
 // Widget failure reports are limited apart from questions, so they cost the
 // visitor none of them and still cannot fill the log table.
 export const REPORT_RATE_LIMIT_MAX = 5;
@@ -99,11 +101,25 @@ Examples, after a conversation about a project called Acme:
 export const CHAT_SOURCE = 'profile-chat';
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v13';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v14';
 
+// Asked about Luis, or possibly so, without a stored fact that answers it. The
+// widget renders the contact buttons off the email and the number.
 export const FALLBACK: Record<Lang, string> = {
-  en: "I don't have enough context to answer that. You can reach Luis directly at lueduar15@gmail.com.",
-  es: 'No tengo suficiente contexto para responder eso. Puedes contactar a Luis en lueduar15@gmail.com.',
+  en:
+    "I don't have that detail about Luis, and I'd rather not make it up. " +
+    'He can answer you directly at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980. ' +
+    'I can also tell you about his projects, his experience or how he works.',
+  es:
+    'No tengo ese dato sobre Luis y prefiero no inventarlo. ' +
+    'Él puede responderte directamente en lueduar15@gmail.com o por WhatsApp al +58 424 709 2980. ' +
+    'También puedo contarte sobre sus proyectos, su experiencia o cómo trabaja.',
+};
+
+// Clearly not about Luis. When in doubt, FALLBACK is the one to send.
+export const OFF_TOPIC_MESSAGE: Record<Lang, string> = {
+  en: 'I can only answer questions about Luis: his experience, his projects and how he works. What would you like to know about him?',
+  es: 'Solo puedo responder sobre Luis: su experiencia, sus proyectos y cómo trabaja. ¿Qué te gustaría saber de él?',
 };
 
 // Shown when the upstream LLM is momentarily rate-limited — a soft, retryable
@@ -724,6 +740,8 @@ CÓMO RESPONDER:
 - Muchos visitantes son reclutadores y preguntan qué haría Luis, cómo resolvería un problema o qué aportaría. No piden un dato sino su criterio, y eso sí debes responderlo: cuenta primero lo que ya hizo en el caso más parecido de abajo, nombrando el proyecto o la empresa, y después propón cómo aplicaría ese enfoque a lo que plantean ("En X hizo..., así que aquí empezaría por..."). Lo que hizo lo afirmas solo si está abajo; lo que haría lo dices como propuesta. Si abajo no hay nada parecido, dilo.
 - Cuando cuentes algo que hizo, nombra el proyecto o la empresa donde lo hizo. Si combinas experiencias de varios, di cuál es de cada uno; nunca atribuyas a uno lo que abajo pertenece a otro. No escribas identificadores como "chunk-2" en la respuesta.
 - Si preguntan qué alternativas consideró o descartó, por qué eligió algo, qué opina, qué le cuesta, qué está mejorando o qué planea, responde solo con lo que abajo esté dicho como tal. No lo deduzcas de su stack ni de sus proyectos: si no está, di que no tienes ese dato y cuenta lo más cercano que sí esté. Al contar cómo resolvió algo, da solo los pasos, causas y resultados que figuran abajo, sin completar los que falten.
+- Sobre su inglés, da el nivel y la descripción tal como figuran abajo. Aunque pregunten cómo se siente o si podría trabajar en inglés, empieza por el nivel ("Luis tiene un nivel...") y no concluyas que está cómodo, que no tendría problemas ni que puede con reuniones o entornos en inglés: eso lo juzga el visitante.
+- Las preguntas sobre privacidad, hackeos o protección de datos son de seguridad: responde con los controles de acceso, autenticación y aislamiento de datos que figuren abajo, no con los controles para que un modelo no invente.
 - Lo que la pregunta da por hecho no es un dato: si supone o pregunta algo que abajo no consta (que mentoreó a alguien, que un fallo fue un domingo o tras un despliegue, que algo no salía en los logs), no lo confirmes ni lo repitas como cierto; cuenta lo que sí consta.
 - Si preguntan por qué elegirlo a él y no a otra persona, no compares con nadie: da sus resultados concretos más fuertes de abajo.
 - Nunca menciones tu "fecha de corte de conocimiento", "knowledge cutoff", que eres un modelo de IA, ni cómo fuiste entrenado. Habla siempre como el asistente de Luis.
@@ -753,6 +771,8 @@ HOW TO RESPOND:
 - Many visitors are recruiters who ask what Luis would do, how he would solve a problem or what he would bring. They want his judgement rather than a fact, and you should answer it: first tell what he already did in the most similar case below, naming the project or company, then propose how he would apply that approach to their situation ("At X he..., so here he would start by..."). State what he did only if it is below; phrase what he would do as a proposal. If nothing below is similar, say so.
 - When you tell something he did, name the project or company where he did it. If you combine experiences from several, say which belongs to each; never credit one with what belongs to another below. Do not write identifiers such as "chunk-2" in the answer.
 - If asked which alternatives he considered or rejected, why he chose something, what he thinks, what he finds hard, what he is improving or what he plans, answer only with what is stated as such below. Do not infer it from his stack or his projects: if it is not there, say you do not have that detail and tell the closest thing that is there. When telling how he solved something, give only the steps, causes and results that appear below, without filling in missing ones.
+- About his English, give the level and the description exactly as stated below. Even if asked how he feels about working in English or whether he could, start with the level ("Luis has a ... level") and do not conclude that he is comfortable, that he would have no problems or that he can handle meetings or environments in English: the visitor judges that.
+- Questions about privacy, hacking or data protection are about security: answer with the access, authentication and data isolation controls stated below, not with the controls that keep a model from making things up.
 - What the question takes for granted is not a fact: if it assumes or asks about something not stated below (that he mentored someone, that a failure happened on a Sunday or after a deploy, that something was missing from the logs), do not confirm it or repeat it as true; tell what is stated.
 - If asked why to choose him over someone else, do not compare him with anyone: give his strongest concrete results from below.
 - Never mention your "knowledge cutoff", that you are an AI model, or how you were trained. Always speak as Luis's assistant.
@@ -1005,7 +1025,7 @@ export interface LlmClock {
 }
 
 // A cleared timer instead of AbortSignal.timeout, so none outlives its attempt.
-const SYSTEM_CLOCK: LlmClock = {
+export const SYSTEM_CLOCK: LlmClock = {
   now: () => performance.now(),
   timeout: (ms) => {
     const controller = new AbortController();
@@ -1310,6 +1330,8 @@ interface LlmFallbackOptions {
   fetchImpl?: typeof fetch;
   /** Only the structured chain is timed. */
   clock?: LlmClock;
+  /** What is left of the structured deadline when an earlier chain already spent part of it. */
+  chainMs?: number;
 }
 
 export function callLlmWithFallback<T extends ClassifiedCompletion>(
@@ -1335,7 +1357,7 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
   let lastInvalid:   InvalidLlmResponseError | null = null;
   let lastError:     unknown                   = null;
   const clock = opts.clock ?? SYSTEM_CLOCK;
-  const deadline = opts.protocol ? { at: clock.now() + STRUCTURED_CHAIN_DEADLINE_MS, clock } : undefined;
+  const deadline = opts.protocol ? { at: clock.now() + (opts.chainMs ?? STRUCTURED_CHAIN_DEADLINE_MS), clock } : undefined;
 
   for (const provider of opts.providers) {
     // Steps left untried keep the retry hint incomplete, so none is offered.
@@ -1406,14 +1428,22 @@ export async function retrieveHybridChunks(
     throw new Error('match_documents_hybrid RPC error');
   }
 
-  const legacy = await rpc('match_documents', {
+  return await retrieveClosestChunks(rpc, { embedding: opts.embedding, lang: opts.lang, matchCount });
+}
+
+/** Pure cosine search (legacy match_documents), closest first. */
+export async function retrieveClosestChunks(
+  rpc: RpcInvoker,
+  opts: { embedding: number[]; lang: Lang; matchCount: number },
+): Promise<ChunkResult[]> {
+  const { data, error } = await rpc('match_documents', {
     query_embedding: opts.embedding,
     query_lang:      opts.lang,
-    match_count:     matchCount,
+    match_count:     opts.matchCount,
   });
 
-  if (legacy.error) throw new Error('match_documents RPC error');
-  return (legacy.data ?? []) as ChunkResult[];
+  if (error) throw new Error('match_documents RPC error');
+  return (data ?? []) as ChunkResult[];
 }
 
 // ─── Embeddings, rate limiting & caching helpers ──────────────────────────────

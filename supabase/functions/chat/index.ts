@@ -11,6 +11,7 @@ import {
   BUSY_MESSAGE,
   CACHE_TTL_DAYS,
   FALLBACK,
+  OFF_TOPIC_MESSAGE,
   GroqRateLimitError,
   InvalidLlmResponseError,
   MAX_MESSAGE_LENGTH,
@@ -18,6 +19,7 @@ import {
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_S,
   RERANK_POOL,
+  SECOND_LOOK_COUNT,
   REPORT_RATE_LIMIT_MAX,
   buildAllowedOrigins,
   buildCorsHeaders,
@@ -35,6 +37,7 @@ import {
   resolveEmbedding,
   resolveMessageLang,
   resolveTraffic,
+  retrieveClosestChunks,
   retrieveHybridChunks,
   rewriteQuestion,
   rewriteWarnings,
@@ -50,7 +53,7 @@ import {
   type Turn,
 } from './lib.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
-import { emitChatModelAttempt, emitChatTelemetry, generateStructuredChatAnswer } from './structured-answer.ts';
+import { answerWithSecondLook, emitChatModelAttempt, emitChatTelemetry } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -454,8 +457,9 @@ async function runRagPipeline(
   let cronixGeneration: string | null;
   let profileMetricsGeneration: string | null;
   let chunks: ChunkResult[];
+  let embedding: number[];
   try {
-    const [embedding, cronixToken, profileMetricsToken] = await Promise.all([
+    const [vector, cronixToken, profileMetricsToken] = await Promise.all([
       (async () => {
         const start = Date.now();
         try {
@@ -468,6 +472,7 @@ async function runRagPipeline(
       readCacheGeneration('get_cronix_cache_generation'),
       readCacheGeneration('get_profile_metrics_cache_generation'),
     ]);
+    embedding = vector;
     cronixGeneration = cronixToken;
     profileMetricsGeneration = profileMetricsToken;
     const retrievalStart = Date.now();
@@ -484,9 +489,9 @@ async function runRagPipeline(
     throw err;
   }
 
-  // Below threshold — return fallback without invoking the LLM or poisoning cache
+  // Below threshold, nothing resembles the question: answer without invoking the LLM or poisoning cache
   if (shouldUseFallback(chunks)) {
-    return finish({ answer: FALLBACK[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
+    return finish({ answer: OFF_TOPIC_MESSAGE[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
       retrievedCount: Math.min(chunks.length, RAG_MATCH_COUNT), citedCount: 0 });
   }
 
@@ -512,8 +517,19 @@ async function runRagPipeline(
   const generationStart = Date.now();
   trace.timing.generationStartMs = generationStart;
   try {
-    const result = await generateStructuredChatAnswer(question, chunks, lang, {
+    const result = await answerWithSecondLook(question, chunks, lang, {
       providers: LLM_PROVIDERS,
+      closest: async () => {
+        try {
+          // Cut short: the visitor already has a valid abstention to receive.
+          return await retrieveClosestChunks(
+            (fn, params) => supabase.rpc(fn, params).abortSignal(AbortSignal.timeout(2_000)),
+            { embedding, lang, matchCount: SECOND_LOOK_COUNT });
+        } catch (err) {
+          console.warn('[chat] second look retrieval failed');
+          throw err;
+        }
+      },
       observeAttempt: event => {
         trace.lastAttempt = event;
         const { retryAfterClass: _class, retryAfterRange: _range, ...stored } = event;

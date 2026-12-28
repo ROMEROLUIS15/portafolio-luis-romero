@@ -36,6 +36,8 @@ import {
   GROQ_MODELS,
   GroqEmptyCompletionError,
   GroqRateLimitError,
+  FALLBACK,
+  OFF_TOPIC_MESSAGE,
   MAX_CHUNK_CHARS,
   MAX_MESSAGE_LENGTH,
   OPENROUTER_MODELS,
@@ -59,7 +61,9 @@ import {
   resolveTraffic,
   skipsCache,
   runInBackground,
+  retrieveClosestChunks,
   retrieveHybridChunks,
+  SECOND_LOOK_COUNT,
   sha256hex,
   shouldCacheAnswer,
   shouldUseFallback,
@@ -79,7 +83,7 @@ import {
   rerankChunks,
   rerankWarnings,
 } from './lib.ts';
-import { emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
+import { answerWithSecondLook, emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -879,7 +883,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v13:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v14:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -1751,4 +1755,170 @@ Deno.test('rewriteQuestion — without a provider of that model nothing is calle
       { question: 'how long?', outcome: 'failed', attempts: [] });
   }
   assertEquals(calls.length, 0);
+});
+
+// ─── Second look after an abstention ─────────────────────────────────────────
+
+const abstainedReply = () =>
+  respond(JSON.stringify({ status: 'abstained', needsContact: false, answer: '', sourceIds: [] }));
+const citing = (id: string) =>
+  respond(JSON.stringify({ status: 'answered', needsContact: false, answer: 'Yes.', sourceIds: [id] }));
+const FIRST = chunk(0.9, { content: 'Fact the pool returned.', source: 'pool.md' });
+const CLOSE = chunk(0.8, { content: 'Fact only the closest search returned.', source: 'close.md' });
+const SECOND_LOOK_PHRASE = { en: 'A first reading found no answer', es: 'Una primera lectura no encontró respuesta' };
+const sentPrompt = (request: { init: RequestInit }): string =>
+  JSON.parse(String(request.init.body)).messages[0].content;
+
+/** One OpenRouter provider, so each look is one request. */
+function secondLook(
+  reply: (call: number, time: { time: number }) => Response | Promise<Response>,
+  closest: (time: { time: number }) => Promise<ChunkResult[]> = () => Promise.resolve([FIRST, CLOSE]),
+  lang: 'en' | 'es' = 'en',
+) {
+  const { state, clock } = fakeClock();
+  const { fetchImpl, requests } = recordingFetch((_step, call) => reply(call, state));
+  const attempts: LlmAttempt[] = [];
+  const looked = { count: 0 };
+  const result = answerWithSecondLook('Synthetic question', [FIRST], lang, {
+    providers: buildProviders({ openrouter: 'o' }), fetchImpl, clock,
+    observeAttempt: attempt => { attempts.push(attempt); },
+    closest: () => { looked.count++; return closest(state); },
+  });
+  return { result, requests, attempts, looked, state };
+}
+
+Deno.test('second look — restates the question first and can no longer abstain', async () => {
+  const { result, requests } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
+    { plainQuestion: 'Who won?', status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })));
+  const abstention = await result;
+  assertEquals([abstention.outcome, abstention.answer, abstention.sources], ['abstained', FALLBACK.en, []]);
+  const [first, second] = requests.map(r => JSON.parse(String(r.init.body)).response_format.json_schema.schema);
+  assertEquals([first.properties.status.enum, first.required[0]], [['answered', 'abstained'], 'status']);
+  assertEquals([second.properties.status.enum, second.required[0], Object.keys(second.properties)[0]],
+    [['answered', 'unrelated'], 'plainQuestion', 'plainQuestion']);
+});
+
+for (const lang of ['en', 'es'] as const) {
+  Deno.test(`second look — only a question that is clearly not about Luis gets the off-topic message (${lang})`, async () => {
+    for (const [aboutLuis, expected] of [[false, OFF_TOPIC_MESSAGE], [true, FALLBACK], [undefined, FALLBACK]] as const) {
+      const { result } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
+        { plainQuestion: 'Synthetic?', aboutLuis, status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })),
+        undefined, lang);
+      assertEquals(await result, { outcome: 'abstained', answer: expected[lang], sources: [], citedCount: 0 });
+    }
+    for (const contact of ['lueduar15@gmail.com', '+58 424 709 2980']) {
+      assertStringIncludes(FALLBACK[lang], contact);
+      assertEquals(OFF_TOPIC_MESSAGE[lang].includes(contact), false);
+    }
+  });
+}
+
+Deno.test('second look — never asks the small backup model, which made up a procedure', async () => {
+  for (const keys of [{ groq: 'g', openrouter: 'o' }, { groq: 'g' }]) {
+    const asked: string[] = [];
+    const result = await answerWithSecondLook('Synthetic question', [FIRST], 'en', {
+      providers: buildProviders(keys),
+      closest: () => Promise.resolve([CLOSE]),
+      fetchImpl: (_url, init) => {
+        asked.push(JSON.parse(String(init!.body)).model);
+        return Promise.resolve(asked.length === 1 ? abstainedReply() : new Response('', { status: 500 }));
+      },
+    });
+    assertEquals(result.outcome, 'abstained');
+    assertEquals(asked.slice(1).includes(GROQ_MODELS[1]), false);
+    assertEquals(asked.length > 1, true);
+  }
+});
+
+Deno.test('second look — an answer at the first look never searches again', async () => {
+  const { result, requests, looked } = secondLook(() => citing('chunk-1'));
+  assertEquals((await result).sources, ['pool.md']);
+  assertEquals([looked.count, requests.length], [0, 1]);
+});
+
+for (const lang of ['en', 'es'] as const) {
+  Deno.test(`second look — an abstention is retried with the closest chunks added (${lang})`, async () => {
+    const { result, requests, attempts } = secondLook(
+      call => call === 1 ? abstainedReply() : citing('chunk-2'), undefined, lang);
+    assertEquals(await result, { outcome: 'answered', answer: 'Yes.', sources: ['close.md'], citedCount: 1 });
+    assertEquals(requests.length, 2);
+    assertEquals(sentPrompt(requests[0]).includes(SECOND_LOOK_PHRASE[lang]), false);
+    const prompt = sentPrompt(requests[1]);
+    assertStringIncludes(prompt, SECOND_LOOK_PHRASE[lang]);
+    assertStringIncludes(prompt, CLOSE.content);
+    assertEquals(prompt.split(FIRST.content).length - 1, 1, 'a chunk already present is not repeated');
+    assertEquals(attempts.map(attempt => attempt.outcome), ['abstained', 'answered']);
+  });
+}
+
+Deno.test('second look — abstaining twice returns the abstention after exactly two looks', async () => {
+  const { result, requests, looked } = secondLook(abstainedReply);
+  assertEquals(await result, { outcome: 'abstained', answer: FALLBACK.en, sources: [], citedCount: 0 });
+  assertEquals([looked.count, requests.length], [1, 2]);
+});
+
+for (const [name, fail] of [
+  ['a rate limit', () => status(429)],
+  ['a network failure', () => Promise.reject(new TypeError('network down'))],
+  ['an invalid reply', () => respond('not json')],
+] as const) {
+  Deno.test(`second look — ${name} keeps the first abstention`, async () => {
+    const { result, requests } = secondLook(call => call === 1 ? abstainedReply() : fail());
+    assertEquals((await result).outcome, 'abstained');
+    assertEquals(requests.length, 2);
+  });
+}
+
+Deno.test('second look — a failed search still looks again at the original chunks', async () => {
+  const { result, requests } = secondLook(
+    call => call === 1 ? abstainedReply() : citing('chunk-1'),
+    () => Promise.reject(new Error('rpc down')));
+  assertEquals((await result).sources, ['pool.md']);
+  assertStringIncludes(sentPrompt(requests[1]), SECOND_LOOK_PHRASE.en);
+  assertEquals(sentPrompt(requests[1]).includes(CLOSE.content), false);
+});
+
+Deno.test('second look — errors of the first look propagate', async () => {
+  const { result, looked } = secondLook(() => status(429));
+  await assertRejects(() => result, GroqRateLimitError);
+  assertEquals(looked.count, 0);
+});
+
+Deno.test('second look — both looks share one chain deadline', async () => {
+  const late = secondLook((_call, state) => { state.time = 14_500; return abstainedReply(); });
+  assertEquals((await late.result).outcome, 'abstained');
+  assertEquals([late.looked.count, late.requests.length], [0, 1], 'no time left, no second look');
+
+  // 12 s for the first look and 0.5 s searching leave 2.5 s of the 15.
+  const tight = secondLook(
+    (call, state) => { if (call === 1) state.time = 12_000; return abstainedReply(); },
+    state => { state.time += 500; return Promise.resolve([CLOSE]); });
+  await tight.result;
+  assertEquals(tight.state.timeouts, [6_000, 2_500]);
+});
+
+Deno.test('retrieveClosestChunks — calls match_documents and throws on error', async () => {
+  const calls: Array<{ fn: string; params: Record<string, unknown> }> = [];
+  const opts = { embedding: [0.1], lang: 'es' as const, matchCount: SECOND_LOOK_COUNT };
+  const rows = await retrieveClosestChunks((fn, params) => {
+    calls.push({ fn, params });
+    return Promise.resolve({ data: [CLOSE], error: null });
+  }, opts);
+  assertEquals(rows, [CLOSE]);
+  assertEquals(calls, [{ fn: 'match_documents', params: { query_embedding: [0.1], query_lang: 'es', match_count: 8 } }]);
+  await assertRejects(() => retrieveClosestChunks(
+    () => Promise.resolve({ data: null, error: { message: 'boom' } }), opts), Error, 'match_documents RPC error');
+});
+
+Deno.test('buildSystemPrompt — states the English level as written and answers privacy with security controls', () => {
+  for (const [lang, english, privacy] of [
+    ['es', 'no concluyas que está cómodo',
+      'Las preguntas sobre privacidad, hackeos o protección de datos son de seguridad'],
+    ['en', 'do not conclude that he is comfortable',
+      'Questions about privacy, hacking or data protection are about security'],
+  ] as const) {
+    const prompt = buildSystemPrompt([chunk(0.9)], lang);
+    assertStringIncludes(prompt, english);
+    assertStringIncludes(prompt, privacy);
+  }
 });
