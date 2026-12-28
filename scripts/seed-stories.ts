@@ -113,9 +113,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'causa en registros y métricas, la corrige y agrega una prueba o una alerta. En Complexity (Proyecto Factory) ' +
     'operó y reforzó el despliegue automático en AWS (Auto Scaling con instance refresh): agregó un control que marca ' +
     'como fallido el despliegue si la aplicación no responde, y envió los registros de staging a CloudWatch para ' +
-    'detectar caídas sin entrar a la máquina. Son mejoras del proceso de despliegue. Un error que sí llegó a ' +
-    'producción fue el de CMMS Hidrobombas Mérida: el asistente de IA devolvía error 500 porque una prueba simulaba ' +
-    'un componente que no existía. Luis corrigió el import y agregó una prueba que carga el módulo real.',
+    'detectar caídas sin entrar a la máquina. Son mejoras del proceso de despliegue.',
     // Told by Luis on 2026-12-28
     'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura. En una reunión sigue gran ' +
     'parte de la conversación: escuchar le resulta más fácil que hablar, y hablar es lo que está practicando.',
@@ -265,9 +263,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'for the cause in logs and metrics, fixes it and adds a test or an alert. At Complexity (Factory project) he ' +
     'operated and strengthened the automatic deployment on AWS (Auto Scaling with instance refresh): he added a check ' +
     'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
-    'to detect outages without entering the machine. These are improvements to the deployment process. An error that ' +
-    'did reach production was the one in CMMS Hidrobombas Merida: the AI assistant returned a 500 error because a ' +
-    'test mocked a component that did not exist. Luis fixed the import and added a test that loads the real module.',
+    'to detect outages without entering the machine. These are improvements to the deployment process.',
     'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease. In a meeting he follows ' +
     'much of the conversation: listening is easier for him than speaking, and speaking is what he is practicing.',
     'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
