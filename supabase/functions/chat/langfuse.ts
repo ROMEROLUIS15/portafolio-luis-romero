@@ -35,7 +35,7 @@ export interface TraceTiming {
 }
 
 export type TracedAttempt = Pick<LlmAttempt, 'provider' | 'upstream' | 'model' | 'outcome' | 'reason'
-  | 'httpStatus' | 'latencyMs' | 'promptTokens' | 'completionTokens' | 'costUsd'>;
+  | 'httpStatus' | 'latencyMs' | 'promptTokens' | 'completionTokens' | 'costUsd' | 'step'>;
 
 export interface TraceInput {
   traffic: 'visitor' | 'eval';
@@ -190,6 +190,7 @@ export function buildTracePayload(input: TraceInput) {
       'langfuse.observation.cost_details': costUsd === undefined ? undefined : JSON.stringify({ total: costUsd }),
       'langfuse.observation.metadata.provider': attempt.provider,
       'langfuse.observation.metadata.upstream': attempt.upstream,
+      'langfuse.observation.metadata.step': attempt.step,
       'langfuse.observation.metadata.outcome': attempt.outcome,
       'langfuse.observation.metadata.reason': attempt.reason,
       'langfuse.observation.metadata.http_status': attempt.httpStatus,

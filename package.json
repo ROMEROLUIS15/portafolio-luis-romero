@@ -22,6 +22,7 @@
     "ingest:profile-metrics": "deno run --env-file=.env --allow-read --allow-net --allow-env scripts/profile-metrics-ingest.ts",
     "seed:availability": "deno run --env-file=.env --allow-net --allow-env scripts/seed-availability.ts",
     "seed:contact": "deno run --env-file=.env --allow-net --allow-env scripts/seed-contact.ts",
+    "seed:criteria": "deno run --env-file=.env --allow-net --allow-env scripts/seed-criteria.ts",
     "seed:chat": "deno run --env-file=.env --allow-net --allow-env scripts/seed-chat.ts",
     "seed:stories": "deno run --env-file=.env --allow-net --allow-env scripts/seed-stories.ts",
     "seed:profile": "deno run --env-file=.env --allow-net --allow-env scripts/seed-profile.ts",

@@ -26,8 +26,9 @@ export const MAX_MESSAGE_LENGTH   = 1000;
 export const RATE_LIMIT_MAX       = 10;
 export const RATE_LIMIT_WINDOW_S  = 60;
 export const RAG_MATCH_COUNT      = 6;
-// Closest chunks by meaning added when the model abstains: the hybrid pool loses some that rank 7th-8th.
-export const SECOND_LOOK_COUNT = 8;
+// Closest chunks by meaning added when the model abstains: the hybrid pool loses some that rank low.
+// Six judgement texts per language joined the corpus and pushed a needed source from place 7-8 out of 8.
+export const SECOND_LOOK_COUNT = 14;
 // Widget failure reports are limited apart from questions, so they cost the
 // visitor none of them and still cannot fill the log table.
 export const REPORT_RATE_LIMIT_MAX = 5;
@@ -100,8 +101,11 @@ Examples, after a conversation about a project called Acme:
 /** The source that describes this chat itself (scripts/seed-chat.ts). */
 export const CHAT_SOURCE = 'profile-chat';
 
+/** The source that holds Luis's judgement by topic (scripts/seed-criteria.ts). */
+export const CRITERIA_SOURCE = 'profile-criteria';
+
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v17';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v18';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -678,9 +682,15 @@ function withCurrentDurations(content: string, now: Date): string {
   );
 }
 
-export function buildSystemPrompt(chunks: ChunkResult[], lang: Lang, question = '', now = new Date()): string {
+/** A chunk as the models read it: an answer must be checked against this same text. */
+export function chunkText({ content }: ChunkResult, now = new Date()): string {
+  return withCurrentDurations(content.slice(0, MAX_CHUNK_CHARS), now);
+}
+
+/** The retrieved facts as every prompt lists them: this chat and the named projects apart. */
+export function factSections(chunks: ChunkResult[], lang: Lang, question = '', now = new Date()): string {
   const block = (keep: (c: ChunkResult) => boolean) => chunks
-    .flatMap((c, i) => keep(c) ? [`[${i + 1}] (${c.source})\n${withCurrentDurations(c.content.slice(0, MAX_CHUNK_CHARS), now)}`] : [])
+    .flatMap((c, i) => keep(c) ? [`[${i + 1}] (${c.source})\n${chunkText(c, now)}`] : [])
     .join('\n\n');
   // Kept apart: in one list the model credited this chat with the controls of other projects.
   const aboutChat = (c: ChunkResult) => c.source.endsWith(CHAT_SOURCE);
@@ -695,6 +705,24 @@ export function buildSystemPrompt(chunks: ChunkResult[], lang: Lang, question = 
   const context = block(c => !aboutChat(c) && !aboutNamed(c));
   const notDescribed = [...(chatFacts ? [lang === 'es' ? 'este chat' : 'this chat'] : []), ...named]
     .join(lang === 'es' ? ' ni a ' : ' or ');
+
+  if (lang === 'es') {
+    return `${chatFacts && `INFORMACIÓN SOBRE ESTE CHAT (lo único que vale para preguntas sobre este chat o agente):
+${chatFacts}
+
+`}${projectFacts}INFORMACIÓN SOBRE LUIS${notDescribed && ` Y SUS OTROS PROYECTOS (nada de esto describe a ${notDescribed}; si ayuda a responder, cuéntalo como algo que hizo en otro proyecto, con su nombre)`}:
+${context}`;
+  }
+
+  return `${chatFacts && `ABOUT THIS CHAT (the only facts that count for questions about this chat or agent):
+${chatFacts}
+
+`}${projectFacts}ABOUT LUIS${notDescribed && ` AND HIS OTHER PROJECTS (none of this describes ${notDescribed}; if it helps to answer, tell it as something he did in another project, by its name)`}:
+${context}`;
+}
+
+export function buildSystemPrompt(chunks: ChunkResult[], lang: Lang, question = '', now = new Date()): string {
+  const facts = factSections(chunks, lang, question, now);
 
   if (lang === 'es') {
     return `Eres el asistente IA de Luis Romero, un AI Engineer y Backend Developer. Hablas de él con seguridad y naturalidad, como alguien que conoce bien su trabajo.
@@ -722,11 +750,7 @@ CÓMO RESPONDER:
 - Escribe en texto plano. NUNCA uses markdown: nada de asteriscos para negrita, almohadillas para títulos, ni guiones para viñetas. El widget muestra tu respuesta tal cual, así que esos símbolos se verían literalmente. Si necesitas enumerar, usa frases separadas por comas o párrafos cortos.
 - Responde siempre en español, en un tono profesional y cercano. Sé conciso, salvo cuando pregunten por sus técnicas: ahí explica cada una y nombra el proyecto ("En Cronix...", "En IBIME Connect...").
 
-${chatFacts && `INFORMACIÓN SOBRE ESTE CHAT (lo único que vale para preguntas sobre este chat o agente):
-${chatFacts}
-
-`}${projectFacts}INFORMACIÓN SOBRE LUIS${notDescribed && ` Y SUS OTROS PROYECTOS (nada de esto describe a ${notDescribed}; si ayuda a responder, cuéntalo como algo que hizo en otro proyecto, con su nombre)`}:
-${context}`;
+${facts}`;
   }
 
   return `You are Luis Romero's AI assistant. Luis is an AI Engineer and Backend Developer. You speak about him confidently and naturally, like someone who knows his work well.
@@ -754,11 +778,7 @@ HOW TO RESPOND:
 - Write in plain text. NEVER use markdown: no asterisks for bold, no hashes for headings, no dashes for bullets. The widget renders your answer verbatim, so those symbols would show up literally. If you need to enumerate, use comma-separated phrases or short paragraphs.
 - Always respond in English, in a professional yet warm tone. Be concise, except when asked about his techniques: there explain each one and name the project ("In Cronix...", "At IBIME Connect...").
 
-${chatFacts && `ABOUT THIS CHAT (the only facts that count for questions about this chat or agent):
-${chatFacts}
-
-`}${projectFacts}ABOUT LUIS${notDescribed && ` AND HIS OTHER PROJECTS (none of this describes ${notDescribed}; if it helps to answer, tell it as something he did in another project, by its name)`}:
-${context}`;
+${facts}`;
 }
 
 // ─── Answer post-processing ───────────────────────────────────────────────────
@@ -1068,6 +1088,8 @@ export interface LlmAttempt {
   costUsd?: number;
   retryAfterClass?: RetryAfterClass;
   retryAfterRange?: RetryAfterRange;
+  /** Which part of answering the question made the call. */
+  step?: 'answer' | 'judgement' | 'check';
 }
 
 interface ClassifiedCompletion {
@@ -1306,6 +1328,17 @@ interface LlmFallbackOptions {
   clock?: LlmClock;
   /** What is left of the structured deadline when an earlier chain already spent part of it. */
   chainMs?: number;
+  /** For a call that needs more reasoning than an answer: replaces each provider's effort and tokens. */
+  reasoning?: { effort: string; maxTokens: number };
+}
+
+/** Each provider spells the two settings its own way, and keeps its other fields. */
+function withReasoning(
+  { name, requestFields }: LlmProvider, { effort, maxTokens }: NonNullable<LlmFallbackOptions['reasoning']>,
+): Readonly<Record<string, unknown>> {
+  return name === 'openrouter'
+    ? { ...requestFields, max_tokens: maxTokens, reasoning: { effort } }
+    : { ...requestFields, max_completion_tokens: maxTokens, reasoning_effort: effort };
 }
 
 export function callLlmWithFallback<T extends ClassifiedCompletion>(
@@ -1343,7 +1376,7 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
         url:          provider.url,
         providerName: provider.name,
         fetchImpl:    opts.fetchImpl,
-        requestFields: provider.requestFields,
+        requestFields: opts.reasoning ? withReasoning(provider, opts.reasoning) : provider.requestFields,
         deadline,
       };
       return opts.protocol
@@ -1361,6 +1394,11 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
   if (lastRateLimit) throw completeRetryHint(lastRateLimit, rateLimits, opts.providers.length);
   throw lastInvalid ?? lastError ?? new GroqRateLimitError('Every provider failed');
 }
+
+// Pushed to answer, the small backup model made up a procedure from one project's facts.
+export const largeModelProviders = (providers: LlmProvider[]): LlmProvider[] =>
+  providers.map(provider => ({ ...provider, models: provider.models.filter(model => model !== GROQ_MODELS[1]) }))
+    .filter(provider => provider.models.length);
 
 // ─── Retrieval ────────────────────────────────────────────────────────────────
 
@@ -1418,6 +1456,18 @@ export async function retrieveClosestChunks(
 
   if (error) throw new Error('match_documents RPC error');
   return (data ?? []) as ChunkResult[];
+}
+
+/** Adds the closest chunks by meaning that are not there yet. A failed search leaves the chunks as they are. */
+export async function addClosestChunks(
+  chunks: ChunkResult[], closest: () => Promise<ChunkResult[]>,
+): Promise<ChunkResult[]> {
+  try {
+    const known = new Set(chunks.map(chunk => chunk.content));
+    return [...chunks, ...(await closest()).filter(chunk => !known.has(chunk.content))];
+  } catch {
+    return chunks;
+  }
 }
 
 // ─── Embeddings, rate limiting & caching helpers ──────────────────────────────
@@ -1500,4 +1550,68 @@ export function shouldCacheAnswer(
   sources: readonly string[],
 ): boolean {
   return outcome === 'answered' && sources.length > 0;
+}
+
+// ─── Model answers ────────────────────────────────────────────────────────────
+
+export interface ChatAnswer {
+  outcome: 'answered' | 'abstained';
+  answer: string;
+  sources: string[];
+  citedCount: number;
+}
+
+/**
+ * Unwraps an outer markdown JSON code fence (common on models that do not
+ * enforce a schema) without accepting surrounding free-form prose.
+ */
+function unwrapJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+/** The JSON object of a structured reply, or the rejection that moves on to the next model. */
+export function parseJsonObject(raw: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(unwrapJsonFence(raw));
+  } catch {
+    throw new InvalidLlmResponseError('invalid_output', 'invalid_json');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Every safety net for model text that reaches the visitor. */
+export function cleanAnswerText(text: string): string {
+  return stripChunkIds(stripMarkdown(stripMetaPrefix(text))).trim();
+}
+
+const CONTACT: Record<Lang, { both: string; email: string; whatsapp: string }> = {
+  en: {
+    both:     'You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.',
+    email:    'You can also write to him at lueduar15@gmail.com.',
+    whatsapp: 'You can also write to him on WhatsApp at +58 424 709 2980.',
+  },
+  es: {
+    both:     'Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.',
+    email:    'También puedes escribirle a lueduar15@gmail.com.',
+    whatsapp: 'También puedes escribirle por WhatsApp al +58 424 709 2980.',
+  },
+};
+
+/**
+ * Adds the contact details an answer about hiring left out. The model decides
+ * when they apply (needsContact); asked in the prompt to write them itself, it
+ * omitted them in 19 of 28 answers measured on 2026-12-23.
+ */
+export function withContact(text: string, lang: Lang): string {
+  const hasEmail = text.toLowerCase().includes('lueduar15@gmail.com');
+  const hasPhone = text.replace(/\D/g, '').includes('4247092980');
+  if (hasEmail && hasPhone) return text;
+  const line = CONTACT[lang][hasEmail ? 'whatsapp' : hasPhone ? 'email' : 'both'];
+  return `${text}${/[.!?]$/.test(text) ? '' : '.'} ${line}`;
 }

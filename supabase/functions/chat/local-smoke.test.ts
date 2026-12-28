@@ -27,12 +27,18 @@ type Fixture = { message: string; lang: 'en' | 'es'; source: string | null; answ
 const GEN_BEFORE = '3468ac41-0e47-43f6-a842-d62b56440367';
 const GEN_AFTER = '6ba46004-9a50-424f-bac7-3ece94be5aff';
 type Answer = { answer: string; sources: string[] };
-type Telemetry = { event: string; outcome: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
+type Telemetry = { event: string; outcome: string; step?: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
   provider?: string; model?: string; diagnosticId?: string; httpStatus?: number;
   retryAfterClass?: string; retryAfterRange?: string; retryDecision?: string; retryAfterSeconds?: number };
 type Handler = (request: Request) => Response | Promise<Response>;
 type Sample = { status: number; clientMs: number; serverMs: number; cache: 'hit' | 'miss'; answer: Answer;
   provider: string | null; model: string | null };
+
+const completion = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+const isCheck = (body: { response_format?: { json_schema?: { name?: string } } }) =>
+  body.response_format?.json_schema?.name === 'answer_check';
+/** A check that finds nothing to correct. */
+const checked = () => completion({ sentences: [] });
 
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -64,7 +70,9 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   const cache = new Map<string, Answer>();
   const events: Telemetry[] = [];
   const rejectedRequests: string[] = [];
-  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, closest: 0, models: 0, generationReads: 0, cronixWrites: 0 };
+  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, closest: 0, models: 0, checks: 0, judgements: 0, generationReads: 0,
+    cronixWrites: 0 };
+  let checkFails = false;
   let cronixGeneration = GEN_BEFORE;
   let getterUnavailable = false;
   let pausedModel: { started: PromiseWithResolvers<void>; resume: PromiseWithResolvers<void>;
@@ -138,11 +146,21 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents`: {
         calls.closest++;
         const { query_lang, match_count } = await request.json();
-        assert.equal(match_count, 8);
+        assert.equal(match_count, 14);
         return Response.json([{ id: 2, content: 'A closer fixture fact.', source: 'profile-overview',
           lang: query_lang, similarity: 0.9 }]);
       }
       case `POST ${GROQ_URL}`: {
+        const body = await request.json();
+        if (isCheck(body)) {
+          calls.checks++;
+          return checkFails ? new Response('synthetic-private-provider-body', { status: 500 }) : checked();
+        }
+        if (body.response_format?.json_schema?.name === 'answer_parts') {
+          calls.judgements++;
+          return completion({ kind: 'fact', answered: false, needsContact: false,
+            parts: [{ type: 'gap', text: 'I do not have that detail.', sourceIds: [] }] });
+        }
         calls.models++;
         const error = providerErrors.shift();
         if (error) {
@@ -151,7 +169,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
             status: error.status, headers: error.wait === undefined ? {} : { 'Retry-After': error.wait },
           });
         }
-        const { messages } = await request.json();
+        const { messages } = body;
         assert.equal(messages.at(-1)?.content, activeMessage);
         systemPrompt = messages.find((message: { role: string }) => message.role === 'system')?.content;
         assert.ok(fixture.source);
@@ -216,6 +234,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       assert.equal(calls.embeddings - before.embeddings, expectedCold);
       assert.equal(calls.retrieval - before.retrieval, expectedCold);
       assert.equal(calls.models - before.models, expectedModel);
+      assert.equal(calls.checks - before.checks, expectedModel);
       if (expectedModel) {
         assert.equal(modelEvent?.provider, 'groq');
         assert.ok(modelEvent.model);
@@ -373,7 +392,9 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         assert.equal(cache.size, answered ? 1 : 0);
         assert.equal(calls.models - beforeModels, 2);
         const generationEvents = events.slice(before);
-        const attempts = generationEvents.filter(event => event.event === 'chat_model_attempt');
+        const recorded = generationEvents.filter(event => event.event === 'chat_model_attempt');
+        const attempts = recorded.filter(event => event.step === 'answer');
+        assert.deepEqual(recorded.slice(attempts.length).map(event => event.step), answered ? ['check'] : []);
         const terminal = generationEvents.at(-1);
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts.map(event => event.httpStatus), statuses);
@@ -417,10 +438,31 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       assert.deepEqual(await response.json(), { answer: FALLBACK.en, sources: [] });
       await completed.promise;
       logged.delete(token);
-      assert.deepEqual([calls.models - before.models, calls.closest - before.closest], [2, 1]);
+      assert.deepEqual([calls.models - before.models, calls.closest - before.closest,
+        calls.judgements - before.judgements, calls.checks - before.checks], [2, 1, 1, 0]);
       assert.equal(events.filter(event => event.event === 'chat_response').at(-1)?.outcome, 'abstained');
       assert.equal(cache.size, 0);
       modelAbstains = false;
+    });
+
+    await t.step('an answer whose check failed is sent as written and not cached', async () => {
+      cache.clear();
+      checkFails = true;
+      fixture = FIXTURES[1];
+      activeMessage = 'Question whose check fails';
+      const token = crypto.randomUUID();
+      const completed = Promise.withResolvers<void>();
+      logged.set(token, completed);
+      const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+        method: 'POST',
+        headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
+        body: JSON.stringify({ message: activeMessage, lang: 'en' }),
+      }));
+      assert.deepEqual(await response.json(), { answer: fixture.answer, sources: [fixture.source] });
+      await completed.promise;
+      logged.delete(token);
+      assert.equal(cache.size, 0);
+      checkFails = false;
     });
 
     await t.step('the cache-skip header neither reads nor writes the cache', async () => {
@@ -503,7 +545,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
   globalThis.fetch = (async (input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
-    if (request.url === GROQ_URL) { time += 30; return groq(); }
+    if (request.url === GROQ_URL) { time += 30; return isCheck(await request.json()) ? checked() : groq(); }
     if (request.url === OPENROUTER_URL) { time += 40; return openrouter(); }
     if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
     if (path.endsWith('_cache_generation')) return Response.json(null);
@@ -557,12 +599,13 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       'question', 'response_time_ms', 'retrieval_ms',
       'session_token', 'traffic']);
     assert.deepEqual(observed(answered.row), { outcome: 'answered', provider: 'openrouter', embedding_ms: 10,
-      retrieval_ms: 20, generation_ms: 70, attempts: [limited, { provider: 'openrouter', upstream: 'DeepInfra',
-        model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, promptTokens: 900,
-        completionTokens: 40, costUsd: 0.0002 }] });
+      retrieval_ms: 20, generation_ms: 100, attempts: [{ ...limited, step: 'answer' }, { provider: 'openrouter',
+        upstream: 'DeepInfra', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, promptTokens: 900,
+        completionTokens: 40, costUsd: 0.0002, step: 'answer' },
+        { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, step: 'check' }] });
     const attemptLines = lines.filter(line => line.includes('chat_model_attempt')).map(line => JSON.parse(line));
     assert.deepEqual(attemptLines.map(event => event.diagnosticId),
-      [answered.row.diagnostic_id, answered.row.diagnostic_id]);
+      Array(3).fill(answered.row.diagnostic_id));
 
     openrouter = () => new Response('synthetic-private-body', { status: 429 });
     const busy = await ask();
@@ -890,7 +933,10 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
     calls.push(`${request.method} ${request.url} ${body}`
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'uuid')
       .replace(/"created_at":"[^"]*"|created_at=gt\.[^& ]*/g, 'created_at'));
-    if (request.url === GROQ_URL) { time += 30; return new Response('synthetic-private-body', { status: 429 }); }
+    if (request.url === GROQ_URL) {
+      time += 30;
+      return isCheck(JSON.parse(body)) ? checked() : new Response('synthetic-private-body', { status: 429 });
+    }
     if (request.url === OPENROUTER_URL) {
       time += 40;
       return Response.json({ provider: 'DeepInfra', usage: { prompt_tokens: 900, completion_tokens: 40, cost: 0.0002 },
@@ -1003,7 +1049,7 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
         at: [from, to], attributes: { ...common, 'langfuse.observation.type': 'generation',
           'langfuse.observation.model.name': 'openai/gpt-oss-120b', ...attributes } });
       assert.deepEqual(spans, [
-        step('chat', 0, 112),
+        step('chat', 0, 142),
         step('rate_limit', 0, 5),
         step('cache_lookup', 5, 12),
         step('embedding', 12, 22),
@@ -1011,12 +1057,15 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
         attempt(42, 72, { 'langfuse.observation.level': 'WARNING',
           'langfuse.observation.status_message': 'rate_limited', 'langfuse.observation.metadata.provider': 'groq',
           'langfuse.observation.metadata.outcome': 'rate_limited',
-          'langfuse.observation.metadata.http_status': '429' }),
+          'langfuse.observation.metadata.http_status': '429', 'langfuse.observation.metadata.step': 'answer' }),
         attempt(72, 112, { 'langfuse.observation.usage_details': '{"input":900,"output":40}',
           'langfuse.observation.cost_details': '{"total":0.0002}',
           'langfuse.observation.metadata.provider': 'openrouter',
           'langfuse.observation.metadata.upstream': 'DeepInfra', 'langfuse.observation.metadata.outcome': 'answered',
-          'langfuse.observation.metadata.http_status': '200' }),
+          'langfuse.observation.metadata.http_status': '200', 'langfuse.observation.metadata.step': 'answer' }),
+        attempt(112, 142, { 'langfuse.observation.metadata.provider': 'groq',
+          'langfuse.observation.metadata.outcome': 'answered', 'langfuse.observation.metadata.http_status': '200',
+          'langfuse.observation.metadata.step': 'check' }),
       ]);
     });
 
@@ -1160,7 +1209,9 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     if (request.url === VOYAGE_RERANK_URL) { reranks.push('voyage'); return voyage(); }
     if (request.url === RERANK_URL) { reranks.push('openrouter'); return openrouter(); }
     if (request.url === GROQ_URL) {
-      prompt = (await request.json()).messages[0].content;
+      const body = await request.json();
+      if (isCheck(body)) return checked();
+      prompt = body.messages[0].content;
       return Response.json({ choices: [{ message: { content: JSON.stringify({
         status: 'answered', answer: 'A fixture answer.', sourceIds: ['chunk-1'],
       }) } }] });
@@ -1308,8 +1359,12 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
         note('rewrite', JSON.parse(body.messages[1].content).last_message);
         return request.url === GROQ_URL ? groqRewrite() : openrouterRewrite();
       }
+      assert.equal(JSON.stringify(body).includes('synthetic-private-earlier'), false, 'the models see no history');
+      if (isCheck(body)) {
+        note('check', body.messages.at(-1).content);
+        return checked();
+      }
       note('generation', body.messages.at(-1).content);
-      assert.equal(JSON.stringify(body).includes('synthetic-private-earlier'), false, 'the generator sees no history');
       return Response.json({ choices: [{ message: { content: JSON.stringify({
         status: 'answered', answer: 'A fixture answer.', sourceIds: ['chunk-1'],
       }) } }] });
@@ -1359,6 +1414,7 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
   }
   const everyStep = async (question: string) => ({
     embedding: [question], retrieval: [question], rerank: [question], generation: [question],
+    check: [`QUESTION\n${question}\n\nANSWER\nA fixture answer.`],
     cacheRead: [await cacheKey(question, 'en')], cacheWrite: [await cacheKey(question, 'en')],
   });
   const assertNoText = () => {

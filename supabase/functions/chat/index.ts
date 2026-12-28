@@ -53,7 +53,7 @@ import {
 } from './lib.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
 import { resolveMessageLang } from './language.ts';
-import { answerWithSecondLook, emitChatModelAttempt, emitChatTelemetry } from './structured-answer.ts';
+import { answerQuestion, emitChatModelAttempt, emitChatTelemetry } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -517,7 +517,7 @@ async function runRagPipeline(
   const generationStart = Date.now();
   trace.timing.generationStartMs = generationStart;
   try {
-    const result = await answerWithSecondLook(question, chunks, lang, {
+    const result = await answerQuestion(question, chunks, lang, {
       providers: LLM_PROVIDERS,
       closest: async () => {
         try {
@@ -531,15 +531,16 @@ async function runRagPipeline(
         }
       },
       observeAttempt: event => {
-        trace.lastAttempt = event;
+        // The row names the model that wrote the answer, not the one that checked it.
+        if (event.step !== 'check') trace.lastAttempt = event;
         const { retryAfterClass: _class, retryAfterRange: _range, ...stored } = event;
         recorded.push(stored);
         emitChatModelAttempt({ ...event, diagnosticId });
       },
     });
     trace.generationMs = Date.now() - generationStart;
-    // A failed rewrite or re-ranking is transient and weakens the answer: do not keep it for days.
-    if (!trace.skipCache && !rewriteFailed && !rerankFailed && shouldCacheAnswer(result.outcome, result.sources)) {
+    // A failed rewrite, re-ranking or check is transient and weakens the answer: do not keep it for days.
+    if (!trace.skipCache && !rewriteFailed && !rerankFailed && result.verified && shouldCacheAnswer(result.outcome, result.sources)) {
       void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
         .catch(() => {});
     }
