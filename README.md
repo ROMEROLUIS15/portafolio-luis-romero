@@ -130,6 +130,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ CORS validation    ← Origen permitido en ALLOWED_ORIGINS
   ├─ Session token      ← UUID v4 RFC 4122
   ├─ Message validation ← 1–1000 caracteres
+  ├─ Idioma             ← El del mensaje (language.ts: palabras gramaticales y detector ELD); si no se distingue, el de la página
   ├─ Rate limiting      ← 10 req/min/IP vía RPC atómica check_rate_limit()
   ├─ Memoria            ← Solo con historial: una llamada corta reescribe la pregunta; el generador no ve el historial
   ├─ Cache lookup       ← sha256(namespace + lang + normalized), hit corta el pipeline
@@ -232,6 +233,7 @@ portafolio_lerh/
 │   │   └── chat/
 │   │       ├── index.ts                      # Edge Function — wiring: env, clientes, orquestación
 │   │       ├── lib.ts                        # Lógica pura, sin efectos de módulo — lo que se testea
+│   │       ├── language.ts                   # Idioma del mensaje: palabras gramaticales + detector estadístico ELD
 │   │       ├── structured-answer.ts          # Validación estructurada, citas y abstenciones
 │   │       ├── chat.test.ts                  # Pruebas unitarias y de propiedades en Deno
 │   │       ├── local-smoke.test.ts           # Smoke y línea base offline del handler real

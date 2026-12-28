@@ -83,6 +83,10 @@ import {
   rerankChunks,
   rerankWarnings,
 } from './lib.ts';
+import { AVAILABILITY, GROUNDING } from './eval-cases.ts';
+import { REPHRASED } from './eval-rephrased.ts';
+import { UNSEEN_MESSAGES } from './language-cases.ts';
+import { resolveMessageLang } from './language.ts';
 import { answerWithSecondLook, emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
@@ -1920,5 +1924,38 @@ Deno.test('buildSystemPrompt — states the English level as written and answers
     const prompt = buildSystemPrompt([chunk(0.9)], lang);
     assertStringIncludes(prompt, english);
     assertStringIncludes(prompt, privacy);
+  }
+});
+
+// ─── Language of the message ──────────────────────────────────────────────────
+
+const otherPage = (lang: 'es' | 'en') => lang === 'es' ? 'en' : 'es';
+
+Deno.test('resolveMessageLang — every evaluation question keeps its language on the other page', () => {
+  const cases = [...GROUNDING, ...AVAILABILITY, ...REPHRASED].filter((c) => !c.history);
+  assertEquals(cases.filter((c) => resolveMessageLang(c.ask, otherPage(c.lang)) !== c.lang).map((c) => c.ask), []);
+  // Typed by a visitor on the English page and answered in English.
+  assertEquals(resolveMessageLang('como limitaste las alucionaciones?', 'en'), 'es');
+});
+
+Deno.test('resolveMessageLang — unseen messages are never taken for the other language', () => {
+  for (const lang of ['es', 'en'] as const) {
+    assertEquals(UNSEEN_MESSAGES[lang].filter((m) => resolveMessageLang(m, lang) !== lang), []);
+    // From the other page only one or two words may follow the page.
+    const missed = UNSEEN_MESSAGES[lang].filter((m) => resolveMessageLang(m, otherPage(lang)) !== lang);
+    assertEquals(missed.filter((m) => (m.match(/\p{L}+/gu) ?? []).length > 2), []);
+  }
+});
+
+Deno.test('resolveMessageLang — phrases without grammar words use the detector', () => {
+  assertEquals(resolveMessageLang('crear cuenta gratis', 'en'), 'es');
+  assertEquals(resolveMessageLang('cool portfolio man great work', 'es'), 'en');
+});
+
+Deno.test('resolveMessageLang — the page decides when the words do not', () => {
+  for (const page of ['es', 'en'] as const) {
+    for (const message of ['Cronix?', 'Python', 'LangGraph RAG', '¿Cuántas pruebas tiene Cronix and how many are passing?']) {
+      assertEquals(resolveMessageLang(message, page), page, message);
+    }
   }
 });

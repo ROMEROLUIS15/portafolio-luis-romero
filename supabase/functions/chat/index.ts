@@ -35,7 +35,6 @@ import {
   rerankChunks,
   rerankWarnings,
   resolveEmbedding,
-  resolveMessageLang,
   resolveTraffic,
   retrieveClosestChunks,
   retrieveHybridChunks,
@@ -53,6 +52,7 @@ import {
   type Turn,
 } from './lib.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
+import { resolveMessageLang } from './language.ts';
 import { answerWithSecondLook, emitChatModelAttempt, emitChatTelemetry } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
