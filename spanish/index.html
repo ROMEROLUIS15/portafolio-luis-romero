@@ -146,8 +146,8 @@
             Trabajo con agentes, y los dirijo yo: llevo mis proyectos en <span class="highlight">Herdr</span>,
             un entorno de desarrollo agéntico que personalicé al estilo Orca — un worktree de git por tarea y
             agentes por rol (orquestador, implementador, validador) que se comunican entre proyectos con
-            <span class="highlight">hagent</span>, una CLI que escribí. Cada cambio parte de una spec versionada,
-            pasa por los quality gates del harness y recibe una validación independiente antes de llegar a un pull
+            <span class="highlight">hagent</span>, una CLI que escribí. Los proyectos nuevos y los cambios grandes parten de una spec,
+            y los archivos de tareas en Markdown le dan el contexto a cualquier LLM que siga el trabajo. Cada cambio pasa por los quality gates del harness y recibe una validación independiente antes de llegar a un pull
             request, con <span class="highlight">Gentle AI</span> como capa de workflow y
             <span class="highlight">Engram</span> como memoria persistente entre sesiones.
           </p>
