@@ -109,25 +109,25 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'detectar caídas sin entrar a la máquina. También revirtió en 17 minutos un pase a producción integrado por ' +
     'error, antes de que se publicara.',
     // Told by Luis on 2026-12-28
-    'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura, y entiende mejor de lo que ' +
-    'habla: en una reunión sigue gran parte de la conversación, y hablar es lo que está practicando.',
+    'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura. En una reunión sigue gran ' +
+    'parte de la conversación: escuchar le resulta más fácil que hablar, y hablar es lo que está practicando.',
     // Told by Luis on 2026-12-28
     'Experiencia de Luis con equipos, liderazgo y mentoría. No ha sido mentor formal de desarrolladores junior; ha ' +
     'dado consejos puntuales. Su experiencia de liderazgo es la coordinación del desarrollo de software en IBIME ' +
     'Connect.',
     // Approved by Luis on 2026-12-28; from the CV and the documentation of each project
-    'Técnicas que usa Luis para crear agentes de IA y cómo construye un agente de IA. Orquestación con grafos de ' +
-    'estado: LangGraph en IBIME Connect (extractor, validador y corrector, con reintentos limitados), en CMMS ' +
-    'Hidrobombas Mérida (varios grafos) y en Motosmax Cordialidad; Pipecat Flows en Voice Call Agent, y un motor ' +
-    'propio, sin framework, en Cronix. Tool calling restringido: el modelo solo ve las herramientas y los argumentos ' +
-    'permitidos (Cronix). RAG: embeddings, búsqueda híbrida (semántica y por palabras), Reciprocal Rank Fusion, ' +
-    're-ranking y umbral de similitud (el chat de este portafolio). Enrutamiento determinista: las intenciones claras ' +
-    'se resuelven por código, sin llamar al modelo (Cronix, IBIME Connect). Memoria: de sesión en Motosmax ' +
-    'Cordialidad; en el chat de este portafolio, reescritura de la pregunta según la conversación. Salidas ' +
-    'estructuradas con esquema JSON y fallback entre modelos y proveedores (el chat de este portafolio). Evaluación: ' +
-    'golden conversations, DeepEval y LLM-as-a-Judge, con bloqueo del despliegue si el agente empeora (Cronix). ' +
-    'Observabilidad: trazas, tokens, latencia p50/p95 y errores, con LangSmith en Cronix y Langfuse en Complexity y ' +
-    'en el chat de este portafolio.',
+    'Técnicas que usa Luis para crear agentes de IA y cómo construye un agente de IA, proyecto por proyecto. En ' +
+    'Cronix orquesta con un motor propio, sin framework; aplica enrutamiento determinista (el código resuelve las ' +
+    'intenciones claras sin llamar al modelo) y tool calling restringido (el modelo solo ve las herramientas y los ' +
+    'argumentos permitidos). También en Cronix evalúa con golden conversations, DeepEval y LLM-as-a-Judge, y bloquea ' +
+    'el despliegue si el agente empeora, y observa trazas, tokens, latencia p50/p95 y errores con LangSmith. En IBIME ' +
+    'Connect orquesta con un grafo de estado en LangGraph (un extractor, un validador y un corrector, con reintentos ' +
+    'limitados) y usa RAG con embeddings en pgvector y umbral de similitud. En CMMS Hidrobombas Mérida combina varios ' +
+    'grafos de LangGraph con RAG sobre el historial real de reportes. En Motosmax Cordialidad usa LangGraph con ' +
+    'memoria de sesión. En Voice Call Agent guía la conversación con Pipecat Flows. En Complexity mide con evals y ' +
+    'trazas en Langfuse. En el chat de este portafolio usa RAG con búsqueda híbrida (semántica y por palabras), ' +
+    'Reciprocal Rank Fusion y re-ranking, reescribe la pregunta según la conversación, y pide salidas estructuradas ' +
+    'con esquema JSON y fallback entre modelos y proveedores.',
     'Técnicas anti-alucinación de Luis: cómo evita que un agente de IA invente datos o actúe mal (guardrails). Modelo ' +
     'fuera del camino crítico: si el dato está en la base, responde el código (IBIME Connect, Cronix). Confirmation ' +
     'gate de dos turnos: las herramientas quedan bloqueadas hasta que el usuario confirma (agente de WhatsApp de ' +
@@ -215,21 +215,22 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
     'to detect outages without entering the machine. He also reverted in 17 minutes a promotion to production merged ' +
     'by mistake, before it was published.',
-    'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease, and understands better ' +
-    'than he speaks: in a meeting he follows much of the conversation, and speaking is what he is practicing.',
+    'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease. In a meeting he follows ' +
+    'much of the conversation: listening is easier for him than speaking, and speaking is what he is practicing.',
     'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
     'has given occasional advice. His leadership experience is coordinating software development at IBIME Connect.',
-    'Techniques Luis uses to create AI agents and how he builds an AI agent. Orchestration with state graphs: ' +
-    'LangGraph at IBIME Connect (extractor, validator and corrector, with bounded retries), in CMMS Hidrobombas ' +
-    'Merida (several graphs) and in Motosmax Cordialidad; Pipecat Flows in Voice Call Agent, and his own engine, ' +
-    'without a framework, in Cronix. Restricted tool calling: the model only sees the allowed tools and arguments ' +
-    '(Cronix). RAG: embeddings, hybrid search (semantic and by words), Reciprocal Rank Fusion, re-ranking and a ' +
-    'similarity threshold (this portfolio chat). Deterministic routing: clear intents are solved by code, without ' +
-    'calling the model (Cronix, IBIME Connect). Memory: per session in Motosmax Cordialidad; in this portfolio chat, ' +
-    'rewriting the question from the conversation. Structured outputs with a JSON schema and fallback between models ' +
-    'and providers (this portfolio chat). Evaluation: golden conversations, DeepEval and LLM-as-a-Judge, blocking the ' +
-    'deployment if the agent gets worse (Cronix). Observability: traces, tokens, p50/p95 latency and errors, with ' +
-    'LangSmith in Cronix and Langfuse at Complexity and in this portfolio chat.',
+    'Techniques Luis uses to create AI agents and how he builds an AI agent, project by project. In Cronix he ' +
+    'orchestrates with his own engine, without a framework; he applies deterministic routing (the code solves clear ' +
+    'intents without calling the model) and restricted tool calling (the model only sees the allowed tools and ' +
+    'arguments). Also in Cronix he evaluates with golden conversations, DeepEval and LLM-as-a-Judge, and blocks the ' +
+    'deployment if the agent gets worse, and he observes traces, tokens, p50/p95 latency and errors with LangSmith. ' +
+    'At IBIME Connect he orchestrates with a state graph in LangGraph (an extractor, a validator and a corrector, ' +
+    'with bounded retries) and uses RAG with embeddings in pgvector and a similarity threshold. In CMMS Hidrobombas ' +
+    'Merida he combines several LangGraph graphs with RAG over the real history of reports. In Motosmax Cordialidad ' +
+    'he uses LangGraph with session memory. In Voice Call Agent he guides the conversation with Pipecat Flows. At ' +
+    'Complexity he measures with evals and traces in Langfuse. In this portfolio chat he uses RAG with hybrid search ' +
+    '(semantic and by words), Reciprocal Rank Fusion and re-ranking, rewrites the question from the conversation, and ' +
+    'asks for structured outputs with a JSON schema and fallback between models and providers.',
     'Luis\'s anti-hallucination techniques: how he keeps an AI agent from making up data or acting wrongly ' +
     '(guardrails). Model out of the critical path: if the fact is in the database, the code answers (IBIME Connect, ' +
     'Cronix). Two-turn confirmation gate: the tools stay blocked until the user confirms (Cronix WhatsApp agent). ' +
