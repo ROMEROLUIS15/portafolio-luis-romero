@@ -1,13 +1,17 @@
 import {
+  addClosestChunks,
   buildSystemPrompt,
-  stripChunkIds,
   callLlmWithFallback,
+  cleanAnswerText,
+  CRITERIA_SOURCE,
   FALLBACK,
   GROQ_MODELS,
   InvalidLlmResponseError,
+  largeModelProviders,
   OFF_TOPIC_MESSAGE,
-  stripMarkdown,
-  stripMetaPrefix,
+  parseJsonObject,
+  withContact,
+  type ChatAnswer,
   type ChunkResult,
   type JsonSchemaResponseFormat,
   type Lang,
@@ -19,6 +23,8 @@ import {
   STRUCTURED_MIN_ATTEMPT_MS,
   SYSTEM_CLOCK,
 } from './lib.ts';
+import { checkAnswer } from './claim-check.ts';
+import { generateJudgementAnswer } from './judgement-answer.ts';
 
 const RULES: Record<Lang, string> = {
   en: `For project metrics, prefer an explicit total when the data provides one. Never add counts unless the evidence establishes that they do not overlap. Supported approximations are valid unless the visitor asks for an exact figure.
@@ -36,6 +42,8 @@ const SECOND_LOOK_RULE: Record<Lang, string> = {
   es: `Una primera lectura no encontró respuesta porque tomó la pregunta al pie de la letra. Ahora escribí primero, en plainQuestion, qué quiere saber el visitante sobre Luis como una pregunta corta y directa en tercera persona: quitá la situación imaginaria, el ejemplo, las frases hechas y lo que da por hecho, y si pregunta por varias cosas quedate con la que los datos cubren. Por ejemplo, "si tu abuela te preguntara qué hacés un lunes, ¿qué le dirías?" pasa a ser "¿Qué hace Luis en su trabajo?". A continuación completá aboutLuis: dice de quién trata la pregunta, no si podés responderla. True para todo lo que sea sobre Luis como persona o profesional (salario, condiciones, opiniones, vida personal, cómo reaccionaría ante una situación, una tecnología que quizá conozca) o sobre este chat, también cuando le habla de "tú" o de "vos": "¿qué opinas de...?" y "¿te gusta...?" preguntan por la opinión y los gustos de Luis, no del asistente; false solo para cultura general o un encargo para un asistente cualquiera. Ante la duda, true. Después respondé plainQuestion, no la redacción original: empezá por lo que los datos dicen, contá el caso real más parecido si lo hay, y dejá lo que falte para una última frase corta. Nunca respondas solo que no tenés el detalle: si lo que piden no está, contá lo más cercano que sí esté. Sin inventar nada ni confirmar lo que no consta: lo que hizo contalo en pasado, y nunca presentes como costumbre o procedimiento suyo lo que los datos cuentan de un caso. En esta lectura "abstained" no es un status válido: usá "answered", o "unrelated" (answer "" y sourceIds []) solo cuando aboutLuis es false, o cuando es true y ningún dato se acerca siquiera a lo que piden.`,
 };
 
+const ASKS_JUDGEMENT_RULE = 'Write asksJudgement first. True when the visitor asks what Luis would do, decide, choose, prioritise, change or do differently, in a real or an imagined situation, or by which criterion he decides. False when the question asks what he did, knows, has or is, how he usually works, his weaknesses, his motivation, why to hire him, or how this chat works. When it is true, leave the rest unanswered: status "abstained", answer "" and sourceIds [].';
+
 const EXPLICIT_REFUSALS = [
   /^(?:No dispongo de ese dato|I don['’]t have that detail on hand)(?:[.!?]|$)/i,
   /^(?:No tengo (?:ese detalle(?: a la mano)?|esa información|suficiente (?:información|contexto)(?: para responder(?: a)?(?: eso)?)?))(?:[.!?](?:\s|$)|$)/i,
@@ -47,48 +55,8 @@ const EXPLICIT_REFUSALS = [
   /^No puedo responder(?: (?:a )?(?:eso|(?:esta|esa) pregunta))?(?: con (?:los (?:datos|hechos) disponibles|la información disponible))?(?:[.!?]|$)/i,
 ];
 
-/**
- * Unwraps an outer markdown JSON code fence (common on models that do not
- * enforce a schema) without accepting surrounding free-form prose.
- */
-export function unwrapJsonFence(raw: string): string {
-  const trimmed = raw.trim();
-  const match = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
-  return match ? match[1].trim() : trimmed;
-}
-
-const CONTACT: Record<Lang, { both: string; email: string; whatsapp: string }> = {
-  en: {
-    both:     'You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.',
-    email:    'You can also write to him at lueduar15@gmail.com.',
-    whatsapp: 'You can also write to him on WhatsApp at +58 424 709 2980.',
-  },
-  es: {
-    both:     'Puedes escribirle a lueduar15@gmail.com o por WhatsApp al +58 424 709 2980.',
-    email:    'También puedes escribirle a lueduar15@gmail.com.',
-    whatsapp: 'También puedes escribirle por WhatsApp al +58 424 709 2980.',
-  },
-};
-
-/**
- * Adds the contact details an answer about hiring left out. The model decides
- * when they apply (needsContact); asked in the prompt to write them itself, it
- * omitted them in 19 of 28 answers measured on 2026-12-23.
- */
-function withContact(text: string, lang: Lang): string {
-  const hasEmail = text.toLowerCase().includes('lueduar15@gmail.com');
-  const hasPhone = text.replace(/\D/g, '').includes('4247092980');
-  if (hasEmail && hasPhone) return text;
-  const line = CONTACT[lang][hasEmail ? 'whatsapp' : hasPhone ? 'email' : 'both'];
-  return `${text}${/[.!?]$/.test(text) ? '' : '.'} ${line}`;
-}
-
-interface StructuredChatAnswer {
-  outcome: 'answered' | 'abstained';
-  answer: string;
-  sources: string[];
-  citedCount: number;
-}
+/** needsContact: the details are still to be appended, so that the check never reads them. */
+type DraftAnswer = ChatAnswer & { needsContact?: true; asksJudgement?: true };
 
 /**
  * gpt-oss sometimes writes the citations and then repeats the key with an empty
@@ -100,28 +68,22 @@ function repeatedSourceIds(raw: string): unknown[] {
   return lists.map(([, list]) => JSON.parse(list) as unknown[]).findLast(list => list.length) ?? [];
 }
 
-function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang): StructuredChatAnswer {
-  let value: unknown;
-  try {
-    value = JSON.parse(unwrapJsonFence(raw));
-  } catch {
-    throw new InvalidLlmResponseError('invalid_output', 'invalid_json');
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
-  }
-  const { aboutLuis, status, needsContact, answer, sourceIds } = value as Record<string, unknown>;
+function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang): DraftAnswer {
+  const value = parseJsonObject(raw);
+  const { asksJudgement, aboutLuis, status, needsContact, answer, sourceIds } = value;
   if ((status !== 'answered' && status !== 'abstained' && status !== 'unrelated') || typeof answer !== 'string'
-    || Object.keys(value).some(key => key !== 'plainQuestion' && key !== 'aboutLuis' && key !== 'status' && key !== 'needsContact' && key !== 'answer' && key !== 'sourceIds')) {
+    || Object.keys(value).some(key => key !== 'asksJudgement' && key !== 'plainQuestion' && key !== 'aboutLuis' && key !== 'status' && key !== 'needsContact' && key !== 'answer' && key !== 'sourceIds')) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
+  // Another generator writes it, so whatever came with it is not read.
+  if (asksJudgement === true) return { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0, asksJudgement };
   if (!Array.isArray(sourceIds)) throw new InvalidLlmResponseError('invalid_evidence', 'missing_source_ids');
   if (status !== 'answered') {
     const offTopic = status === 'unrelated' && aboutLuis === false;
     return { outcome: 'abstained', answer: (offTopic ? OFF_TOPIC_MESSAGE : FALLBACK)[lang], sources: [], citedCount: 0 };
   }
 
-  const text = stripChunkIds(stripMarkdown(stripMetaPrefix(answer))).trim();
+  const text = cleanAnswerText(answer);
   if (!text) throw new InvalidLlmResponseError('invalid_output', 'empty_answer');
   if (EXPLICIT_REFUSALS.some(pattern => pattern.test(text))) {
     throw new InvalidLlmResponseError('invalid_output', 'refusal_text');
@@ -135,7 +97,8 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
     sources.add(source);
   }
   if (!cited.size) throw new InvalidLlmResponseError('invalid_evidence', 'no_citation');
-  return { outcome: 'answered', answer: needsContact === true ? withContact(text, lang) : text, sources: [...sources], citedCount: cited.size };
+  return { outcome: 'answered', answer: text, sources: [...sources], citedCount: cited.size,
+    ...(needsContact === true ? { needsContact } : {}) };
 }
 
 export async function generateStructuredChatAnswer(
@@ -150,13 +113,16 @@ export async function generateStructuredChatAnswer(
     secondLook?: boolean;
     chainMs?: number;
   },
-): Promise<StructuredChatAnswer> {
+): Promise<DraftAnswer> {
   const sourceById = new Map<string, string>();
   const promptChunks = chunks.map((chunk, index) => {
     const id = `chunk-${index + 1}`;
     sourceById.set(id, chunk.source);
     return { ...chunk, source: `${id} | ${chunk.source}` };
   });
+  // The rank of a criterion does not tell a question about his judgement from one about a fact
+  // (both have it 2nd to 5th), so the model that reads the question does.
+  const asks = !opts.secondLook && chunks.some(chunk => chunk.source === CRITERIA_SOURCE);
   const responseFormat: JsonSchemaResponseFormat = {
     type: 'json_schema',
     json_schema: {
@@ -165,8 +131,9 @@ export async function generateStructuredChatAnswer(
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: [...(opts.secondLook ? ['plainQuestion', 'aboutLuis'] : []), 'status', 'needsContact', 'answer', 'sourceIds'],
+        required: [...(asks ? ['asksJudgement'] : []), ...(opts.secondLook ? ['plainQuestion', 'aboutLuis'] : []), 'status', 'needsContact', 'answer', 'sourceIds'],
         properties: {
+          ...(asks ? { asksJudgement: { type: 'boolean' } } : {}),
           ...(opts.secondLook ? { plainQuestion: { type: 'string' }, aboutLuis: { type: 'boolean' } } : {}),
           status: { type: 'string', enum: ['answered', opts.secondLook ? 'unrelated' : 'abstained'] },
           needsContact: { type: 'boolean' },
@@ -176,51 +143,83 @@ export async function generateStructuredChatAnswer(
       },
     },
   };
-  const rules = opts.secondLook ? `${RULES[lang]}\n${SECOND_LOOK_RULE[lang]}` : RULES[lang];
+  const rules = [RULES[lang], ...(opts.secondLook ? [SECOND_LOOK_RULE[lang]] : []), ...(asks ? [ASKS_JUDGEMENT_RULE] : [])].join('\n');
   return await callLlmWithFallback(`${buildSystemPrompt(promptChunks, lang, message)}\n\n${rules}`, message, {
     ...opts,
     protocol: { responseFormat, observeAttempt: opts.observeAttempt, decode: raw => parseAnswer(raw, sourceById, lang) },
   });
 }
 
-// Pushed to answer, the small backup model made up a procedure from one project's facts.
-const secondLookProviders = (providers: LlmProvider[]): LlmProvider[] =>
-  providers.map(provider => ({ ...provider, models: provider.models.filter(model => model !== GROQ_MODELS[1]) }))
-    .filter(provider => provider.models.length);
-
 /**
  * On an abstention only, reads again with the closest chunks by meaning added.
  * Both looks share one chain deadline, which the widget's 20 s timeout relies on.
+ * Also returns the chunks it read, which the answer is checked against.
  */
 export async function answerWithSecondLook(
   message: string,
   chunks: ChunkResult[],
   lang: Lang,
   opts: Parameters<typeof generateStructuredChatAnswer>[3] & { closest: () => Promise<ChunkResult[]> },
-): Promise<StructuredChatAnswer> {
+): Promise<{ answer: DraftAnswer; chunks: ChunkResult[] }> {
   const { closest, ...generation } = opts;
   const clock = opts.clock ?? SYSTEM_CLOCK;
   const startedAt = clock.now();
   const remaining = () => STRUCTURED_CHAIN_DEADLINE_MS - (clock.now() - startedAt);
   const first = await generateStructuredChatAnswer(message, chunks, lang, generation);
-  if (first.outcome !== 'abstained' || remaining() < STRUCTURED_MIN_ATTEMPT_MS) return first;
+  if (first.asksJudgement || first.outcome !== 'abstained' || remaining() < STRUCTURED_MIN_ATTEMPT_MS) return { answer: first, chunks };
 
-  let added: ChunkResult[] = [];
-  try {
-    const known = new Set(chunks.map(chunk => chunk.content));
-    added = (await closest()).filter(chunk => !known.has(chunk.content));
-  } catch {
-    // The rule alone can still recover an answer from the original chunks.
-  }
+  // The rule alone can still recover an answer from the original chunks, if the search fails.
+  const all = await addClosestChunks(chunks, closest);
   const chainMs = remaining();
-  if (chainMs < STRUCTURED_MIN_ATTEMPT_MS) return first;
+  if (chainMs < STRUCTURED_MIN_ATTEMPT_MS) return { answer: first, chunks: all };
   try {
-    return await generateStructuredChatAnswer(message, [...chunks, ...added], lang,
-      { ...generation, providers: secondLookProviders(opts.providers), secondLook: true, chainMs });
+    return { chunks: all, answer: await generateStructuredChatAnswer(message, all, lang,
+      { ...generation, providers: largeModelProviders(opts.providers), secondLook: true, chainMs }) };
   } catch {
     // The abstention is a valid answer: a failed retry never becomes a busy message or an error.
-    return first;
+    return { answer: first, chunks: all };
   }
+}
+
+/**
+ * Answers one question. A criterion ranked first goes straight to the judgement generator; with one
+ * lower down, the live generator says whether the question asks for his judgement. Whatever is
+ * written about Luis is compared with its sources before it is sent.
+ * `verified` is false when that comparison did not run: such an answer must not be cached.
+ */
+export async function answerQuestion(
+  message: string,
+  chunks: ChunkResult[],
+  lang: Lang,
+  opts: Parameters<typeof answerWithSecondLook>[3],
+): Promise<ChatAnswer & { verified: boolean }> {
+  const { providers, fetchImpl, clock = SYSTEM_CLOCK, observeAttempt, closest } = opts;
+  const startedAt = clock.now();
+  const remaining = () => STRUCTURED_CHAIN_DEADLINE_MS - (clock.now() - startedAt);
+  const calls = { providers, fetchImpl, clock, observeAttempt };
+  if (chunks[0]?.source === CRITERIA_SOURCE) {
+    return await generateJudgementAnswer(message, chunks, lang, { ...calls, remaining, closest });
+  }
+
+  const { answer: draft, chunks: read } = await answerWithSecondLook(message, chunks, lang, {
+    ...opts, observeAttempt: attempt => observeAttempt?.({ ...attempt, step: 'answer' }),
+  });
+  if (draft.outcome === 'answered') {
+    const { needsContact, ...answered } = draft;
+    const checked = await checkAnswer(message, draft.answer, read,
+      { ...calls, chainMs: remaining() });
+    return { ...answered, ...checked, answer: needsContact ? withContact(checked.answer, lang) : checked.answer };
+  }
+  // Never only "not documented" about Luis: tell the closest real fact and what is missing.
+  if (draft.answer === FALLBACK[lang] && remaining() >= STRUCTURED_MIN_ATTEMPT_MS) {
+    try {
+      return await generateJudgementAnswer(message, read, lang,
+        { ...calls, remaining, ...(draft.asksJudgement ? { closest } : {}) });
+    } catch {
+      // The abstention is still a valid answer.
+    }
+  }
+  return { outcome: 'abstained', answer: draft.answer, sources: [], citedCount: 0, verified: true };
 }
 
 interface ChatTelemetry {
@@ -252,12 +251,12 @@ export function emitChatModelAttempt(
   write: (line: string) => void = console.info,
 ): void {
   const { provider, upstream, model, outcome, reason, httpStatus, latencyMs, promptTokens, completionTokens,
-    costUsd, retryAfterClass, retryAfterRange, diagnosticId } = input;
+    costUsd, retryAfterClass, retryAfterRange, step, diagnosticId } = input;
   if (!(provider === 'groq' && GROQ_MODELS.some(id => id === model))
     && !(provider === 'openrouter' && OPENROUTER_MODELS.some(id => id === model))) return;
   try {
     write(JSON.stringify({ event: 'chat_model_attempt', provider, upstream, model, outcome, reason, httpStatus,
-      latencyMs, promptTokens, completionTokens, costUsd, retryAfterClass, retryAfterRange, diagnosticId }));
+      latencyMs, promptTokens, completionTokens, costUsd, retryAfterClass, retryAfterRange, step, diagnosticId }));
   } catch {
     // Console failures must not affect model fallback.
   }

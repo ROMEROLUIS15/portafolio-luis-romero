@@ -138,9 +138,11 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF con el mejor candidato vectorial; 18 si hay reordenador, 6 si no)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ Re-ranking         ← Opcional: Voyage y luego OpenRouter (rerank-3), quedan 6; si fallan, los primeros 6 híbridos
+  ├─ Ruta               ← Si el primer fragmento es un criterio (profile-criteria), o hay uno y la pregunta pide su criterio: respuesta por partes
   ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
   ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
-  ├─ Segunda lectura    ← Solo si el modelo se abstiene: suma los 8 fragmentos más cercanos por coseno y vuelve a preguntar, dentro del mismo plazo
+  ├─ Segunda lectura    ← Solo si el modelo se abstiene: suma los 14 fragmentos más cercanos por coseno y vuelve a preguntar, dentro del mismo plazo
+  ├─ Control            ← Compara la respuesta con sus fuentes y corrige lo que sobra, dentro del mismo plazo
   ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
   ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
@@ -148,7 +150,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
 
 ### Base de conocimiento
 
-El almacén vectorial contiene seis fuentes lógicas:
+El almacén vectorial contiene estas fuentes lógicas:
 
 | Fuente (`metadata.source`) | Idioma  | Origen                              | Cómo se actualiza                                  |
 | -------------------------- | ------- | ----------------------------------- | -------------------------------------------------- |
@@ -160,6 +162,7 @@ El almacén vectorial contiene seis fuentes lógicas:
 | `profile-contact`          | EN y ES | `scripts/seed-contact.ts`           | `npm run seed:contact`                             |
 | `profile-chat`             | EN y ES | `scripts/seed-chat.ts`              | `npm run seed:chat`                                |
 | `profile-stories`          | EN y ES | `scripts/seed-stories.ts`           | `npm run seed:stories`                             |
+| `profile-criteria`         | EN y ES | `scripts/seed-criteria.ts`          | `npm run seed:criteria`                            |
 
 Para los CVs en Markdown, `scripts/ingest-content.ts` corta secciones largas por
 viñetas completas (`SECTION_MAX_CHARS = 1200`) repitiendo encabezado y
@@ -601,10 +604,17 @@ resultados del chat si RRF lo deja fuera. El umbral sigue siendo `0.75`. El chat
 usa `match_documents` solo si la RPC híbrida no está disponible; los errores
 durante la ejecución de la RPC no activan ese respaldo.
 
-Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 8
+Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 14
 fragmentos más cercanos por coseno (`match_documents`). Si tampoco hay respuesta,
+intenta contar el dato real más cercano y lo que falta; si no queda ninguno,
 `FALLBACK` admite que falta el dato y da el contacto; `OFF_TOPIC_MESSAGE` se envía
 solo cuando la pregunta no es sobre Luis o queda por debajo del umbral.
+
+Cuando el fragmento mejor ordenado es de `profile-criteria`, o hay uno entre los
+fragmentos y el modelo marca que la pregunta pide su criterio, la respuesta se arma
+por partes (posición, caso real y dato que falta), cada una con sus fuentes. Toda
+respuesta se compara, frase por frase, con sus fuentes antes de enviarse; si ese control falla, se
+envía el borrador y no se guarda en caché.
 
 ### 3. Secrets de la Edge Function
 
@@ -643,7 +653,7 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v17` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v18` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
@@ -740,7 +750,7 @@ hora (`created_at`), `outcome` y `traffic`.
 - Copie `.env.example` a `.env` en la raíz del proyecto con `SUPABASE_URL`,
   `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY`.
 - `npm run ingest`, `npm run seed:availability`, `npm run seed:contact`,
-  `npm run seed:chat`, `npm run seed:stories`, `npm run seed:profile` y `npm run dedupe` cargan `.env` automáticamente si
+  `npm run seed:chat`, `npm run seed:stories`, `npm run seed:criteria`, `npm run seed:profile` y `npm run dedupe` cargan `.env` automáticamente si
   existe. Las variables ya definidas en el entorno tienen prioridad (si falta el
   archivo, Deno emite un aviso y sigue usando el entorno, como en CI).
 - `dedupe` solo requiere `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`.
@@ -798,7 +808,19 @@ esa fuente sin duplicar y sin afectar a las demás):
      ```
    - Limpia de `chat_cache` las respuestas que citaban esta fuente.
 
-6. **Casos y decisiones (`profile-stories`):**
+6. **Criterios por tema (`profile-criteria`):**
+   - Contiene lo que Luis haría y por qué (escalar, empezar de nuevo, priorizar,
+     cuándo no usar IA, desacuerdos y confianza en un agente). Los textos los
+     aprueba Luis antes de cargarlos.
+   - Edite `CONTENT` en `scripts/seed-criteria.ts`: los dos idiomas (`es` y `en`)
+     se editan juntos.
+   - Ejecute:
+     ```bash
+     npm run seed:criteria
+     ```
+   - Limpia de `chat_cache` las respuestas que citaban esta fuente.
+
+7. **Casos y decisiones (`profile-stories`):**
    - Contiene las historias detrás del trabajo (el problema más difícil,
      alternativas descartadas, un error, un incidente). Provienen de pull
      requests ya integrados y del código del proyecto que nombran.
@@ -810,7 +832,7 @@ esa fuente sin duplicar y sin afectar a las demás):
      ```
    - Limpia de `chat_cache` las respuestas que citaban esta fuente.
 
-7. **Métricas de Cronix (`cronix-stats.json`):**
+8. **Métricas de Cronix (`cronix-stats.json`):**
    - Se actualiza automáticamente cuando Cronix dispara el workflow
      `.github/workflows/update-cronix-stats.yml`.
    - Para actualizar solo Cronix manualmente desde local:
@@ -825,7 +847,7 @@ esa fuente sin duplicar y sin afectar a las demás):
 #### 2. Cómo volver a insertar toda la información completa
 
 Si actualizó todo su perfil y desea refrescar por completo el vector store en
-producción, ejecute los seis comandos en orden:
+producción, ejecute los siete comandos en orden:
 
 ```bash
 npm run ingest
@@ -833,6 +855,7 @@ npm run seed:availability
 npm run seed:contact
 npm run seed:chat
 npm run seed:stories
+npm run seed:criteria
 npm run seed:profile
 ```
 

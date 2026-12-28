@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v17` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v18` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -104,6 +104,7 @@ npm run seed:availability
 npm run seed:contact
 npm run seed:chat
 npm run seed:stories
+npm run seed:criteria
 npm run seed:profile
 ```
 
@@ -111,6 +112,11 @@ npm run seed:profile
 (hardest problem, rejected alternatives, a mistake, an incident). They come from
 merged pull requests and the code of the project each one names. Edit both
 languages in `scripts/seed-stories.ts` together.
+
+`seed:criteria` writes the `profile-criteria` source: what Luis would do and why,
+by topic. He approves every text. A question whose best-ranked chunk is one of
+them, or that the model marks as asking for his judgement while one of them is
+among its chunks, gets an answer built from checked parts.
 
 Use `npm run dedupe` to remove duplicate document rows. The markdown chunker in
 `scripts/ingest-content.ts` splits long sections on complete bullet boundaries
@@ -162,7 +168,10 @@ Visitor clicks bubble
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75: returns the off-topic message without calling the LLM
     → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
-    → If the model abstains, one second look adds the 8 closest chunks by cosine (match_documents), within the same deadline
+    → If the best chunk is a profile-criteria text, the judgement generator writes it as parts that cite their sources
+    → If one is among the chunks and the model marks the question as asking for his judgement, the same generator writes it
+    → If the model abstains, one second look adds the 14 closest chunks by cosine (match_documents); still nothing, the judgement generator tells the closest fact and what is missing
+    → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure the draft is sent, uncached)
     → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
