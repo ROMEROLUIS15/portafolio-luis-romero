@@ -21,18 +21,18 @@ import { seedSource } from './seed-source.ts';
 
 export const CONTENT: Record<'es' | 'en', string[]> = {
   es: [
-    'Cómo funciona este chat del portafolio (este chatbot, asistente o agente de IA) y su arquitectura. ' +
-    'Es un RAG (Retrieval-Augmented Generation) real que Luis Romero diseñó y construyó, no respuestas fijas: ' +
-    'cada respuesta se genera a partir de lo que encuentra en su base de conocimiento. ' +
-    'Flujo: 1) la pregunta se convierte en un vector con el modelo gte-small (384 dimensiones); ' +
-    '2) una búsqueda híbrida en PostgreSQL combina similitud semántica (pgvector, índice HNSW) y búsqueda de texto ' +
-    'con Reciprocal Rank Fusion y trae 18 fragmentos; ' +
-    '3) un modelo de re-ranqueo (rerank-3) los ordena por relevancia y pasan los 6 mejores; ' +
-    '4) un LLM (gpt-oss-120b en Groq, con OpenRouter como respaldo, temperatura 0,1) redacta la respuesta y cita sus fuentes. ' +
-    'Stack de este chat: TypeScript y Deno en Supabase Edge Functions, PostgreSQL con pgvector y un widget en ' +
-    'JavaScript sin frameworks. El pipeline está escrito a mano, sin LangChain ni LlamaIndex. ' +
-    'Tiene memoria de la conversación: si la pregunta depende de lo anterior, un modelo la reescribe como ' +
-    'pregunta completa antes de buscar.',
+    'Cómo funciona este chat del portafolio (este chatbot, asistente o agente de IA) y su arquitectura. Es un RAG ' +
+    '(Retrieval-Augmented Generation) real que Luis Romero diseñó y construyó, no respuestas fijas: cada respuesta se ' +
+    'genera a partir de lo que encuentra en su base de conocimiento. Flujo: 1) la pregunta se convierte en un vector ' +
+    'con el modelo gte-small (384 dimensiones); 2) una búsqueda híbrida en PostgreSQL combina similitud semántica ' +
+    '(pgvector, índice HNSW) y búsqueda de texto con Reciprocal Rank Fusion y trae 18 fragmentos; 3) un modelo de ' +
+    're-ranqueo (rerank-3) los ordena por relevancia y pasan los 6 mejores; 4) un LLM (gpt-oss-120b en Groq, con ' +
+    'OpenRouter como respaldo, temperatura 0,1) redacta la respuesta y cita sus fuentes. Stack de este chat: ' +
+    'TypeScript y Deno en Supabase Edge Functions, PostgreSQL con pgvector y un widget en JavaScript sin frameworks. ' +
+    'El pipeline está escrito a mano, sin LangChain ni LlamaIndex. Luis no optimizó los embeddings para este dominio ' +
+    '(sin fine-tuning): usa gte-small tal como viene y trabajó la precisión con la búsqueda híbrida, el re-ranqueo y ' +
+    'el contenido. Tiene memoria de la conversación: si la pregunta depende de lo anterior, un modelo la reescribe ' +
+    'como pregunta completa antes de buscar.',
     'Cómo se evalúa este chat del portafolio (este agente, asistente o chatbot) y cómo evita inventar datos o respuestas. ' +
     'Si ningún fragmento supera el umbral de similitud, responde que no tiene el dato sin llamar al modelo. ' +
     'El modelo debe citar los fragmentos que usó, y el código rechaza una respuesta sin citas o con una cita que no existe. ' +
@@ -49,18 +49,18 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'Prefirió escribir el pipeline a mano en lugar de usar un framework de orquestación.',
   ],
   en: [
-    'How this portfolio chat (this chatbot, assistant or AI agent) works, and its architecture. ' +
-    'It is a real RAG (Retrieval-Augmented Generation) system that Luis Romero designed and built, not canned answers: ' +
-    'every answer is generated from what it finds in its knowledge base. ' +
-    'Flow: 1) the question becomes a vector with the gte-small model (384 dimensions); ' +
-    '2) a hybrid search in PostgreSQL combines semantic similarity (pgvector, HNSW index) and full-text search ' +
-    'with Reciprocal Rank Fusion and returns 18 chunks; ' +
-    '3) a re-ranking model (rerank-3) sorts them by relevance and the best 6 go on; ' +
-    '4) an LLM (gpt-oss-120b on Groq, with OpenRouter as fallback, temperature 0.1) writes the answer and cites its sources. ' +
-    'Stack of this chat: TypeScript and Deno on Supabase Edge Functions, PostgreSQL with pgvector, and a ' +
-    'framework-free JavaScript widget. The pipeline is hand-written, without LangChain or LlamaIndex. ' +
-    'It has conversation memory: if a question depends on what came before, a model rewrites it as a ' +
-    'complete question before searching.',
+    'How this portfolio chat (this chatbot, assistant or AI agent) works, and its architecture. It is a real RAG ' +
+    '(Retrieval-Augmented Generation) system that Luis Romero designed and built, not canned answers: every answer is ' +
+    'generated from what it finds in its knowledge base. Flow: 1) the question becomes a vector with the gte-small ' +
+    'model (384 dimensions); 2) a hybrid search in PostgreSQL combines semantic similarity (pgvector, HNSW index) and ' +
+    'full-text search with Reciprocal Rank Fusion and returns 18 chunks; 3) a re-ranking model (rerank-3) sorts them ' +
+    'by relevance and the best 6 go on; 4) an LLM (gpt-oss-120b on Groq, with OpenRouter as fallback, temperature ' +
+    '0.1) writes the answer and cites its sources. Stack of this chat: TypeScript and Deno on Supabase Edge ' +
+    'Functions, PostgreSQL with pgvector, and a framework-free JavaScript widget. The pipeline is hand-written, ' +
+    'without LangChain or LlamaIndex. Luis did not optimize the embeddings for this domain (no fine-tuning): he uses ' +
+    'gte-small as it comes and worked on precision through hybrid search, re-ranking and the content. It has ' +
+    'conversation memory: if a question depends on what came before, a model rewrites it as a complete question ' +
+    'before searching.',
     'How this portfolio chat (this agent, assistant or chatbot) is evaluated, and how it avoids making things up. ' +
     'If no chunk passes the similarity threshold, it says it does not have the detail without calling the model. ' +
     'The model must cite the chunks it used, and the code rejects an answer with no citation or with one that does not exist. ' +

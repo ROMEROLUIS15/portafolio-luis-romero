@@ -63,10 +63,12 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'y no producción. La lección: una simulación que inventa la API que dice verificar no prueba nada.',
     // cronix #40
     '### Cronix - Un incidente en producción y cómo lo resolvió Luis\n' +
-    'En octubre de 2026 la base de datos dejó de responder. Luis buscó qué la agotaba en lugar de solo reiniciarla: ' +
-    'las pantallas del panel escuchaban los cambios de la base en tiempo real, y eso sumaba 1,17 millones de ' +
-    'consultas internas, el mayor consumo de todos, y ayudó a agotarla. Quitó esas suscripciones de todo el panel y las reemplazó por avisos ' +
-    'directos (Broadcast) que no pasan por la base, con consultas espaciadas donde bastaban, y lo cubrió con pruebas.',
+    'En octubre de 2026 la base de datos dejó de responder. Este incidente no fue por un despliegue: se agotó su ' +
+    'presupuesto de lectura y escritura en disco. Luis buscó qué la agotaba en lugar de solo reiniciarla: las ' +
+    'pantallas del panel escuchaban los cambios de la base en tiempo real, y eso sumaba 1,17 millones de consultas ' +
+    'internas, el mayor consumo de todos, y ayudó a agotarla. Quitó esas suscripciones de todo el panel y las ' +
+    'reemplazó por avisos directos (Broadcast) que no pasan por la base, con consultas espaciadas donde bastaban, y ' +
+    'lo cubrió con pruebas.',
     // CV
     'Cómo trabaja Luis con clientes que no son técnicos (de la necesidad del negocio al producto). ' +
     'Parte de cómo trabaja hoy la gente, no de la tecnología. En CMMS Hidrobombas Mérida la empresa inspeccionaba con ' +
@@ -106,8 +108,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'causa en registros y métricas, la corrige y agrega una prueba o una alerta. En Complexity (Proyecto Factory) ' +
     'operó y reforzó el despliegue automático en AWS (Auto Scaling con instance refresh): agregó un control que marca ' +
     'como fallido el despliegue si la aplicación no responde, y envió los registros de staging a CloudWatch para ' +
-    'detectar caídas sin entrar a la máquina. También revirtió en 17 minutos un pase a producción integrado por ' +
-    'error, antes de que se publicara.',
+    'detectar caídas sin entrar a la máquina.',
     // Told by Luis on 2026-12-28
     'Inglés de Luis: nivel B1+ (intermedio). Lee y escribe textos técnicos con soltura. En una reunión sigue gran ' +
     'parte de la conversación: escuchar le resulta más fácil que hablar, y hablar es lo que está practicando.',
@@ -139,6 +140,45 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'operación y puede vetarla (Cronix). Guardrail de salida: detecta afirmaciones falsas y las reemplaza por un ' +
     'mensaje seguro (IBIME Connect). Cita de la fuente y acuerdo entre dos modelos para cada dato extraído ' +
     '(Complexity). Citas obligatorias y abstención: sin evidencia, no responde (el chat de este portafolio).',
+    // Approved by Luis on 2026-12-28; from the CV, the pull requests and the code of each project
+    'Cómo protege Luis los datos y la privacidad de los usuarios y cómo evita hackeos y accesos indebidos ' +
+    '(seguridad), proyecto por proyecto. En Complexity llevó la seguridad a nivel de fila (RLS) de PostgreSQL de 0 a ' +
+    '63 tablas, con pruebas pgTAP que bloquean el merge, y añadió rate limiting con Redis. En Cronix descubrió que 13 ' +
+    'funciones de base de datos permitían que un negocio leyera los datos de otro: reprodujo el ataque, lo cerró con ' +
+    'una verificación de propiedad y lo cubrió con 206 pruebas de seguridad. En IBIME Connect bloqueó las escrituras ' +
+    'anónimas en tablas sensibles y definió cuánto tiempo se conserva cada dato personal y cómo se borra. En Motosmax ' +
+    'Cordialidad un rol de solo lectura podía cambiar la configuración del taller: Luis cerró esa escalada de ' +
+    'privilegios con permisos por rol y una prueba. Aparte, en Motosmax Cordialidad el agente de IA se conecta con ' +
+    'credenciales que expiran en 5 minutos y los campos sensibles van cifrados. En CMMS Hidrobombas Mérida cada ' +
+    'técnico solo ve sus reportes y los equipos que tiene asignados.',
+    'Cómo programa Luis con agentes de IA sin desordenar el repositorio ni perder el control del código. Luis dirige ' +
+    'a los agentes, y revisa y aprueba cada cambio. Cada tarea va en su propio worktree de git, con agentes por rol: ' +
+    'orquestador, implementador y validador. Los proyectos nuevos y los cambios grandes parten de una especificación; ' +
+    'los cambios chicos no la llevan. El contexto queda en archivos de tareas en Markdown dentro del repositorio: lo ' +
+    'que se pidió, lo decidido y lo que falta, para que cualquier LLM pueda retomar el trabajo. Antes de llegar a un ' +
+    'pull request, cada cambio pasa por reglas de arquitectura y calidad, un control que pide evidencia de lo que ' +
+    'afirma el agente y una validación independiente. Lo hace en Herdr, su entorno de desarrollo, con Gentle AI como ' +
+    'capa de workflow y Engram como memoria de los agentes.',
+    'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, refactorización). En Complexity ' +
+    'heredó un backend con módulos muy acoplados: lo auditó al llegar, presentó los hallazgos y dirigió el plan de ' +
+    'remediación aprobado sin frenar el roadmap. En Complexity también refactorizó de forma incremental: bajó las ' +
+    'dependencias circulares de 31 a 0 y llevó la lógica de negocio a casos de uso sobre arquitectura hexagonal. Como ' +
+    'allí ningún pull request ejecutaba pruebas, construyó el pipeline que hoy valida cada cambio. En el hackathon ' +
+    'Frontier BOG26 hizo ingeniería inversa de un servicio HTTP sin documentar: registró 84 experimentos, los ' +
+    'convirtió en pruebas de equivalencia y comparó su réplica con el original, lo que destapó una regla de negocio ' +
+    'oculta.',
+    'Cómo hace Luis para que una búsqueda semántica o un RAG responda rápido (velocidad, latencia). En IBIME Connect ' +
+    'guarda los embeddings en caché en Redis durante 24 horas, para no volver a calcular los de una consulta ' +
+    'repetida. En el chat de este portafolio el embedding se calcula dentro de la misma función, sin una llamada ' +
+    'externa, la búsqueda vectorial usa un índice HNSW, el re-ranking tiene un tiempo máximo y las respuestas se ' +
+    'guardan en caché. En una prueba del 28 de diciembre de 2026 con 80 preguntas, la mitad de las respuestas ' +
+    'completas de este chat llegó en menos de 1,5 segundos.',
+    'Trade-offs de Luis: herramientas, librerías y alternativas que comparó y descartó, proyecto por proyecto. En el ' +
+    'chat de este portafolio escribió el pipeline a mano en lugar de usar un framework de orquestación, y descartó ' +
+    'query rewrite, multi-query y HyDE para la búsqueda porque casi no respondían más preguntas y sumaban una llamada ' +
+    'al modelo. En Motosmax Cordialidad descartó WebSocket porque el hosting gratuito suspende el proceso y cortaría ' +
+    'las conexiones; eligió contar las peticiones por usuario. En Voice Call Agent descartó apagar el razonamiento ' +
+    'del modelo y silenciar al cliente durante la lectura de la reserva, después de medir ambos.',
   ],
   en: [
     '### Voice Call Agent - The hardest problem Luis has solved\n' +
@@ -175,11 +215,12 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'import and added a test that loads the real module, without simulating it, so that CI fails instead of ' +
     'production. The lesson: a mock that invents the API it claims to verify proves nothing.',
     '### Cronix - A production incident and how Luis solved it\n' +
-    'In October 2026 the database stopped responding. Luis looked for what was exhausting it instead of only restarting ' +
-    'it: the dashboard screens listened to database changes in real time, which added up to 1.17 million ' +
-    'internal queries, the largest consumer of all, and helped exhaust it. He removed those subscriptions from the whole dashboard and replaced them ' +
-    'with direct messages (Broadcast) that do not go through the database, with spaced polling where it was enough, and ' +
-    'covered it with tests.',
+    'In October 2026 the database stopped responding. This incident was not caused by a deployment: its disk read and ' +
+    'write budget ran out. Luis looked for what was exhausting it instead of only restarting it: the dashboard ' +
+    'screens listened to database changes in real time, which added up to 1.17 million internal queries, the largest ' +
+    'consumer of all, and helped exhaust it. He removed those subscriptions from the whole dashboard and replaced ' +
+    'them with direct messages (Broadcast) that do not go through the database, with spaced polling where it was ' +
+    'enough, and covered it with tests.',
     'How Luis works with non-technical clients (from the business need to the product). ' +
     'He starts from how people work today, not from the technology. At CMMS Hidrobombas Merida the company inspected ' +
     'with a paper sheet: he turned it into a guided 13-step form that works without signal, with an on-screen ' +
@@ -213,8 +254,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'for the cause in logs and metrics, fixes it and adds a test or an alert. At Complexity (Factory project) he ' +
     'operated and strengthened the automatic deployment on AWS (Auto Scaling with instance refresh): he added a check ' +
     'that marks the deployment as failed if the application does not answer, and sent the staging logs to CloudWatch ' +
-    'to detect outages without entering the machine. He also reverted in 17 minutes a promotion to production merged ' +
-    'by mistake, before it was published.',
+    'to detect outages without entering the machine.',
     'Luis\'s English: B1+ level (intermediate). He reads and writes technical texts with ease. In a meeting he follows ' +
     'much of the conversation: listening is easier for him than speaking, and speaking is what he is practicing.',
     'Luis\'s experience with teams, leadership and mentoring. He has not been a formal mentor of junior developers; he ' +
@@ -242,6 +282,42 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'guardrail: detects false claims and replaces them with a safe message (IBIME Connect). Source citation and ' +
     'agreement between two models for each extracted fact (Complexity). Mandatory citations and abstention: without ' +
     'evidence, it does not answer (this portfolio chat).',
+    'How Luis protects users\' data and privacy and prevents hacking and improper access (security), project by ' +
+    'project. At Complexity he took PostgreSQL row-level security (RLS) from 0 to 63 tables, with pgTAP tests that ' +
+    'block the merge, and added rate limiting with Redis. In Cronix he discovered that 13 database functions let one ' +
+    'business read another\'s data: he reproduced the attack, closed it with an ownership check and covered it with ' +
+    '206 security tests. At IBIME Connect he blocked anonymous writes to sensitive tables and defined how long each ' +
+    'piece of personal data is kept and how it is deleted. In Motosmax Cordialidad a read-only role could change the ' +
+    'workshop\'s settings: Luis closed that privilege escalation with permissions by role and a test. Separately, in ' +
+    'Motosmax Cordialidad the AI agent connects with credentials that expire in 5 minutes and sensitive fields are ' +
+    'encrypted. In CMMS Hidrobombas Merida each technician only sees their own reports and the equipment assigned to ' +
+    'them.',
+    'How Luis codes with AI agents without making a mess of the repository or losing control of the code. Luis ' +
+    'directs the agents, and reviews and approves every change. Each task goes in its own git worktree, with agents ' +
+    'by role: orchestrator, implementer and validator. New projects and large changes start from a specification; ' +
+    'small changes do not have one. The context stays in Markdown task files inside the repository: what was asked, ' +
+    'what was decided and what is missing, so that any LLM can resume the work. Before reaching a pull request, every ' +
+    'change goes through architecture and quality rules, a check that asks for evidence of what the agent claims and ' +
+    'an independent validation. He does it in Herdr, his development environment, with Gentle AI as the workflow ' +
+    'layer and Engram as the agents\' memory.',
+    'What Luis has done with inherited, messy or undocumented code (legacy, refactoring). At Complexity he inherited ' +
+    'a backend with tightly coupled modules: he audited it on arrival, presented the findings and led the approved ' +
+    'remediation plan without stopping the roadmap. Also at Complexity he refactored incrementally: he took circular ' +
+    'dependencies from 31 to 0 and moved the business logic to use cases on a hexagonal architecture. As no pull ' +
+    'request was running tests there, he built the pipeline that validates every change today. At the Frontier BOG26 ' +
+    'hackathon he reverse-engineered an undocumented HTTP service: he recorded 84 experiments, turned them into ' +
+    'equivalence tests and compared his replica with the original, which uncovered a hidden business rule.',
+    'How Luis makes a semantic search or a RAG answer fast (speed, latency). At IBIME Connect he caches embeddings in ' +
+    'Redis for 24 hours, so that those of a repeated query are not computed again. In this portfolio chat the ' +
+    'embedding is computed inside the same function, without an external call, the vector search uses an HNSW index, ' +
+    're-ranking has a time limit and the answers are cached. In a test on December 28, 2026 with 80 questions, half ' +
+    'of this chat\'s complete answers arrived in under 1.5 seconds.',
+    'Luis\'s trade-offs: tools, libraries and alternatives he compared and rejected, project by project. In this ' +
+    'portfolio chat he wrote the pipeline by hand instead of using an orchestration framework, and rejected query ' +
+    'rewriting, multi-query and HyDE for the search because they answered hardly any more questions and added a model ' +
+    'call. In Motosmax Cordialidad he rejected WebSocket because the free hosting suspends the process and would drop ' +
+    'the connections; he chose to count requests per user. In Voice Call Agent he rejected turning the model\'s ' +
+    'reasoning off and muting the caller during the read-back of the booking, after measuring both.',
   ],
 };
 
