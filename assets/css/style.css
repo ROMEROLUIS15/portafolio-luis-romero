@@ -580,6 +580,7 @@ nav.scrolled {
 }
 .status-live { background: rgba(34,197,94,0.12); color: #22c55e; border: 1px solid rgba(34,197,94,0.25); }
 .status-wip  { background: rgba(234,179,8,0.12);  color: #eab308; border: 1px solid rgba(234,179,8,0.25); }
+.status-done { background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.25); }
 .project-desc { font-size: 13px; line-height: 1.65; color: var(--text-muted); flex: 1; }
 .project-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .project-tags .tag {
