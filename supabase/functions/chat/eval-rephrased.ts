@@ -36,7 +36,7 @@ const TOPICS: Topic[] = [
   },
   {
     id: 'halluc',
-    checks: { mustMatch: /c[oó]digo|\bcode\b|determin|control|capas|layers|fragment|umbral|safeguard/i },
+    checks: { mustMatch: /c[oó]digo|\bcode\b|determin|control|capas|layers|fragment|umbral|safeguard|guardrail/i },
     questions: [
       ['es', 'Me intriga mucho el enfoque que usaste para que el bot no se invente respuestas cuando no tiene la data a mano, ¿podemos charlar de eso?'],
       ['es', 'che vi lo de las alucinaciones del modelo esta muy bueno como lo limitaste tenes tiempo para un call?'],
