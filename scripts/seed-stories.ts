@@ -147,9 +147,10 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'funciones de base de datos permitían que un negocio leyera los datos de otro: reprodujo el ataque, lo cerró con ' +
     'una verificación de propiedad y lo cubrió con 206 pruebas de seguridad. En IBIME Connect bloqueó las escrituras ' +
     'anónimas en tablas sensibles y definió cuánto tiempo se conserva cada dato personal y cómo se borra. En Motosmax ' +
-    'Cordialidad cerró una escalada de privilegios, en la que un rol de solo lectura podía cambiar la configuración ' +
-    'del taller, y usa credenciales que expiran en 5 minutos y campos sensibles cifrados. En CMMS Hidrobombas Mérida ' +
-    'cada técnico solo ve sus reportes y los equipos que tiene asignados.',
+    'Cordialidad un rol de solo lectura podía cambiar la configuración del taller: Luis cerró esa escalada de ' +
+    'privilegios con permisos por rol y una prueba. Aparte, en Motosmax Cordialidad el agente de IA se conecta con ' +
+    'credenciales que expiran en 5 minutos y los campos sensibles van cifrados. En CMMS Hidrobombas Mérida cada ' +
+    'técnico solo ve sus reportes y los equipos que tiene asignados.',
     'Cómo programa Luis con agentes de IA sin desordenar el repositorio ni perder el control del código. Luis dirige ' +
     'a los agentes, y revisa y aprueba cada cambio. Cada tarea va en su propio worktree de git, con agentes por rol: ' +
     'orquestador, implementador y validador. Los proyectos nuevos y los cambios grandes parten de una especificación; ' +
@@ -286,10 +287,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'block the merge, and added rate limiting with Redis. In Cronix he discovered that 13 database functions let one ' +
     'business read another\'s data: he reproduced the attack, closed it with an ownership check and covered it with ' +
     '206 security tests. At IBIME Connect he blocked anonymous writes to sensitive tables and defined how long each ' +
-    'piece of personal data is kept and how it is deleted. In Motosmax Cordialidad he closed a privilege escalation, ' +
-    'in which a read-only role could change the workshop\'s settings, and uses credentials that expire in 5 minutes ' +
-    'and encrypted sensitive fields. In CMMS Hidrobombas Merida each technician only sees their own reports and the ' +
-    'equipment assigned to them.',
+    'piece of personal data is kept and how it is deleted. In Motosmax Cordialidad a read-only role could change the ' +
+    'workshop\'s settings: Luis closed that privilege escalation with permissions by role and a test. Separately, in ' +
+    'Motosmax Cordialidad the AI agent connects with credentials that expire in 5 minutes and sensitive fields are ' +
+    'encrypted. In CMMS Hidrobombas Merida each technician only sees their own reports and the equipment assigned to ' +
+    'them.',
     'How Luis codes with AI agents without making a mess of the repository or losing control of the code. Luis ' +
     'directs the agents, and reviews and approves every change. Each task goes in its own git worktree, with agents ' +
     'by role: orchestrator, implementer and validator. New projects and large changes start from a specification; ' +
