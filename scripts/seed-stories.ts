@@ -165,11 +165,12 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'pull request, cada cambio pasa por reglas de arquitectura y calidad, un control que pide evidencia de lo que ' +
     'afirma el agente y una validación independiente. Lo hace en Herdr, su entorno de desarrollo, con Gentle AI como ' +
     'capa de workflow y Engram como memoria de los agentes.',
-    'Cómo se adapta Luis a nuevas herramientas, lenguajes y tecnologías (aprender rápido, facilidad para aprender). ' +
-    'Las aprende construyendo algo real con ellas. Para el reto técnico de Complexity aprendió Elasticsearch y ' +
-    'entregó un motor de búsqueda desplegado, con más de 500 tests, y con él entró al equipo. Para Cronix aprendió ' +
-    'Pipecat y construyó un agente de voz que atiende el teléfono y agenda citas en tiempo real. Para el reto técnico ' +
-    'de AHVA aprendió .NET 8 y entregó un portal web en ASP.NET Core con Clean Architecture y pruebas.',
+    'Si Luis aprende rápido y se adapta a nuevas herramientas, lenguajes y tecnologías: lo muestran tres proyectos en ' +
+    'los que aprendió una tecnología nueva y entregó algo funcionando con ella, Elasticsearch en el reto técnico de ' +
+    'Complexity, Pipecat en Cronix y .NET 8 en el reto técnico de AHVA. Con Elasticsearch entregó un motor de ' +
+    'búsqueda desplegado, con más de 500 tests, y con él entró al equipo de Complexity. Con Pipecat construyó un ' +
+    'agente de voz que atiende el teléfono y agenda citas en tiempo real. Con .NET 8 entregó un portal web en ASP.NET ' +
+    'Core con Clean Architecture y pruebas.',
     'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, auditoría, refactorización). En Complexity ' +
     'heredó un backend con módulos muy acoplados: lo auditó al llegar, presentó los hallazgos y dirigió el plan de ' +
     'remediación aprobado sin frenar el roadmap. En Complexity también refactorizó de forma incremental: bajó las ' +
@@ -318,12 +319,12 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'change goes through architecture and quality rules, a check that asks for evidence of what the agent claims and ' +
     'an independent validation. He does it in Herdr, his development environment, with Gentle AI as the workflow ' +
     'layer and Engram as the agents\' memory.',
-    'How Luis adapts to new tools, languages and technologies (learning fast, how easily he learns). He learns them ' +
-    'by building something real with them. For the Complexity technical challenge he learned Elasticsearch and ' +
-    'delivered a deployed search engine with more than 500 tests, which got him into the team. For Cronix he learned ' +
-    'Pipecat and built a voice agent that answers the phone and books appointments in real time. For the AHVA ' +
-    'technical challenge he learned .NET 8 and delivered a web portal in ASP.NET Core with Clean Architecture and ' +
-    'tests.',
+    'Whether Luis learns fast and adapts to new tools, languages and technologies: three projects show it, in which ' +
+    'he learned a new technology and delivered something working with it, Elasticsearch in the Complexity technical ' +
+    'challenge, Pipecat in Cronix and .NET 8 in the AHVA technical challenge. With Elasticsearch he delivered a ' +
+    'deployed search engine with more than 500 tests, which got him into the Complexity team. With Pipecat he built a ' +
+    'voice agent that answers the phone and books appointments in real time. With .NET 8 he delivered a web portal in ' +
+    'ASP.NET Core with Clean Architecture and tests.',
     'What Luis has done with inherited, messy or undocumented code (legacy, auditing, refactoring). At Complexity he inherited ' +
     'a backend with tightly coupled modules: he audited it on arrival, presented the findings and led the approved ' +
     'remediation plan without stopping the roadmap. Also at Complexity he refactored incrementally: he took circular ' +
