@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-29T16:35:50.703Z",
-  "commit": "ced2848 (with uncommitted changes)",
+  "date": "2026-12-29T20:06:48.785Z",
+  "commit": "834fa84 (with uncommitted changes)",
   "chunks": 142,
   "matchCount": 6,
   "metrics": {
@@ -500,7 +500,7 @@
       "lang": "es",
       "ask": "¿Cuántos usuarios simultáneos aguantó el sistema de mantenimiento?",
       "ranks": {
-        "vector": 23,
+        "vector": 24,
         "keywords": 1,
         "hybrid": 6,
         "reranked": 1
@@ -511,7 +511,7 @@
       "lang": "en",
       "ask": "How many concurrent users did the maintenance system handle?",
       "ranks": {
-        "vector": 16,
+        "vector": 13,
         "keywords": 2,
         "hybrid": 5,
         "reranked": 1
@@ -650,12 +650,12 @@
       "all": {
         "cases": 20,
         "complete6": 0.5,
-        "coverage6": 0.65
+        "coverage6": 0.675
       },
       "es": {
         "cases": 10,
         "complete6": 0.6,
-        "coverage6": 0.7166666666666667
+        "coverage6": 0.7666666666666667
       },
       "en": {
         "cases": 10,
@@ -667,12 +667,12 @@
       "all": {
         "cases": 20,
         "complete6": 0.55,
-        "coverage6": 0.6583333333333333
+        "coverage6": 0.6833333333333333
       },
       "es": {
         "cases": 10,
         "complete6": 0.6,
-        "coverage6": 0.6666666666666667
+        "coverage6": 0.7166666666666667
       },
       "en": {
         "cases": 10,
@@ -683,18 +683,18 @@
     "reranked": {
       "all": {
         "cases": 20,
-        "complete6": 0.8,
-        "coverage6": 0.9166666666666666
+        "complete6": 0.9,
+        "coverage6": 0.9666666666666666
       },
       "es": {
         "cases": 10,
-        "complete6": 0.8,
-        "coverage6": 0.9166666666666667
+        "complete6": 0.9,
+        "coverage6": 0.9666666666666668
       },
       "en": {
         "cases": 10,
-        "complete6": 0.8,
-        "coverage6": 0.9166666666666667
+        "complete6": 0.9,
+        "coverage6": 0.9666666666666668
       }
     }
   },
@@ -969,16 +969,12 @@
           "/398\\.000/"
         ],
         "keywords": [
-          "/200 usuarios simultáneos/",
           "/398\\.000/"
         ],
         "hybrid": [
-          "/200 usuarios simultáneos/",
           "/398\\.000/"
         ],
-        "reranked": [
-          "/200 usuarios simultáneos/"
-        ]
+        "reranked": []
       }
     },
     {
@@ -1002,9 +998,7 @@
           "/200 (concurrent|simultaneous) users/i",
           "/398[,.]000|398k/i"
         ],
-        "reranked": [
-          "/200 (concurrent|simultaneous) users/i"
-        ]
+        "reranked": []
       }
     },
     {
@@ -1103,10 +1097,10 @@
   "rerank": {
     "model": "mongodb/rerank-3",
     "calls": 60,
-    "costUsd": 0.02226414999999999,
+    "costUsd": 0.02227704999999999,
     "latencyMs": {
-      "p50": 494,
-      "p95": 1189
+      "p50": 539,
+      "p95": 1122
     }
   }
 }
