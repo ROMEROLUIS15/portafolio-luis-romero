@@ -57,6 +57,7 @@ import {
   isValidUUIDv4,
   normalizeLang,
   normalizeMessage,
+  splitSentences,
   resolveEmbedding,
   resolveTraffic,
   skipsCache,
@@ -894,7 +895,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v23:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v24:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -2411,6 +2412,13 @@ Deno.test('claim check — a statement with no result is dropped', async () => {
   const { result } = await question([WORK], {
     answer: () => written('He built a queue. He built it twice.'), check: checkedAs(supported) });
   assertEquals(result.answer, 'He built a queue.');
+});
+
+Deno.test('splitSentences — a dot that opens a word, as in .NET, ends no sentence', () => {
+  assertEquals(splitSentences('Aprendió Pipecat y .NET 8 en tres proyectos. Con .NET 8 entregó un portal.', 'es'),
+    ['Aprendió Pipecat y .NET 8 en tres proyectos. ', 'Con .NET 8 entregó un portal.']);
+  assertEquals(splitSentences('.NET 8 was new to him. He learned it.\n\nThen he used Node.js.', 'en'),
+    ['.NET 8 was new to him. ', 'He learned it.\n\n', 'Then he used Node.js.']);
 });
 
 Deno.test('claim check — splitting the draft into sentences loses nothing of it', async () => {

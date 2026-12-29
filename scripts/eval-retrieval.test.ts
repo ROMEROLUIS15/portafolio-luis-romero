@@ -31,10 +31,10 @@ Deno.test('metrics — hit@k and MRR@6 on a hand-computed example', () => {
   assertEquals(m.mrr6, (1 + 1 / 3) / 4);
 });
 
-Deno.test('cases — 20 topics in two languages with unique names', () => {
-  assertEquals(CASES.length, 40);
-  assertEquals(new Set(CASES.map((c) => `${c.name} ${c.lang}`)).size, 40);
-  assertEquals(CASES.filter((c) => c.lang === 'es').length, 20);
+Deno.test('cases — 21 topics in two languages with unique names', () => {
+  assertEquals(CASES.length, 42);
+  assertEquals(new Set(CASES.map((c) => `${c.name} ${c.lang}`)).size, 42);
+  assertEquals(CASES.filter((c) => c.lang === 'es').length, 21);
 });
 
 // ─── The whole command, with a fake project and file system ───────────────────
