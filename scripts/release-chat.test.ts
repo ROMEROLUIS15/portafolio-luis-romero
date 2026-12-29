@@ -174,6 +174,23 @@ for (const [name, options, expected] of AFTER_DEPLOY) {
   });
 }
 
+for (const [name, reply] of [
+  ['that never answers', () => Promise.reject(new DOMException('synthetic timeout', 'TimeoutError'))],
+  ['answered with a page', () => Promise.resolve(new Response('<html>', { status: 200 }))],
+] as const) {
+  Deno.test(`release — a question ${name} is recorded and the others are still asked`, async () => {
+    const h = harness();
+    const { fetch } = h.deps;
+    h.deps.fetch = ((url, init) => String(init?.body).includes('Where are you based?')
+      ? reply() : fetch(url, init)) as typeof globalThis.fetch;
+    assertEquals(await release(h.deps), 1);
+    const line = JSON.parse(h.appended[0]);
+    assertEquals(line.answers.map((a: { name: string }) => a.name), ['fact ES', 'fact EN', 'legacy', 'contact', 'unanswerable']);
+    assertEquals([line.answers[1].answer, line.deployed], [null, true]);
+    assertStringIncludes(line.result, 'Question "fact EN" failed');
+  });
+}
+
 Deno.test('release — the legacy question answered with the fallback fails the release, and keeps it', async () => {
   const legacy = '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?';
   const h = harness({ answers: { [legacy]: FALLBACK.es } });

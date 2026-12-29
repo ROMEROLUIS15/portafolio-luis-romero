@@ -153,6 +153,13 @@ Deno.test('load — an empty store has nothing to compare, so the first load is 
   assertStringIncludes(h.text(), 'no texts yet');
 });
 
+Deno.test('load — a failed automatic load leaves a row saying so', async () => {
+  const h = harness({ replace: () => Promise.reject(new Error('synthetic write')) });
+  const source = 'cronix-stats.json';
+  assertEquals(await guardedLoad([{ source, rows: [row('n', source)] }], h.deps, { noEval: true }), 1);
+  assertEquals(h.records, [[source, { restored: false, failed: 'synthetic write' }]]);
+});
+
 Deno.test('load — a failed restore prints the backup path and exits non-zero', async () => {
   let replaced = 0;
   const h = harness({

@@ -13,6 +13,8 @@ export interface Steps {
   grade?: Grade;
   /** The answer to a question of fact, before the check. */
   draft?: string;
+  /** The writer asked for his contact details to be added. */
+  needsContact?: true;
   /** The parts of a judgement answer, as written. */
   judgement?: Draft;
   /** A step that gave no usable reply. */

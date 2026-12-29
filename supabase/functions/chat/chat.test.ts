@@ -2657,7 +2657,7 @@ async function reported(
 }
 
 Deno.test('decision — every statement is reported with the rule that dropped it', async () => {
-  const beta = chunk(0.8, { content: '### Dev | Beta\nHe ran it.', source: 'beta.md' });
+  const beta = chunk(0.8, { id: 2n, content: '### Dev | Beta\nHe ran it.', source: 'beta.md' });
   const draft = ['He built a queue.', 'He invented it.', 'He likes queues.', 'He wrote a kernel.',
     'Acme has a queue.', 'He cut 40 percent.', 'He built it for Google.', 'He is faster than a search.',
     'Beta has a queue.', 'He also left.'];
@@ -2725,6 +2725,17 @@ Deno.test('decision — a reply of a model that was not used is kept as it came'
   const silent = await reported([WORK], { grade: gradedAs([]) });
   assertEquals(silent.found.flatMap(({ discarded }) => discarded ?? []).map(({ step, outcome }) => [step, outcome]),
     [['source_grades', 'abstained']]);
+});
+
+Deno.test('decision — what was read of a check that failed halfway is kept', async () => {
+  const { found } = await reported([WORK], {
+    answer: () => written('He built a queue. He built it. He made it. He left.'),
+    check: ({ user }) => user.includes('only for STATEMENT 3') ? status(500)
+      : results(...[0, 1, 2].map(() => verdict([quote(1, WORK.content)]))),
+  });
+  const last = found.filter(part => part.failed).at(-1)!;
+  assertEquals([last.failed, last.reading?.statements.map(s => s.rule)],
+    ['check', [undefined, undefined, undefined, 'no_verdict']]);
 });
 
 Deno.test('decision — stored with fingerprints for chunks, without characters jsonb refuses', async () => {

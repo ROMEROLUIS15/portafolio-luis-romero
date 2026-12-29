@@ -100,8 +100,8 @@ async function restore(backups: Backup[], deps: LoadDeps): Promise<boolean> {
 
 /** Restores and leaves a row saying why. Failing to record it changes nothing else. */
 async function rollBack(backups: Backup[], why: Record<string, unknown>, name: string, deps: LoadDeps): Promise<void> {
-  const restored = await restore(backups, deps);
-  if (!backups.length) return;
+  // An automatic load keeps no copy, so there is nothing to put back.
+  const restored = await restore(backups, deps) && backups.length > 0;
   try {
     await deps.record(name, { restored, ...why });
   } catch (error) {

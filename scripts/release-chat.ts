@@ -98,23 +98,32 @@ async function askQuestions(deps: ReleaseDeps, session: string, answers: Answer[
 
   const failed: string[] = [];
   for (const { name, lang, message, ok } of QUESTIONS) {
-    const res = await deps.fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type':    'application/json',
-        Authorization:     `Bearer ${anonKey}`,
-        Origin:            ORIGIN,
-        'x-session-token': session,
-        'x-chat-traffic':  'eval',
-        'x-chat-cache':    'skip',
-      },
-      body: JSON.stringify({ message, lang }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const answer = res.ok ? (await res.json()).answer : null;
-    answers.push({ name, status: res.status, answer: typeof answer === 'string' ? answer : null });
+    let status = 0;
+    let answer: unknown = null;
+    let problem = '';
+    try {
+      const res = await deps.fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type':    'application/json',
+          Authorization:     `Bearer ${anonKey}`,
+          Origin:            ORIGIN,
+          'x-session-token': session,
+          'x-chat-traffic':  'eval',
+          'x-chat-cache':    'skip',
+        },
+        body: JSON.stringify({ message, lang }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      status = res.status;
+      if (res.ok) answer = (await res.json()).answer;
+    } catch (error) {
+      // No reply, or one that is not JSON: the other questions are still asked.
+      problem = ` ${(error as Error).message}`;
+    }
+    answers.push({ name, status, answer: typeof answer === 'string' ? answer : null });
     if (typeof answer !== 'string' || !ok(answer)) {
-      failed.push(`Question "${name}" failed: HTTP ${res.status} ${JSON.stringify(answer)}`);
+      failed.push(`Question "${name}" failed: HTTP ${status} ${JSON.stringify(answer)}${problem}`);
       continue;
     }
     deps.log(`[release] ${name}: ok`);

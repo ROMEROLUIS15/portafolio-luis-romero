@@ -270,13 +270,19 @@ export async function checkStatements(
     return results.filter(({ statement }) => statement >= first && statement < first + own.length);
   }
   const projects = projectsOf(read);
+  /** What this reading has so far, for the log if the rest of it fails. */
+  let partial: Array<Verdict & { statement: number }> = [];
   async function reviewAll() {
+    const own: typeof partial = partial = [];
     const firsts = statements.flatMap((_, i) => i % STATEMENTS_PER_CALL ? [] : [i]);
     return (await Promise.all(firsts.map(first =>
       review(first).catch(error => {
         // Any failure: a rate limit at one provider hides that another gave an unreadable reply.
         if (endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) throw error;
         return review(first);
+      }).then(results => {
+        own.push(...results);
+        return results;
       })))).flat();
   }
   const graded = opts.graded.map(chunk => chunkText(chunk));
@@ -291,11 +297,16 @@ export async function checkStatements(
     const verdict = results.find(entry => entry.statement === i);
     return verdict && keep(verdict, original, sources, question, projects, graded).kept;
   });
+  // The grader may hand on a chunk cut to some sentences: the log names the stored one.
+  const stored = chunks.map(chunk => opts.graded.find(({ id }) => id === chunk.id) ?? chunk);
+  const reading = (results: Array<Verdict & { statement: number }>) => ({ sources: stored, statements: judgeAll(results) });
   /** A reading that counts: reported, then applied. */
   const apply = (results: Array<Verdict & { statement: number }>) => {
-    opts.observe?.({ reading: { sources: chunks, statements: judgeAll(results) } });
+    opts.observe?.({ reading: reading(results) });
     return keepAll(results);
   };
+  const failed = (step: 'check' | 'second_check') =>
+    opts.observe?.({ failed: step, ...(partial.length && { reading: reading(partial) }) });
   try {
     const results = await reviewAll();
     const kept = apply(results);
@@ -307,12 +318,12 @@ export async function checkStatements(
     try {
       again = await reviewAll();
     } catch {
-      opts.observe?.({ failed: 'second_check' });
+      failed('second_check');
       return kept;
     }
     return apply(again);
   } catch {
-    opts.observe?.({ failed: 'check' });
+    failed('check');
     return null;
   }
 }

@@ -239,8 +239,8 @@ export async function answerQuestion(
     note({ stage: 'writer' });
     return fallback;
   }
-  note({ stage: 'check', draft: draft.answer });
   const { needsContact, ...answered } = draft;
+  note({ stage: 'check', draft: draft.answer, ...(needsContact && { needsContact }) });
   const checked = await checkDraft(message, draft.answer, facts, lang,
     { ...calls, chainMs: remaining(), graded: chunks, observe: note });
   if (checked === 'unchecked') return uncheckedAnswer(lang);

@@ -283,11 +283,11 @@ async function logRequest(opts: LogEntry): Promise<void> {
     session_token:    opts.sessionToken,
     traffic:          opts.traffic,
     lang:             opts.lang,
-    // Postgres text cannot hold NUL, and one would lose the whole row.
-    question:         opts.message?.replaceAll('\0', '') ?? null,
+    // Postgres text cannot hold NUL or half of a surrogate pair, and one would lose the whole row.
+    question:         opts.message?.replaceAll('\0', '').toWellFormed() ?? null,
     // Omitted otherwise, so other rows still insert without migration 016.
     ...(opts.standaloneQuestion === undefined
-      ? {} : { standalone_question: opts.standaloneQuestion.replaceAll('\0', '') }),
+      ? {} : { standalone_question: opts.standaloneQuestion.replaceAll('\0', '').toWellFormed() }),
     message_hash:     opts.message === null ? null : await sha256hex(opts.message),
     chunks_retrieved: opts.chunksRetrieved,
     response_time_ms: opts.responseTimeMs,
