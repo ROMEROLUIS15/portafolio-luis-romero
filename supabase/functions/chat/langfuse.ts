@@ -45,6 +45,11 @@ export interface TraceInput {
   chunksRetrieved: number | null;
   citedCount: number | null;
   attempts: TracedAttempt[] | null;
+  /** Who decided the outcome, with which code and texts, and the best re-rank score. */
+  stage?: string;
+  codeVersion?: string | null;
+  corpusVersion?: string | null;
+  topScore?: number;
   endMs: number;
   timing: TraceTiming;
 }
@@ -102,6 +107,10 @@ export function buildTracePayload(input: TraceInput) {
     'langfuse.trace.metadata.diagnostic_id': diagnosticId,
     'langfuse.trace.metadata.chunks_retrieved': input.chunksRetrieved,
     'langfuse.trace.metadata.cited_count': input.citedCount,
+    'langfuse.trace.metadata.stage': input.stage,
+    'langfuse.trace.metadata.code_version': input.codeVersion,
+    'langfuse.trace.metadata.corpus_version': input.corpusVersion,
+    'langfuse.trace.metadata.top_score': input.topScore,
   };
   const span = (
     name: string, startMs: number, endMs: number, own: Record<string, string | number | null | undefined> = {},

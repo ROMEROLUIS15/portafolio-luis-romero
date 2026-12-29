@@ -19,6 +19,7 @@ const CONCURRENCY = 4;
 const TIMEOUT_MS  = 15_000;
 const RETRY_MS    = 1_000;
 const BASELINE    = 'evals/retrieval-baseline.json';
+const NO_KEY      = 'OPENROUTER_API_KEY is not set: the re-ranked method cannot be measured';
 const REPORTS     = 'evals/reports';
 const METHODS     = ['vector', 'keywords', 'hybrid', 'reranked'] as const;
 const GROUPS      = ['all', 'es', 'en'] as const;
@@ -341,13 +342,13 @@ function renderMarkdown(r: Report): string {
 
 // ─── The command ──────────────────────────────────────────────────────────────
 
-interface Baseline {
+export interface Baseline {
   cases:          CaseReport[];
   /** Absent from reports made before multi-fact cases. */
   completeCases?: CompleteReport[];
 }
 
-function parseBaseline(text: string): Baseline {
+export function parseBaseline(text: string): Baseline {
   const { cases, completeCases } = (JSON.parse(text) ?? {}) as { cases?: unknown; completeCases?: unknown };
   const isRank = (rank: unknown) => rank === null || typeof rank === 'number';
   const valid = Array.isArray(cases) && cases.length > 0 && cases.every((c) =>
@@ -360,16 +361,16 @@ function parseBaseline(text: string): Baseline {
   return { cases, completeCases } as Baseline;
 }
 
-async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], complete: CompleteCase[]): Promise<number> {
-  const { values } = parseArgs({ args: argv, options: { 'save-baseline': { type: 'boolean', default: false } } });
-  const save = values['save-baseline'];
-  if (!deps.openrouterKey) {
-    deps.log('OPENROUTER_API_KEY is not set: the re-ranked method cannot be measured');
-    return 2;
-  }
-  const stored = save ? null : await deps.readText(BASELINE);
-  const baseline = stored === null ? null : parseBaseline(stored);
-
+/**
+ * Measures the deployed search for every case and writes nothing. It throws when anything could
+ * not be measured. A label that no chunk matches is refused, or with `orphans: 'measure'` counts
+ * as a miss, which is what a load that removed the fact has to show.
+ */
+export async function measureRetrieval(
+  deps: Deps, cases: RetrievalCase[] = CASES, complete: CompleteCase[] = COMPLETE_CASES,
+  { orphans: onOrphans = 'refuse' }: { orphans?: 'refuse' | 'measure' } = {},
+): Promise<Report> {
+  if (!deps.openrouterKey) throw new Error(NO_KEY);
   const html = await deps.readText('index.html') ?? '';
   const endpoint = html.match(/window\.__CHAT_ENDPOINT__\s*=\s*'([^']+)'/)?.[1];
   const key = html.match(/window\.__CHAT_ANON_KEY__\s*=\s*'([^']+)'/)?.[1];
@@ -388,9 +389,8 @@ async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], comp
       c.needs.filter((need) => !eligible(c.lang, need)).map((need) => `${label(c)} ${need}`)
     ),
   ];
-  if (orphans.length) {
-    deps.log(`No eligible chunk matches the label of: ${orphans.join(', ')}`);
-    return 2;
+  if (orphans.length && onOrphans === 'refuse') {
+    throw new Error(`No eligible chunk matches the label of: ${orphans.join(', ')}`);
   }
 
   const reranker = createReranker(deps);
@@ -419,8 +419,7 @@ async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], comp
     }
   }));
   if (failures.length) {
-    deps.log(['Invalid run, nothing was written. Cases that could not be measured:', ...failures].join('\n'));
-    return 2;
+    throw new Error(['Invalid run, nothing was written. Cases that could not be measured:', ...failures].join('\n'));
   }
 
   const inGroup = (group: Group) => (c: { lang: string }) => group === 'all' || c.lang === group;
@@ -428,7 +427,7 @@ async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], comp
     Object.fromEntries(GROUPS.map((group) => [group, value(group)])) as Record<Group, T>;
   const only = (yes: Method, no: Method) =>
     results.filter((r) => isHit(r.ranks[yes]) && !isHit(r.ranks[no])).map(label);
-  const report: Report = {
+  return {
     date:       started,
     commit:     await deps.commit(),
     chunks:     docs.length,
@@ -440,10 +439,50 @@ async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], comp
     completeCases: completeResults,
     rerank:        reranker.totals(),
   };
+}
+
+export interface Change {
+  metric: 'hit@6' | 'complete@6';
+  gained: boolean;
+  name:   string;
+}
+
+/** What the re-ranked order found before and no longer does, and the reverse. */
+export function changes(before: Baseline, after: Pick<Baseline, 'cases' | 'completeCases'>): Change[] {
+  const found: Change[] = [];
+  const compare = (metric: Change['metric'], was: boolean, is: boolean, name: string) => {
+    if (was !== is) found.push({ metric, gained: is, name });
+  };
+  const same = (a: { name: string; lang: string }) => (b: { name: string; lang: string }) =>
+    a.name === b.name && a.lang === b.lang;
+  for (const now of after.cases) {
+    const old = before.cases.find(same(now));
+    if (!old) continue;
+    // Before re-ranking, hybrid was the production order.
+    const rank = old.ranks.reranked === undefined ? old.ranks.hybrid : old.ranks.reranked;
+    compare('hit@6', isHit(rank), isHit(now.ranks.reranked), label(now));
+  }
+  for (const now of after.completeCases ?? []) {
+    const old = before.completeCases?.find(same(now));
+    if (old) compare('complete@6', !old.missing.reranked.length, !now.missing.reranked.length, label(now));
+  }
+  return found;
+}
+
+export const losses = (before: Baseline, after: Pick<Baseline, 'cases' | 'completeCases'>): Change[] =>
+  changes(before, after).filter((change) => !change.gained);
+
+async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], complete: CompleteCase[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { 'save-baseline': { type: 'boolean', default: false } } });
+  const save = values['save-baseline'];
+  if (!deps.openrouterKey) throw new Error(NO_KEY);
+  const stored = save ? null : await deps.readText(BASELINE);
+  const baseline = stored === null ? null : parseBaseline(stored);
+  const report = await measureRetrieval(deps, cases, complete);
 
   const json = JSON.stringify(report, null, 2) + '\n';
   const markdown = renderMarkdown(report);
-  const stem = `${REPORTS}/retrieval-${started.slice(0, 19).replaceAll(':', '-')}`;
+  const stem = `${REPORTS}/retrieval-${report.date.slice(0, 19).replaceAll(':', '-')}`;
   await deps.writeText(`${stem}.json`, json);
   await deps.writeText(`${stem}.md`, markdown);
   deps.log(`${markdown}\nReport: ${stem}.md and .json`);
@@ -454,26 +493,10 @@ async function evaluate(argv: string[], deps: Deps, cases: RetrievalCase[], comp
   }
   if (!baseline) return 0;
 
-  let lost = false;
-  const compare = (metric: string, was: boolean, is: boolean, name: string) => {
-    if (was === is) return;
-    lost ||= !is;
-    deps.log(`Against the baseline, reranked ${metric} ${is ? 'gained' : 'lost'}: ${name}`);
-  };
-  const same = (a: { name: string; lang: string }) => (b: { name: string; lang: string }) =>
-    a.name === b.name && a.lang === b.lang;
-  for (const now of results) {
-    const before = baseline.cases.find(same(now));
-    if (!before) continue;
-    // Before re-ranking, hybrid was the production order.
-    const rank = before.ranks.reranked === undefined ? before.ranks.hybrid : before.ranks.reranked;
-    compare('hit@6', isHit(rank), isHit(now.ranks.reranked), label(now));
+  for (const { metric, gained, name } of changes(baseline, report)) {
+    deps.log(`Against the baseline, reranked ${metric} ${gained ? 'gained' : 'lost'}: ${name}`);
   }
-  for (const now of completeResults) {
-    const before = baseline.completeCases?.find(same(now));
-    if (before) compare('complete@6', !before.missing.reranked.length, !now.missing.reranked.length, label(now));
-  }
-  return lost ? 1 : 0;
+  return losses(baseline, report).length ? 1 : 0;
 }
 
 /** Returns the exit code: 0 fine, 1 a hit or a complete case was lost, 2 the run could not measure. */

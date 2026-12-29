@@ -265,10 +265,12 @@ portafolio_lerh/
 │   │   ├── 013_fence_profile_metrics_cache_writes.sql # Fencing de caché de métricas del perfil
 │   │   ├── 014_chat_attempt_observability.sql # Intentos por modelo y tiempos por fase en chat_logs
 │   │   ├── 015_chat_failure_capture.sql      # Pregunta, origen del tráfico, fallas del widget y borrado a 90 días
-│   │   └── 016_chat_standalone_question.sql  # Pregunta reescrita de un seguimiento, con el mismo borrado
+│   │   ├── 016_chat_standalone_question.sql  # Pregunta reescrita de un seguimiento, con el mismo borrado
+│   │   └── 017_chat_retrieval_trace.sql      # Traza de la búsqueda, versiones de textos y salud del chat
 │   ├── queries/
 │   │   └── chat-health.sql                   # Consultas de solo lectura sobre la salud del chat
 │   └── tests/
+│       ├── chat_retrieval_trace.test.sql     # pgTAP — traza, versiones de textos y reemplazo atómico
 │       ├── cronix_cache_freshness.test.sql   # pgTAP — rechazo de escrituras tardías en chat_cache
 │       ├── hardening_and_observability.test.sql # pgTAP — rate limit atómico, limpieza y chat_logs
 │       ├── match_documents.test.sql          # pgTAP — prioridad por idioma y cronix-stats
@@ -282,6 +284,9 @@ portafolio_lerh/
 │   ├── ingest.ts                             # Deno — CLI de ingesta CV Markdown + cronix-stats
 │   ├── ingest-content.ts                     # Chunking por viñetas/skills y filtro --source
 │   ├── cronix-ingest.ts                      # Orquestación atómica de cronix-stats.json
+│   ├── load-source.ts                        # Carga protegida: respaldo, medición y restauración
+│   ├── release-chat.ts                       # Único camino para desplegar chat
+│   ├── chat-health.ts                        # Alerta diaria sobre la salud del chat
 │   ├── ingest.test.ts                        # Pruebas Deno de chunking, seed e ingesta Cronix
 │   ├── cronix-workflow.node-test.mjs         # Pruebas Node del workflow update-cronix-stats.yml
 │   ├── seed-availability.ts                  # Seed idempotente: situación laboral y ubicación
@@ -390,6 +395,9 @@ node --test scripts/cronix-workflow.node-test.mjs supabase/functions/chat/respon
 npm run test:e2e                                                                    # e2e — usa SUPABASE_URL del entorno
 npm run test:all                                                                    # test + test:edge + test:db
 ```
+
+El workflow `tests.yml` corre las pruebas del widget, de Deno, de smoke y de base de
+datos en cada pull request y en `main`, sin secretos.
 
 La lógica pura de la Edge Function vive en `supabase/functions/chat/lib.ts`, sin
 efectos de módulo (no lee `Deno.env`, no crea clientes). `index.ts` la cablea al
@@ -666,13 +674,28 @@ secrets de la función.
 
 ### 4. Deploy de la Edge Function
 
-Aplique las migraciones hasta la `016` (incluyendo búsqueda híbrida `008`, rate
+Aplique las migraciones hasta la `017` (incluyendo búsqueda híbrida `008`, rate
 limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
 despliegue actual usa el espacio de caché `chat-answer-v20` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
+
+Aplique también la `017` antes de desplegar `chat`, antes de cualquier carga de datos
+y antes de que el workflow de Cronix corra desde `main`: sin ella no se guarda ninguna
+fila en `chat_logs` y las cargas fallan.
+
+En el proyecto de este repositorio, `chat` se despliega solo con
+`npm run release:chat`: rechaza un árbol sucio o un commit distinto de `origin/main`,
+corre las pruebas gratuitas, compara la búsqueda con la línea base, despliega, hace
+cuatro preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` y `OPENROUTER_API_KEY`. Cada
+despliegue agrega una línea a `evals/releases.jsonl`: confírmela en git
+después; mientras tanto no bloquea el siguiente despliegue. Los comandos manuales de abajo quedan para un proyecto nuevo.
+
+La línea base de respuestas (`evals/baseline.json`) no se renovó: hacerlo requiere una
+corrida paga.
 
 ```bash
 supabase functions deploy embed --remote=TU_PROJECT_REF
@@ -719,9 +742,15 @@ y la fila se conserva. El borrado es oportunista (se ejecuta junto con la limpie
 del rate limit), así que con poco tráfico puede demorarse. Para forzarlo, ejecute
 `SELECT * FROM public.cleanup_expired_chat_state();`. El widget lo avisa junto al
 campo de texto. En `chat_logs` no se guardan las respuestas, el contenido recuperado, los
-prompts, los cuerpos de los proveedores, los mensajes de error, las claves, las
-direcciones IP en `chat_logs` ni los ID citados, y la pregunta nunca se imprime
-en la consola.
+prompts, los cuerpos de los proveedores, los mensajes de error, las claves ni las
+direcciones IP, y la pregunta nunca se imprime en la consola.
+
+Con la migración `017`, cada pregunta guarda además `stage` (qué paso decidió),
+`code_version` (despliegue), `corpus_version` (textos) y `retrieval`: por candidato,
+la fuente, una huella del texto (nunca el texto), sus posiciones, el puntaje y si se
+aprobó y citó. El workflow `chat-health.yml` revisa cada día las últimas 24 horas y
+falla ante cualquier error o respuesta de saturación, 3 informes del navegador o más
+de un 30 % de preguntas sin respuesta (con al menos 10 preguntas).
 
 En [`supabase/queries/chat-health.sql`](supabase/queries/chat-health.sql) hay
 consultas de solo lectura: intentos rechazados, proporción respondida por cada
@@ -766,7 +795,11 @@ hora (`created_at`), `outcome` y `traffic`.
 #### Requisitos previos
 
 - Copie `.env.example` a `.env` en la raíz del proyecto con `SUPABASE_URL`,
-  `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY`.
+  `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` y `OPENROUTER_API_KEY`.
+- Cada carga está protegida: respalda la fuente en `evals/reports/backups/`, mide la
+  búsqueda antes y después (medición paga) y, si se pierde un caso que se encontraba,
+  restaura las filas anteriores y termina con código 1. `--no-eval` solo se admite
+  para las cifras automáticas (`cronix-stats.json` y `profile-metrics.json`).
 - `npm run ingest`, `npm run seed:availability`, `npm run seed:contact`,
   `npm run seed:chat`, `npm run seed:stories`, `npm run seed:criteria`, `npm run seed:profile` y `npm run dedupe` cargan `.env` automáticamente si
   existe. Las variables ya definidas en el entorno tienen prioridad (si falta el
@@ -855,7 +888,7 @@ esa fuente sin duplicar y sin afectar a las demás):
      `.github/workflows/update-cronix-stats.yml`.
    - Para actualizar solo Cronix manualmente desde local:
      ```bash
-     deno run --env-file=.env --config supabase/functions/deno.json --allow-read --allow-net --allow-env scripts/ingest.ts --source=cronix-stats.json
+     npm run ingest -- --source=cronix-stats.json
      ```
    - Usa la RPC transaccional `replace_cronix_stats`
      (`011_replace_cronix_stats.sql` + `012_fence_cronix_cache_writes.sql`),
@@ -883,18 +916,10 @@ después: cada comando reemplaza limpiamente sus propias filas.
 #### 3. Dos detalles para que los cambios se reflejen al instante
 
 1. **Caché de respuestas (`chat_cache`, TTL de 7 días):**
-   - `npm run ingest` limpia automáticamente de `chat_cache` las respuestas que
-     citaban el CV o `cronix-stats.json`, y todos los fallback guardados.
-   - `seed:chat`, `seed:criteria` y `seed:stories` hacen lo mismo con su fuente.
-   - Los comandos `seed:availability`, `seed:contact` y `seed:profile` **no
-     limpian `chat_cache`**. Si editó alguno de estos tres (por ejemplo,
-     empresa, ubicación o enlaces), ejecute en el SQL Editor de Supabase:
-     ```sql
-     DELETE FROM public.chat_cache
-     WHERE sources ?| array['profile-availability', 'profile-contact', 'profile-overview'];
-     ```
-   - Si antes alguna pregunta devolvió una abstención que quedó cacheada o si
-     refrescó toda la base, limpie la caché completa con
+   - `npm run ingest` y los comandos `seed:*` limpian de `chat_cache` las
+     respuestas que citaban la fuente cargada y todos los fallback guardados,
+     también después de restaurar.
+   - Para vaciar la caché completa, ejecute en el SQL Editor de Supabase
      `DELETE FROM public.chat_cache;`.
 
 2. **Alinear el resto del repositorio:**

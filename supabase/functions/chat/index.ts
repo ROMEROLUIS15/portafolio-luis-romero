@@ -52,6 +52,14 @@ import {
 } from './lib.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
 import { resolveMessageLang } from './language.ts';
+import {
+  buildRetrievalTrace,
+  codeVersion,
+  corpusVersion,
+  roundScore,
+  type RetrievalTrace,
+  type SearchTrace,
+} from './retrieval-trace.ts';
 import { answerQuestion, emitChatModelAttempt, emitChatTelemetry } from './structured-answer.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -119,6 +127,9 @@ const MISSING_VARS = Object.entries(ENV)
 if (MISSING_VARS.length > 0) {
   throw new Error(`[chat] Missing required env vars: ${MISSING_VARS.join(', ')}`);
 }
+
+// Set by the hosted runtime: deployment and version of the code answering.
+const CODE_VERSION = codeVersion(Deno.env.get('DENO_DEPLOYMENT_ID'));
 
 // ─── Supabase clients (created once per module, reused across warm invocations)
 
@@ -229,12 +240,32 @@ interface LogEntry {
   embeddingMs:     number | null;
   retrievalMs:     number | null;
   generationMs:    number | null;
+  // Absent from widget reports, which searched nothing and were decided by nobody.
+  stage?:          Stage;
+  codeVersion?:    string | null;
+  corpusVersion?:  string | null;
+  search?:         SearchTrace;
+}
+
+/** Who decided the outcome. */
+type Stage = 'cache' | 'similarity' | 'rerank_cut' | 'grader' | 'writer' | 'check' | 'error';
+
+/** The log must not depend on it: a trace that cannot be built is simply absent. */
+async function retrievalTrace(search: SearchTrace | undefined): Promise<RetrievalTrace | undefined> {
+  if (!search) return undefined;
+  try {
+    return await buildRetrievalTrace(search);
+  } catch {
+    console.warn('[chat] retrieval trace failed');
+    return undefined;
+  }
 }
 
 // The only place the question is written: the chat_logs.question and
 // standalone_question columns, which visitors cannot read and cleanup erases
 // after 90 days. Never log it elsewhere.
 async function logRequest(opts: LogEntry): Promise<void> {
+  const retrieval = await retrievalTrace(opts.search);
   const { error } = await supabaseAdmin.from('chat_logs').insert({
     session_token:    opts.sessionToken,
     traffic:          opts.traffic,
@@ -256,6 +287,11 @@ async function logRequest(opts: LogEntry): Promise<void> {
     embedding_ms:     opts.embeddingMs,
     retrieval_ms:     opts.retrievalMs,
     generation_ms:    opts.generationMs,
+    // Omitted when undefined, like standalone_question. These columns need migration 017.
+    ...(retrieval === undefined ? {} : { retrieval }),
+    ...(opts.stage === undefined ? {} : { stage: opts.stage }),
+    ...(opts.codeVersion === undefined ? {} : { code_version: opts.codeVersion }),
+    ...(opts.corpusVersion === undefined ? {} : { corpus_version: opts.corpusVersion }),
   });
 
   if (error) {
@@ -277,6 +313,11 @@ function recordLog(entry: LogEntry, timing: TraceTiming, endMs: number): void {
     chunksRetrieved: entry.chunksRetrieved,
     citedCount:      entry.citedCount,
     attempts:        entry.attempts,
+    stage:           entry.stage,
+    codeVersion:     entry.codeVersion,
+    corpusVersion:   entry.corpusVersion,
+    // Only the figure: the fingerprints stay in the database.
+    topScore:        entry.search?.ranking?.length ? roundScore(entry.search.ranking[0].score) : undefined,
     timing,
     endMs,
   }));
@@ -304,6 +345,10 @@ interface QuestionTrace {
   embeddingMs:  number | null;
   retrievalMs:  number | null;
   generationMs: number | null;
+  stage?:         Stage;
+  // Absent until it is read: a cached reply never does.
+  corpusVersion?: string | null;
+  search?:        SearchTrace;
 }
 
 interface RequestState {
@@ -335,6 +380,10 @@ function logQuestion(
     embeddingMs:     trace.embeddingMs,
     retrievalMs:     trace.retrievalMs,
     generationMs:    trace.generationMs,
+    stage:           trace.stage,
+    codeVersion:     CODE_VERSION,
+    corpusVersion:   trace.corpusVersion,
+    search:          trace.search,
   }, trace.timing, trace.startTime + elapsedMs);
   return elapsedMs;
 }
@@ -381,6 +430,18 @@ async function readCacheGeneration(
     }
     const { data, error } = await request;
     return !error && typeof data === 'string' && isValidUUIDv4(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Which texts answered. Never delays nor breaks an answer. */
+async function readCorpusVersion(): Promise<string | null> {
+  try {
+    const request = supabaseAdmin.rpc('current_corpus_version');
+    request.abortSignal(AbortSignal.timeout(PROFILE_METRICS_GENERATION_TIMEOUT_MS));
+    const { data, error } = await request;
+    return error ? null : corpusVersion(data);
   } catch {
     return null;
   }
@@ -451,6 +512,7 @@ async function runRagPipeline(
     trace.timing.cacheLookup = { startMs: lookupStart, durationMs: Date.now() - lookupStart };
   }
   if (cached) {
+    trace.stage = 'cache';
     return finish(cached, { route: 'cache', outcome: 'cache_hit', cache: 'hit', retrievedCount: 0, citedCount: null });
   }
 
@@ -459,7 +521,7 @@ async function runRagPipeline(
   let profileMetricsGeneration: string | null;
   let chunks: ChunkResult[];
   try {
-    const [vector, cronixToken, profileMetricsToken] = await Promise.all([
+    const [vector, cronixToken, profileMetricsToken, textsVersion] = await Promise.all([
       (async () => {
         const start = Date.now();
         try {
@@ -471,7 +533,9 @@ async function runRagPipeline(
       })(),
       readCacheGeneration('get_cronix_cache_generation'),
       readCacheGeneration('get_profile_metrics_cache_generation'),
+      readCorpusVersion(),
     ]);
+    trace.corpusVersion = textsVersion;
     cronixGeneration = cronixToken;
     profileMetricsGeneration = profileMetricsToken;
     const retrievalStart = Date.now();
@@ -483,10 +547,14 @@ async function runRagPipeline(
     }
   } catch (err) {
     trace.failure = 'retrieval_error';
+    trace.stage = 'error';
     emitChatTelemetry({ route: 'retrieval', outcome: 'retrieval_error', cache: 'miss', retrievedCount: 0,
       citedCount: 0, elapsedMs: Date.now() - startTime });
     throw err;
   }
+
+  const search: SearchTrace = { retrieved: chunks };
+  trace.search = search;
 
   // A failed rewrite, re-ranking or check is transient and weakens the reply: do not keep it for days.
   let rerankFailed = false;
@@ -495,12 +563,13 @@ async function runRagPipeline(
     void writeCache(key, lang, answer, sources, cronixGeneration, profileMetricsGeneration).catch(() => {});
   };
   // Nothing resembles the question: send the fixed "no" without invoking a model
-  const noEvidence = (retrievedCount: number) => {
+  const noEvidence = (stage: 'similarity' | 'rerank_cut', retrievedCount: number) => {
+    trace.stage = stage;
     keep(FALLBACK[lang], [], 'no_evidence');
     return finish({ answer: FALLBACK[lang], sources: [] },
       { route: 'retrieval', outcome: 'no_evidence', cache: 'miss', retrievedCount, citedCount: 0 });
   };
-  if (shouldUseFallback(chunks)) return noEvidence(Math.min(chunks.length, RAG_MATCH_COUNT));
+  if (shouldUseFallback(chunks)) return noEvidence('similarity', Math.min(chunks.length, RAG_MATCH_COUNT));
 
   if (RERANKERS.length && chunks.length > 1) {
     const startMs = Date.now();
@@ -511,7 +580,8 @@ async function runRagPipeline(
     }
     rerankFailed = ranked.outcome !== 'reranked';
     chunks = ranked.chunks;
-    if (ranked.topScore !== undefined && ranked.topScore < RERANK_MIN_SCORE) return noEvidence(chunks.length);
+    search.ranking = ranked.ranking;
+    if (ranked.topScore !== undefined && ranked.topScore < RERANK_MIN_SCORE) return noEvidence('rerank_cut', chunks.length);
   }
 
   // Correlate only these provider attempts and their terminal decision, never visitor sessions.
@@ -523,6 +593,7 @@ async function runRagPipeline(
   trace.chunks = chunks.length;
   const generationStart = Date.now();
   trace.timing.generationStartMs = generationStart;
+  search.finalists = chunks;
   try {
     const result = await answerQuestion(question, chunks, lang, {
       providers: LLM_PROVIDERS,
@@ -533,6 +604,11 @@ async function runRagPipeline(
         recorded.push(stored);
         emitChatModelAttempt({ ...event, diagnosticId });
       },
+      observe: ({ stage, approved, cited }) => {
+        if (stage) trace.stage = stage;
+        if (approved) search.approved = approved;
+        if (cited) search.cited = cited;
+      },
     });
     trace.generationMs = Date.now() - generationStart;
     if (result.verified) keep(result.answer, result.sources, result.outcome);
@@ -540,6 +616,9 @@ async function runRagPipeline(
       retryDecision: 'not_needed' });
   } catch (err) {
     trace.generationMs = Date.now() - generationStart;
+    // A call that throws left no decision behind: the step that was asking made it.
+    const step = recorded.at(-1)?.step;
+    trace.stage = step === 'check' ? 'check' : step === 'answer' || step === 'judgement' ? 'writer' : 'grader';
     if (err instanceof GroqRateLimitError) {
       // At least one model reported a rate limit. Keep the busy response even
       // when other outcomes or unusable waits make a retry offer unsafe.
@@ -555,6 +634,7 @@ async function runRagPipeline(
         retryDecision: 'not_eligible' });
     }
     trace.failure = 'provider_error';
+    trace.stage = 'error';
     emitChatTelemetry({ ...generation, outcome: 'provider_error', citedCount: 0, elapsedMs: Date.now() - startTime,
       retryDecision: 'not_eligible' });
     throw err;
@@ -678,7 +758,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch {
     console.error('[chat] Unhandled error');
     const trace = state.question;
-    if (trace) logQuestion(trace, trace.failure, trace.chunks, 0, trace.diagnosticId);
+    if (trace) {
+      trace.stage = 'error';
+      logQuestion(trace, trace.failure, trace.chunks, 0, trace.diagnosticId);
+    }
     return new Response(JSON.stringify({ error: 'internal_error' }), {
       status:  500,
       headers: { 'Content-Type': 'application/json' },

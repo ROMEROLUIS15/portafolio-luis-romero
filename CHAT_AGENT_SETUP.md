@@ -19,7 +19,7 @@ OpenRouter available as an optional paid fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply migrations `001` through `016` with the CLI.
+Dashboard. Preview and apply migrations `001` through `017` with the CLI.
 
 ```bash
 supabase login
@@ -74,6 +74,13 @@ chat still answers, but no `chat_logs` row is stored.
 Apply migration `016` before deploying `chat` with conversation memory. Without it the
 chat still answers, but the rows of rewritten follow-ups are not stored.
 
+Apply migration `017` before deploying this `chat` version (without it no `chat_logs` row
+is stored), before running any data script and before the Cronix workflow runs from `main`
+(both fail without it).
+
+On this repository's project, deploy `chat` with `npm run release:chat` (see
+[Releasing](#releasing)). For a new project:
+
 ```bash
 supabase functions deploy embed --remote=YOUR_PROJECT_REF
 supabase functions deploy chat --remote=YOUR_PROJECT_REF --no-verify-jwt
@@ -108,6 +115,8 @@ npm run seed:criteria
 npm run seed:profile
 ```
 
+The first load of an empty project is not measured: there are no texts to lose. Every later one is.
+
 `seed:stories` writes the `profile-stories` source: the stories behind the work
 (hardest problem, rejected alternatives, a mistake, an incident). They come from
 merged pull requests and the code of the project each one names. Edit both
@@ -117,6 +126,10 @@ languages in `scripts/seed-stories.ts` together.
 by topic. He approves every text. A question whose best-ranked chunk is one of
 them, or that the model marks as asking for his judgement while one of them is
 among its chunks, gets an answer built from checked parts.
+
+Every one of these loads is guarded: it backs up the source to `evals/reports/backups/`,
+measures retrieval before and after (paid, needs `OPENROUTER_API_KEY`), and puts the old rows
+back if a case that was found is lost. See `scripts/load-source.ts`.
 
 Use `npm run dedupe` to remove duplicate document rows. The markdown chunker in
 `scripts/ingest-content.ts` splits long sections on complete bullet boundaries
@@ -203,6 +216,22 @@ stays. That cleanup is opportunistic, so on low traffic it can run late; run
 `SELECT * FROM public.cleanup_expired_chat_state();` to force it. `chat_logs` holds no answers, retrieved
 content, prompts, raw provider bodies, error messages, keys or cited IDs,
 and the question is never written to the console.
+
+With migration `017` each question also stores `stage` (which step decided: `cache`,
+`similarity`, `rerank_cut`, `grader`, `writer`, `check`, `error`), `code_version` (the
+deployment), `corpus_version` (the texts) and `retrieval`: per candidate the source, a
+fingerprint of the text (never the text), positions, score and whether it was approved
+and cited. `chat-health.yml` checks the last day once a day and fails on any error or busy
+reply, 3 client reports, or over 30 % of at least 10 questions without an answer.
+
+### Releasing
+
+`npm run release:chat` refuses a dirty tree or a commit that is not `origin/main`, runs the
+free suites, compares retrieval with `evals/retrieval-baseline.json`, deploys, asks four
+questions and checks their `chat_logs` rows. It needs `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` and `OPENROUTER_API_KEY` in `.env`.
+Apply migrations first. Each deploy adds a line to `evals/releases.jsonl`: commit it
+afterwards; until then it does not block the next release.
 
 Read-only queries (rejected attempts, share answered by each step, busy rate, p50/p95 per
 phase, cost per day, failures, unanswered and most repeated questions) are in

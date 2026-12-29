@@ -11,11 +11,11 @@
  * Usage:
  *   npm run seed:profile
  *
- * Requires migration 009 and SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY.
+ * Requires migrations 009 and 017, and what seed-source.ts requires.
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { clearCachedAnswers } from './cached-answers.ts';
+import { loadRuntime } from './load-runtime.ts';
+import { guardedLoad } from './load-source.ts';
 
 const CONTENT: Record<'es' | 'en', string> = {
   es:
@@ -76,24 +76,25 @@ export async function seedProfile(
 }
 
 async function main(): Promise<void> {
-  const env = {
-    supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-    supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    supabaseAnonKey: Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-  };
-  const missing = Object.entries(env).filter(([, value]) => !value).map(([key]) => key);
-  if (missing.length > 0) {
-    console.error(`[seed] Missing env vars: ${missing.join(', ')}`);
-    Deno.exit(1);
-  }
-
-  const supabase = createClient(env.supabaseUrl, env.supabaseServiceKey);
-  await seedProfile(
-    (text) => embed(text, env.supabaseUrl, env.supabaseAnonKey),
-    (name, args) => supabase.rpc(name, args),
-  );
-  const cacheError = await clearCachedAnswers(supabase, 'profile-overview');
-  if (cacheError) throw new Error(`rows inserted, but clearing cached answers failed: ${cacheError}`);
+  const { deps, supabase } = loadRuntime();
+  let code = 0;
+  await seedProfile(deps.embed, async (name, args) => {
+    const rows = (['es', 'en'] as const).map((lang) => ({
+      content: args[`${lang}_content`],
+      embedding: args[`${lang}_embedding`],
+      metadata: { source: 'profile-overview', lang, chunk_index: 0 },
+    }));
+    // Measured before and after like the other seeds; the write keeps its own transactional RPC.
+    code = await guardedLoad([{
+      source: 'profile-overview',
+      rows,
+      write: async () => {
+        const { error } = await supabase.rpc(name, args);
+        if (error) throw new Error(error.message);
+      },
+    }], deps, { noEval: Deno.args.includes('--no-eval') });
+    return { error: code ? { message: 'the guarded load did not finish, see above' } : null };
+  });
 }
 
 if (import.meta.main) {
