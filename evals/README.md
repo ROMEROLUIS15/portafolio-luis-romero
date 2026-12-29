@@ -126,18 +126,22 @@ otro (híbrida contra vectorial) y los datos que faltan en cada pregunta con var
 para `hybrid` y `reranked`. Con tan pocas preguntas las diferencias son
 orientativas, no estadísticamente significativas.
 
-Línea base del 2026-12-26 (70 fragmentos):
+Línea base del 2026-12-29 (142 fragmentos, 40 candidatos):
 
 | Método | hit@1 | hit@3 | hit@6 | complete@6 | coverage@6 |
 |---|---|---|---|---|---|
-| `hybrid` | 67,5 % | 92,5 % | 100 % | 20 % | 44,2 % |
-| `reranked` | 97,5 % | 100 % | 100 % | 85 % | 94,2 % |
+| `hybrid` | 55 % | 75 % | 92,5 % | 55 % | 65,8 % |
+| `reranked` | 95 % | 100 % | 100 % | 80 % | 91,7 % |
+
+No se compara con la del 2026-12-26 (70 fragmentos): sus etiquetas buscaban frases y no
+reconocían el mismo dato escrito de otra forma.
 
 Si el reordenador falla, el comando lo reintenta una vez; si vuelve a fallar, la
 corrida no sirve (código 2). El orden híbrido nunca se informa como reordenado.
 
 Las etiquetas se ajustan leyendo los fragmentos, nunca según los resultados. Si el
 contenido cambia y una etiqueta deja de coincidir, el comando lo informa antes de medir.
+Al agregar o reescribir un texto, sume su redacción a los casos cuyo dato declara, en los dos idiomas.
 
 `npm run eval:retrieval -- --save-baseline` guarda la corrida en
 `evals/retrieval-baseline.json`. Las siguientes listan los casos en que `reranked`

@@ -1,85 +1,85 @@
 {
-  "date": "2026-12-26T15:51:19.223Z",
-  "commit": "73898e9 (with uncommitted changes)",
-  "chunks": 70,
+  "date": "2026-12-29T16:35:50.703Z",
+  "commit": "ced2848 (with uncommitted changes)",
+  "chunks": 142,
   "matchCount": 6,
   "metrics": {
     "vector": {
       "all": {
         "cases": 40,
-        "hit1": 0.65,
-        "hit3": 0.9,
+        "hit1": 0.475,
+        "hit3": 0.75,
         "hit6": 0.9,
-        "mrr6": 0.7625
+        "mrr6": 0.6275000000000001
       },
       "es": {
+        "cases": 20,
+        "hit1": 0.35,
+        "hit3": 0.6,
+        "hit6": 0.9,
+        "mrr6": 0.5133333333333334
+      },
+      "en": {
         "cases": 20,
         "hit1": 0.6,
         "hit3": 0.9,
         "hit6": 0.9,
-        "mrr6": 0.7416666666666667
-      },
-      "en": {
-        "cases": 20,
-        "hit1": 0.7,
-        "hit3": 0.9,
-        "hit6": 0.9,
-        "mrr6": 0.7833333333333333
+        "mrr6": 0.7416666666666666
       }
     },
     "keywords": {
       "all": {
         "cases": 40,
         "hit1": 0.5,
-        "hit3": 0.8,
-        "hit6": 0.85,
-        "mrr6": 0.6433333333333332
+        "hit3": 0.65,
+        "hit6": 0.775,
+        "mrr6": 0.5958333333333333
       },
       "es": {
         "cases": 20,
-        "hit1": 0.5,
-        "hit3": 0.85,
-        "hit6": 0.9,
-        "mrr6": 0.6683333333333334
+        "hit1": 0.55,
+        "hit3": 0.7,
+        "hit6": 0.8,
+        "mrr6": 0.6416666666666667
       },
       "en": {
         "cases": 20,
-        "hit1": 0.5,
-        "hit3": 0.75,
-        "hit6": 0.8,
-        "mrr6": 0.6183333333333334
+        "hit1": 0.45,
+        "hit3": 0.6,
+        "hit6": 0.75,
+        "mrr6": 0.55
       }
     },
     "hybrid": {
       "all": {
         "cases": 40,
-        "hit1": 0.675,
-        "hit3": 0.925,
-        "hit6": 1,
-        "mrr6": 0.8008333333333333
+        "hit1": 0.55,
+        "hit3": 0.75,
+        "hit6": 0.925,
+        "mrr6": 0.67125
       },
       "es": {
         "cases": 20,
-        "hit1": 0.6,
-        "hit3": 1,
-        "hit6": 1,
-        "mrr6": 0.7833333333333333
+        "hit1": 0.45,
+        "hit3": 0.7,
+        "hit6": 0.85,
+        "mrr6": 0.575
       },
       "en": {
         "cases": 20,
-        "hit1": 0.75,
-        "hit3": 0.85,
+        "hit1": 0.65,
+        "hit3": 0.8,
         "hit6": 1,
-        "mrr6": 0.8183333333333334
+        "mrr6": 0.7675
       }
     },
     "reranked": {
       "all": {
         "cases": 40,
-        "hit1": 0.975,
+        "hit1": 0.95,
         "hit3": 1,
         "hit6": 1,
-        "mrr6": 0.9875
+        "mrr6": 0.975
       },
       "es": {
         "cases": 20,
@@ -90,21 +90,23 @@
       },
       "en": {
         "cases": 20,
-        "hit1": 0.95,
+        "hit1": 0.9,
         "hit3": 1,
         "hit6": 1,
-        "mrr6": 0.975
+        "mrr6": 0.95
       }
     }
   },
   "paired": {
     "hybridOnly": [
       "availability (en)",
-      "contact (es)",
       "hidrobombas-load (es)",
       "hidrobombas-load (en)"
     ],
-    "vectorOnly": []
+    "vectorOnly": [
+      "backend-skills (es)",
+      "cronix-what (es)"
+    ]
   },
   "cases": [
     {
@@ -112,9 +114,9 @@
       "lang": "es",
       "ask": "¿Dónde trabajas actualmente?",
       "ranks": {
-        "vector": 2,
+        "vector": 3,
         "keywords": 2,
-        "hybrid": 2,
+        "hybrid": 4,
         "reranked": 1
       }
     },
@@ -124,7 +126,7 @@
       "ask": "Where do you work right now?",
       "ranks": {
         "vector": 1,
-        "keywords": 1,
+        "keywords": 2,
         "hybrid": 1,
         "reranked": 1
       }
@@ -134,9 +136,9 @@
       "lang": "es",
       "ask": "¿Estás disponible para trabajar?",
       "ranks": {
-        "vector": 2,
+        "vector": 5,
         "keywords": 2,
-        "hybrid": 2,
+        "hybrid": 3,
         "reranked": 1
       }
     },
@@ -145,7 +147,7 @@
       "lang": "en",
       "ask": "Are you available for hire?",
       "ranks": {
-        "vector": 11,
+        "vector": 12,
         "keywords": 1,
         "hybrid": 1,
         "reranked": 1
@@ -169,7 +171,7 @@
       "ranks": {
         "vector": 2,
         "keywords": null,
-        "hybrid": 4,
+        "hybrid": 5,
         "reranked": 1
       }
     },
@@ -200,11 +202,37 @@
       "lang": "es",
       "ask": "¿Cómo te puedo escribir?",
       "ranks": {
-        "vector": 8,
-        "keywords": 3,
-        "hybrid": 2,
+        "vector": 36,
+        "keywords": 11,
+        "hybrid": null,
         "reranked": 1
-      }
+      },
+      "returned": [
+        {
+          "source": "profile-stories",
+          "text": "Cómo trabaja Luis con clientes que no son técnicos (de la ne"
+        },
+        {
+          "source": "profile-chat",
+          "text": "Cómo se evalúa este chat del portafolio (este agente, asiste"
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Criterio de Luis para escalar un sistema: qué se rompería pr"
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Criterio de Luis para confiar en un agente de IA que escribe"
+        },
+        {
+          "source": "profile-stories",
+          "text": "Cómo evita Cronix procesar dos veces el mismo pago. En PayPa"
+        },
+        {
+          "source": "profile-stories",
+          "text": "El reto técnico más duro de Luis: que un agente de IA pueda "
+        }
+      ]
     },
     {
       "name": "contact",
@@ -213,7 +241,7 @@
       "ranks": {
         "vector": 1,
         "keywords": null,
-        "hybrid": 1,
+        "hybrid": 2,
         "reranked": 1
       }
     },
@@ -222,9 +250,9 @@
       "lang": "es",
       "ask": "¿Qué estudiaste?",
       "ranks": {
-        "vector": 1,
+        "vector": 4,
         "keywords": null,
-        "hybrid": 1,
+        "hybrid": 4,
         "reranked": 1
       }
     },
@@ -244,9 +272,9 @@
       "lang": "es",
       "ask": "¿Qué nivel de inglés tienes?",
       "ranks": {
-        "vector": 1,
-        "keywords": 2,
-        "hybrid": 1,
+        "vector": 3,
+        "keywords": 4,
+        "hybrid": 3,
         "reranked": 1
       }
     },
@@ -255,9 +283,9 @@
       "lang": "en",
       "ask": "What is your English level?",
       "ranks": {
-        "vector": 1,
-        "keywords": 2,
-        "hybrid": 1,
+        "vector": 2,
+        "keywords": 3,
+        "hybrid": 2,
         "reranked": 1
       }
     },
@@ -288,11 +316,37 @@
       "lang": "es",
       "ask": "¿Qué bases de datos conoces?",
       "ranks": {
-        "vector": 1,
-        "keywords": 9,
-        "hybrid": 2,
+        "vector": 4,
+        "keywords": 24,
+        "hybrid": null,
         "reranked": 1
-      }
+      },
+      "returned": [
+        {
+          "source": "profile-stories",
+          "text": "Cómo protege Luis los datos y la privacidad de los usuarios "
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Criterio de Luis para escalar un sistema: qué se rompería pr"
+        },
+        {
+          "source": "profile-chat",
+          "text": "Cómo se evalúa este chat del portafolio (este agente, asiste"
+        },
+        {
+          "source": "profile-stories",
+          "text": "El acceso se controla en dos capas: el rol del usuario y la "
+        },
+        {
+          "source": "profile-stories",
+          "text": "Cómo controla Luis el costo de los modelos de lenguaje (toke"
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Criterio de Luis si descubre que su agente de IA estuvo dand"
+        }
+      ]
     },
     {
       "name": "backend-skills",
@@ -300,8 +354,8 @@
       "ask": "Which databases have you worked with?",
       "ranks": {
         "vector": 3,
-        "keywords": 7,
-        "hybrid": 3,
+        "keywords": 15,
+        "hybrid": 5,
         "reranked": 2
       }
     },
@@ -310,19 +364,45 @@
       "lang": "es",
       "ask": "¿Qué es Cronix?",
       "ranks": {
-        "vector": 2,
-        "keywords": 5,
-        "hybrid": 3,
+        "vector": 3,
+        "keywords": 11,
+        "hybrid": null,
         "reranked": 1
-      }
+      },
+      "returned": [
+        {
+          "source": "LuisRomero_CV_ATS_ES.md",
+          "text": "- Montó la observabilidad del agente: cada turno se registra"
+        },
+        {
+          "source": "profile-stories",
+          "text": "En octubre de 2026 la base de datos dejó de responder. Este "
+        },
+        {
+          "source": "profile-stories",
+          "text": "Cómo evita Cronix procesar dos veces el mismo pago. En PayPa"
+        },
+        {
+          "source": "LuisRomero_CV_ATS_ES.md",
+          "text": "- Construyó un agente de llamadas en tiempo real que agenda "
+        },
+        {
+          "source": "LuisRomero_CV_ATS_ES.md",
+          "text": "- Evitó que el agente inventara datos o actuara sobre el cli"
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Qué haría distinto Luis si empezara de nuevo y qué aprendió."
+        }
+      ]
     },
     {
       "name": "cronix-what",
       "lang": "en",
       "ask": "What is Cronix?",
       "ranks": {
-        "vector": 3,
-        "keywords": 5,
+        "vector": 2,
+        "keywords": 9,
         "hybrid": 4,
         "reranked": 1
       }
@@ -332,9 +412,9 @@
       "lang": "es",
       "ask": "¿Cómo evitas que el agente invente datos?",
       "ranks": {
-        "vector": 2,
+        "vector": 5,
         "keywords": 1,
-        "hybrid": 1,
+        "hybrid": 3,
         "reranked": 1
       }
     },
@@ -344,8 +424,8 @@
       "ask": "How do you stop the agent from making things up?",
       "ranks": {
         "vector": 2,
-        "keywords": 3,
-        "hybrid": 5,
+        "keywords": 6,
+        "hybrid": 2,
         "reranked": 1
       }
     },
@@ -354,9 +434,9 @@
       "lang": "es",
       "ask": "¿Qué métodos de pago integraste en Cronix?",
       "ranks": {
-        "vector": 2,
-        "keywords": 2,
-        "hybrid": 1,
+        "vector": 5,
+        "keywords": 4,
+        "hybrid": 3,
         "reranked": 1
       }
     },
@@ -366,7 +446,7 @@
       "ask": "Which payment methods did you integrate in Cronix?",
       "ranks": {
         "vector": 1,
-        "keywords": 2,
+        "keywords": 4,
         "hybrid": 1,
         "reranked": 1
       }
@@ -376,9 +456,9 @@
       "lang": "es",
       "ask": "¿Hiciste algún agente de voz?",
       "ranks": {
-        "vector": 1,
-        "keywords": 2,
-        "hybrid": 2,
+        "vector": 2,
+        "keywords": 1,
+        "hybrid": 1,
         "reranked": 1
       }
     },
@@ -420,9 +500,9 @@
       "lang": "es",
       "ask": "¿Cuántos usuarios simultáneos aguantó el sistema de mantenimiento?",
       "ranks": {
-        "vector": 8,
+        "vector": 23,
         "keywords": 1,
-        "hybrid": 3,
+        "hybrid": 6,
         "reranked": 1
       }
     },
@@ -431,9 +511,9 @@
       "lang": "en",
       "ask": "How many concurrent users did the maintenance system handle?",
       "ranks": {
-        "vector": 8,
-        "keywords": 1,
-        "hybrid": 3,
+        "vector": 16,
+        "keywords": 2,
+        "hybrid": 5,
         "reranked": 1
       }
     },
@@ -444,7 +524,7 @@
       "ranks": {
         "vector": 1,
         "keywords": 3,
-        "hybrid": 2,
+        "hybrid": 1,
         "reranked": 1
       }
     },
@@ -454,7 +534,7 @@
       "ask": "Have you worked in healthcare or teletherapy?",
       "ranks": {
         "vector": 1,
-        "keywords": 3,
+        "keywords": 4,
         "hybrid": 1,
         "reranked": 1
       }
@@ -464,7 +544,7 @@
       "lang": "es",
       "ask": "¿Cuánto tiempo estuviste en IBIME?",
       "ranks": {
-        "vector": 1,
+        "vector": 2,
         "keywords": 1,
         "hybrid": 1,
         "reranked": 1
@@ -498,7 +578,7 @@
       "ask": "What is your experience with PostgreSQL security?",
       "ranks": {
         "vector": 1,
-        "keywords": 2,
+        "keywords": 1,
         "hybrid": 1,
         "reranked": 1
       }
@@ -508,9 +588,9 @@
       "lang": "es",
       "ask": "¿Cómo trabajas con agentes de IA?",
       "ranks": {
-        "vector": 3,
+        "vector": 6,
         "keywords": 1,
-        "hybrid": 1,
+        "hybrid": 2,
         "reranked": 1
       }
     },
@@ -519,7 +599,7 @@
       "lang": "en",
       "ask": "How do you work with AI agents?",
       "ranks": {
-        "vector": 1,
+        "vector": 2,
         "keywords": 1,
         "hybrid": 1,
         "reranked": 1
@@ -544,7 +624,7 @@
         "vector": 1,
         "keywords": 1,
         "hybrid": 1,
-        "reranked": 1
+        "reranked": 2
       }
     }
   ],
@@ -552,64 +632,64 @@
     "vector": {
       "all": {
         "cases": 20,
-        "complete6": 0.1,
-        "coverage6": 0.29166666666666663
+        "complete6": 0.4,
+        "coverage6": 0.5083333333333334
       },
       "es": {
         "cases": 10,
-        "complete6": 0.2,
-        "coverage6": 0.35000000000000003
+        "complete6": 0.3,
+        "coverage6": 0.3666666666666667
       },
       "en": {
         "cases": 10,
-        "complete6": 0,
-        "coverage6": 0.23333333333333334
+        "complete6": 0.5,
+        "coverage6": 0.65
       }
     },
     "keywords": {
       "all": {
         "cases": 20,
-        "complete6": 0.4,
-        "coverage6": 0.6083333333333334
+        "complete6": 0.5,
+        "coverage6": 0.65
       },
       "es": {
         "cases": 10,
-        "complete6": 0.4,
-        "coverage6": 0.6333333333333334
+        "complete6": 0.6,
+        "coverage6": 0.7166666666666667
       },
       "en": {
         "cases": 10,
         "complete6": 0.4,
-        "coverage6": 0.5833333333333334
+        "coverage6": 0.5833333333333333
       }
     },
     "hybrid": {
       "all": {
         "cases": 20,
-        "complete6": 0.2,
-        "coverage6": 0.4416666666666666
+        "complete6": 0.55,
+        "coverage6": 0.6583333333333333
       },
       "es": {
         "cases": 10,
-        "complete6": 0.3,
-        "coverage6": 0.5
+        "complete6": 0.6,
+        "coverage6": 0.6666666666666667
       },
       "en": {
         "cases": 10,
-        "complete6": 0.1,
-        "coverage6": 0.38333333333333336
+        "complete6": 0.5,
+        "coverage6": 0.65
       }
     },
     "reranked": {
       "all": {
         "cases": 20,
-        "complete6": 0.85,
-        "coverage6": 0.9416666666666667
+        "complete6": 0.8,
+        "coverage6": 0.9166666666666666
       },
       "es": {
         "cases": 10,
-        "complete6": 0.9,
-        "coverage6": 0.9666666666666668
+        "complete6": 0.8,
+        "coverage6": 0.9166666666666667
       },
       "en": {
         "cases": 10,
@@ -624,23 +704,14 @@
       "lang": "es",
       "ask": "¿Qué experiencia tiene Luis con LangGraph?",
       "facts": [
-        "/agente LangGraph con estado/",
-        "/FastAPI \\+ LangGraph/",
-        "/LangGraph \\+ RAG/"
+        "/agente LangGraph con estado|grafo de estado en LangGraph/",
+        "/FastAPI \\+ LangGraph|Motosmax Cordialidad usa LangGraph/",
+        "/LangGraph \\+ RAG|varios grafos de LangGraph/"
       ],
       "missing": {
-        "vector": [
-          "/agente LangGraph con estado/",
-          "/LangGraph \\+ RAG/"
-        ],
-        "keywords": [
-          "/agente LangGraph con estado/",
-          "/LangGraph \\+ RAG/"
-        ],
-        "hybrid": [
-          "/agente LangGraph con estado/",
-          "/LangGraph \\+ RAG/"
-        ],
+        "vector": [],
+        "keywords": [],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -649,26 +720,14 @@
       "lang": "en",
       "ask": "What is Luis's experience with LangGraph?",
       "facts": [
-        "/stateful LangGraph agent/i",
-        "/FastAPI \\+ LangGraph/",
-        "/LangGraph \\+ RAG/"
+        "/stateful LangGraph agent|state graph in LangGraph/i",
+        "/FastAPI \\+ LangGraph|Motosmax Cordialidad he uses LangGraph/",
+        "/LangGraph \\+ RAG|several LangGraph graphs/"
       ],
       "missing": {
-        "vector": [
-          "/stateful LangGraph agent/i",
-          "/FastAPI \\+ LangGraph/",
-          "/LangGraph \\+ RAG/"
-        ],
-        "keywords": [
-          "/stateful LangGraph agent/i",
-          "/FastAPI \\+ LangGraph/",
-          "/LangGraph \\+ RAG/"
-        ],
-        "hybrid": [
-          "/stateful LangGraph agent/i",
-          "/FastAPI \\+ LangGraph/",
-          "/LangGraph \\+ RAG/"
-        ],
+        "vector": [],
+        "keywords": [],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -718,18 +777,16 @@
       "lang": "es",
       "ask": "¿Qué experiencia tiene con RAG?",
       "facts": [
-        "/embeddings Gemini de 768/",
-        "/RAG persistido en pgvector/"
+        "/embeddings Gemini de 768|usa RAG con embeddings en pgvector/",
+        "/RAG persistido en pgvector|RAG sobre el historial real/"
       ],
       "missing": {
         "vector": [
-          "/embeddings Gemini de 768/",
-          "/RAG persistido en pgvector/"
+          "/embeddings Gemini de 768|usa RAG con embeddings en pgvector/",
+          "/RAG persistido en pgvector|RAG sobre el historial real/"
         ],
         "keywords": [],
-        "hybrid": [
-          "/RAG persistido en pgvector/"
-        ],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -738,14 +795,11 @@
       "lang": "en",
       "ask": "What RAG experience does he have?",
       "facts": [
-        "/768-dimension/i",
-        "/RAG persisted on pgvector/i"
+        "/768-dimension|uses RAG with embeddings in pgvector/i",
+        "/RAG persisted on pgvector|RAG over the real history/i"
       ],
       "missing": {
-        "vector": [
-          "/768-dimension/i",
-          "/RAG persisted on pgvector/i"
-        ],
+        "vector": [],
         "keywords": [],
         "hybrid": [],
         "reranked": []
@@ -775,14 +829,9 @@
         "/### CMMS Hidrobombas|Hidrobombas/"
       ],
       "missing": {
-        "vector": [
-          "/### Motosmax|Motosmax Cordialidad/",
-          "/### CMMS Hidrobombas|Hidrobombas/"
-        ],
+        "vector": [],
         "keywords": [],
-        "hybrid": [
-          "/### Motosmax|Motosmax Cordialidad/"
-        ],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -791,22 +840,19 @@
       "lang": "es",
       "ask": "¿Cómo evalúa la calidad de sus agentes de IA?",
       "facts": [
-        "/DeepEval y golden/",
+        "/DeepEval y golden|golden conversations, DeepEval y/",
         "/dataset golden/",
-        "/evals contra la decisión/"
+        "/evals contra la decisión|Complexity mide con evals/"
       ],
       "missing": {
         "vector": [
-          "/dataset golden/",
-          "/evals contra la decisión/"
+          "/dataset golden/"
         ],
         "keywords": [
-          "/dataset golden/",
-          "/evals contra la decisión/"
+          "/dataset golden/"
         ],
         "hybrid": [
-          "/dataset golden/",
-          "/evals contra la decisión/"
+          "/dataset golden/"
         ],
         "reranked": [
           "/dataset golden/"
@@ -818,9 +864,9 @@
       "lang": "en",
       "ask": "How does he evaluate the quality of his AI agents?",
       "facts": [
-        "/DeepEval/",
+        "/DeepEval evals and golden|golden conversations, DeepEval and/",
         "/golden dataset/i",
-        "/evals against/i"
+        "/evals against|Complexity he measures with evals/i"
       ],
       "missing": {
         "vector": [
@@ -832,7 +878,9 @@
         "hybrid": [
           "/golden dataset/i"
         ],
-        "reranked": []
+        "reranked": [
+          "/golden dataset/i"
+        ]
       }
     },
     {
@@ -840,22 +888,18 @@
       "lang": "es",
       "ask": "¿Cómo evita que la IA invente datos?",
       "facts": [
-        "/6 capas de control/",
-        "/modelo fuera del flujo de decisión/",
-        "/dos modelos deben coincidir/"
+        "/6 capas de control|Confirmation gate de dos turnos/",
+        "/modelo fuera del (flujo de decisión|camino crítico)/i",
+        "/dos modelos deben coincidir|acuerdo entre dos modelos/"
       ],
       "missing": {
         "vector": [
-          "/modelo fuera del flujo de decisión/",
-          "/dos modelos deben coincidir/"
+          "/6 capas de control|Confirmation gate de dos turnos/",
+          "/modelo fuera del (flujo de decisión|camino crítico)/i",
+          "/dos modelos deben coincidir|acuerdo entre dos modelos/"
         ],
-        "keywords": [
-          "/dos modelos deben coincidir/"
-        ],
-        "hybrid": [
-          "/modelo fuera del flujo de decisión/",
-          "/dos modelos deben coincidir/"
-        ],
+        "keywords": [],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -864,26 +908,18 @@
       "lang": "en",
       "ask": "How does he prevent AI hallucinations?",
       "facts": [
-        "/6 (control )?layers|six layers/i",
-        "/model out of the decision/i",
-        "/two models must agree/i"
+        "/6 (control )?layers|six layers|Two-turn confirmation gate/i",
+        "/model out of the (decision|critical path)/i",
+        "/two models must agree|agreement between two models/i"
       ],
       "missing": {
-        "vector": [
-          "/model out of the decision/i",
-          "/two models must agree/i"
-        ],
+        "vector": [],
         "keywords": [
-          "/model out of the decision/i",
-          "/two models must agree/i"
+          "/model out of the (decision|critical path)/i",
+          "/two models must agree|agreement between two models/i"
         ],
-        "hybrid": [
-          "/model out of the decision/i",
-          "/two models must agree/i"
-        ],
-        "reranked": [
-          "/two models must agree/i"
-        ]
+        "hybrid": [],
+        "reranked": []
       }
     },
     {
@@ -913,13 +949,9 @@
         "/privilege escalation/i"
       ],
       "missing": {
-        "vector": [
-          "/privilege escalation/i"
-        ],
+        "vector": [],
         "keywords": [],
-        "hybrid": [
-          "/privilege escalation/i"
-        ],
+        "hybrid": [],
         "reranked": []
       }
     },
@@ -937,13 +969,16 @@
           "/398\\.000/"
         ],
         "keywords": [
-          "/200 usuarios simultáneos/"
+          "/200 usuarios simultáneos/",
+          "/398\\.000/"
         ],
         "hybrid": [
           "/200 usuarios simultáneos/",
           "/398\\.000/"
         ],
-        "reranked": []
+        "reranked": [
+          "/200 usuarios simultáneos/"
+        ]
       }
     },
     {
@@ -960,7 +995,8 @@
           "/398[,.]000|398k/i"
         ],
         "keywords": [
-          "/200 (concurrent|simultaneous) users/i"
+          "/200 (concurrent|simultaneous) users/i",
+          "/398[,.]000|398k/i"
         ],
         "hybrid": [
           "/200 (concurrent|simultaneous) users/i",
@@ -1029,12 +1065,14 @@
       ],
       "missing": {
         "vector": [
+          "/Pipecat 1\\.14/",
           "/agentes de WhatsApp y voz/"
         ],
         "keywords": [
           "/Pipecat 1\\.14/"
         ],
         "hybrid": [
+          "/Pipecat 1\\.14/",
           "/agentes de WhatsApp y voz/"
         ],
         "reranked": []
@@ -1052,7 +1090,9 @@
         "vector": [
           "/WhatsApp and voice agents/i"
         ],
-        "keywords": [],
+        "keywords": [
+          "/Pipecat 1\\.14/"
+        ],
         "hybrid": [
           "/WhatsApp and voice agents/i"
         ],
@@ -1063,10 +1103,10 @@
   "rerank": {
     "model": "mongodb/rerank-3",
     "calls": 60,
-    "costUsd": 0.011894250000000002,
+    "costUsd": 0.02226414999999999,
     "latencyMs": {
-      "p50": 363,
-      "p95": 747
+      "p50": 494,
+      "p95": 1189
     }
   }
 }
