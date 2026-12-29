@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-29T20:06:48.785Z",
-  "commit": "834fa84 (with uncommitted changes)",
+  "date": "2026-12-29T20:33:30.204Z",
+  "commit": "5b98fc8 (with uncommitted changes)",
   "chunks": 142,
   "matchCount": 6,
   "metrics": {
@@ -10,14 +10,14 @@
         "hit1": 0.475,
         "hit3": 0.75,
         "hit6": 0.9,
-        "mrr6": 0.6275000000000001
+        "mrr6": 0.6266666666666667
       },
       "es": {
         "cases": 20,
         "hit1": 0.35,
         "hit3": 0.6,
         "hit6": 0.9,
-        "mrr6": 0.5133333333333334
+        "mrr6": 0.5116666666666666
       },
       "en": {
         "cases": 20,
@@ -55,22 +55,22 @@
         "cases": 40,
         "hit1": 0.55,
         "hit3": 0.75,
-        "hit6": 0.925,
-        "mrr6": 0.67125
+        "hit6": 0.9,
+        "mrr6": 0.6683333333333333
       },
       "es": {
         "cases": 20,
         "hit1": 0.45,
         "hit3": 0.7,
-        "hit6": 0.85,
-        "mrr6": 0.575
+        "hit6": 0.8,
+        "mrr6": 0.5666666666666667
       },
       "en": {
         "cases": 20,
         "hit1": 0.65,
         "hit3": 0.8,
         "hit6": 1,
-        "mrr6": 0.7675
+        "mrr6": 0.7699999999999999
       }
     },
     "reranked": {
@@ -100,7 +100,6 @@
   "paired": {
     "hybridOnly": [
       "availability (en)",
-      "hidrobombas-load (es)",
       "hidrobombas-load (en)"
     ],
     "vectorOnly": [
@@ -355,7 +354,7 @@
       "ranks": {
         "vector": 3,
         "keywords": 15,
-        "hybrid": 5,
+        "hybrid": 4,
         "reranked": 2
       }
     },
@@ -412,7 +411,7 @@
       "lang": "es",
       "ask": "¿Cómo evitas que el agente invente datos?",
       "ranks": {
-        "vector": 5,
+        "vector": 6,
         "keywords": 1,
         "hybrid": 3,
         "reranked": 1
@@ -502,9 +501,35 @@
       "ranks": {
         "vector": 24,
         "keywords": 1,
-        "hybrid": 6,
+        "hybrid": null,
         "reranked": 1
-      }
+      },
+      "returned": [
+        {
+          "source": "profile-overview",
+          "text": "Perfil profesional y trayectoria completa de Luis Romero (AI"
+        },
+        {
+          "source": "profile-criteria",
+          "text": "Criterio de Luis para escalar un sistema: qué se rompería pr"
+        },
+        {
+          "source": "profile-stories",
+          "text": "Técnicas anti-alucinación de Luis: cómo evita que un agente "
+        },
+        {
+          "source": "profile-stories",
+          "text": "Qué ha hecho Luis con código heredado, desordenado o sin doc"
+        },
+        {
+          "source": "profile-stories",
+          "text": "Trade-offs de Luis: herramientas, librerías y alternativas q"
+        },
+        {
+          "source": "LuisRomero_CV_ATS_ES.md",
+          "text": "Tecnologías, lenguajes de programación, frameworks, stack té"
+        }
+      ]
     },
     {
       "name": "hidrobombas-load",
@@ -631,70 +656,70 @@
   "complete": {
     "vector": {
       "all": {
-        "cases": 20,
-        "complete6": 0.4,
-        "coverage6": 0.5083333333333334
+        "cases": 24,
+        "complete6": 0.4583333333333333,
+        "coverage6": 0.5902777777777778
       },
       "es": {
-        "cases": 10,
-        "complete6": 0.3,
-        "coverage6": 0.3666666666666667
+        "cases": 12,
+        "complete6": 0.3333333333333333,
+        "coverage6": 0.47222222222222227
       },
       "en": {
-        "cases": 10,
-        "complete6": 0.5,
-        "coverage6": 0.65
+        "cases": 12,
+        "complete6": 0.5833333333333334,
+        "coverage6": 0.7083333333333334
       }
     },
     "keywords": {
       "all": {
-        "cases": 20,
-        "complete6": 0.5,
-        "coverage6": 0.675
+        "cases": 24,
+        "complete6": 0.5416666666666666,
+        "coverage6": 0.7083333333333334
       },
       "es": {
-        "cases": 10,
-        "complete6": 0.6,
-        "coverage6": 0.7666666666666667
+        "cases": 12,
+        "complete6": 0.5833333333333334,
+        "coverage6": 0.763888888888889
       },
       "en": {
-        "cases": 10,
-        "complete6": 0.4,
-        "coverage6": 0.5833333333333333
+        "cases": 12,
+        "complete6": 0.5,
+        "coverage6": 0.6527777777777778
       }
     },
     "hybrid": {
       "all": {
-        "cases": 20,
-        "complete6": 0.55,
-        "coverage6": 0.6833333333333333
+        "cases": 24,
+        "complete6": 0.5833333333333334,
+        "coverage6": 0.7152777777777777
       },
       "es": {
-        "cases": 10,
-        "complete6": 0.6,
-        "coverage6": 0.7166666666666667
+        "cases": 12,
+        "complete6": 0.5833333333333334,
+        "coverage6": 0.7222222222222223
       },
       "en": {
-        "cases": 10,
-        "complete6": 0.5,
-        "coverage6": 0.65
+        "cases": 12,
+        "complete6": 0.5833333333333334,
+        "coverage6": 0.7083333333333334
       }
     },
     "reranked": {
       "all": {
-        "cases": 20,
-        "complete6": 0.9,
-        "coverage6": 0.9666666666666666
+        "cases": 24,
+        "complete6": 0.9166666666666666,
+        "coverage6": 0.9722222222222222
       },
       "es": {
-        "cases": 10,
-        "complete6": 0.9,
-        "coverage6": 0.9666666666666668
+        "cases": 12,
+        "complete6": 0.9166666666666666,
+        "coverage6": 0.9722222222222223
       },
       "en": {
-        "cases": 10,
-        "complete6": 0.9,
-        "coverage6": 0.9666666666666668
+        "cases": 12,
+        "complete6": 0.9166666666666666,
+        "coverage6": 0.9722222222222223
       }
     }
   },
@@ -931,10 +956,7 @@
         "/escalada de privilegios/"
       ],
       "missing": {
-        "vector": [
-          "/13 funciones de base de datos/",
-          "/escalada de privilegios/"
-        ],
+        "vector": [],
         "keywords": [],
         "hybrid": [],
         "reranked": []
@@ -947,6 +969,74 @@
       "facts": [
         "/13 database functions/",
         "/privilege escalation/i"
+      ],
+      "missing": {
+        "vector": [],
+        "keywords": [],
+        "hybrid": [],
+        "reranked": []
+      }
+    },
+    {
+      "name": "legacy",
+      "lang": "es",
+      "ask": "¿Qué experiencia tiene Luis con sistemas legacy?",
+      "facts": [
+        "/[Aa]uditó (el backend )?al llegar/",
+        "/sistema (legacy|antiguo) \\(HTML\\/CSS\\)/"
+      ],
+      "missing": {
+        "vector": [
+          "/sistema (legacy|antiguo) \\(HTML\\/CSS\\)/"
+        ],
+        "keywords": [],
+        "hybrid": [],
+        "reranked": []
+      }
+    },
+    {
+      "name": "legacy",
+      "lang": "en",
+      "ask": "What experience does Luis have with legacy systems?",
+      "facts": [
+        "/[Aa]udited (it on arrival|the backend (on arrival|when he joined))/",
+        "/legacy HTML\\/CSS system/"
+      ],
+      "missing": {
+        "vector": [],
+        "keywords": [],
+        "hybrid": [],
+        "reranked": []
+      }
+    },
+    {
+      "name": "audits",
+      "lang": "es",
+      "ask": "¿Qué auditorías ha hecho Luis?",
+      "facts": [
+        "/[Aa]uditó (el backend )?al llegar|auditó el backend/",
+        "/[Aa]uditó su propia seguridad/"
+      ],
+      "missing": {
+        "vector": [
+          "/[Aa]uditó su propia seguridad/"
+        ],
+        "keywords": [
+          "/[Aa]uditó su propia seguridad/"
+        ],
+        "hybrid": [
+          "/[Aa]uditó su propia seguridad/"
+        ],
+        "reranked": []
+      }
+    },
+    {
+      "name": "audits",
+      "lang": "en",
+      "ask": "What audits has Luis done?",
+      "facts": [
+        "/[Aa]udited (it on arrival|the backend)/",
+        "/[Aa]udited his own security/"
       ],
       "missing": {
         "vector": [],
@@ -1096,11 +1186,11 @@
   ],
   "rerank": {
     "model": "mongodb/rerank-3",
-    "calls": 60,
-    "costUsd": 0.02227704999999999,
+    "calls": 64,
+    "costUsd": 0.023641449999999994,
     "latencyMs": {
-      "p50": 539,
-      "p95": 1122
+      "p50": 500,
+      "p95": 1179
     }
   }
 }

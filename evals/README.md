@@ -92,7 +92,7 @@ falta para responder. Usa dos grupos de preguntas etiquetadas de
 `evals/retrieval-cases.ts`, en español e inglés:
 
 - 40 preguntas (20 temas) a las que alcanza con un fragmento (`CASES`).
-- 20 preguntas (10 temas) que necesitan varios datos (`COMPLETE_CASES`).
+- 24 preguntas (12 temas) que necesitan varios datos (`COMPLETE_CASES`).
 
 ```bash
 npm run eval:retrieval
@@ -130,8 +130,8 @@ Línea base del 2026-12-29 (142 fragmentos, 40 candidatos):
 
 | Método | hit@1 | hit@3 | hit@6 | complete@6 | coverage@6 |
 |---|---|---|---|---|---|
-| `hybrid` | 55 % | 75 % | 92,5 % | 55 % | 68,3 % |
-| `reranked` | 95 % | 100 % | 100 % | 90 % | 96,7 % |
+| `hybrid` | 55 % | 75 % | 90 % | 58,3 % | 71,5 % |
+| `reranked` | 95 % | 100 % | 100 % | 91,7 % | 97,2 % |
 
 No se compara con la del 2026-12-26 (70 fragmentos): sus etiquetas buscaban frases y no
 reconocían el mismo dato escrito de otra forma.
