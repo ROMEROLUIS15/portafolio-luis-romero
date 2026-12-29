@@ -1314,7 +1314,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
       voyage = () => Response.json({ data: reversed, usage: { total_tokens: 10 } });
       const result = await ask();
       assert.equal(result.status, 200);
-      assert.equal(matchCounts.at(-1), 18);
+      assert.equal(matchCounts.at(-1), 40);
       assert.deepEqual(reranks, ['voyage']);
       assert.deepEqual(inPrompt(), [7, 6, 5, 4, 3, 2]);
       assert.equal(result.row.chunks_retrieved, 6);

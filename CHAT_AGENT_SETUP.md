@@ -47,7 +47,7 @@ ALLOWED_ORIGINS=https://your-portfolio.vercel.app,https://your-custom-domain.com
 key with a spending limit in OpenRouter. When it is set, the chain is Groq
 `gpt-oss-120b`, OpenRouter, Groq `gpt-oss-20b`. Without it the agent uses only
 Groq.
-Re-ranking is optional and uses the `rerank-3` model: `chat` retrieves 18 chunks and
+Re-ranking is optional and uses the `rerank-3` model: `chat` retrieves 40 chunks and
 hands the model the 6 most relevant. It tries Voyage first (`VOYAGE_API_KEY`, free
 quota of 3 requests and 10K tokens per minute), then OpenRouter
 (`OPENROUTER_API_KEY`, paid per use, about 0.0002 USD per question). The chain has

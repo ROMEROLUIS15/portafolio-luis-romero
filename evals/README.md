@@ -113,7 +113,7 @@ gratuita de Voyage, que haría durar más de 20 minutos una corrida de 60 pregun
 | `vector` | Todos los fragmentos elegibles por similitud semántica |
 | `keywords` | Solo los que coinciden por palabras, según la búsqueda de texto de PostgreSQL |
 | `hybrid` | La búsqueda híbrida, que combina ambos y devuelve 6 |
-| `reranked` | Los 18 de la búsqueda híbrida reordenados; los primeros 6 son el orden de producción cuando hay reordenador |
+| `reranked` | Los 40 de la búsqueda híbrida reordenados; los primeros 6 son el orden de producción cuando hay reordenador |
 
 - **hit@k:** porcentaje de preguntas con al menos un fragmento suficiente entre los primeros k (1, 3 y 6).
 - **MRR@6:** promedio de `1 / posición` del primer fragmento suficiente; vale 0 si no está entre los 6.

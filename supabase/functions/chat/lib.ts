@@ -65,7 +65,8 @@ export const VOYAGE_RERANK_URL   = 'https://api.voyageai.com/v1/rerank';
 export const VOYAGE_RERANK_MODEL = 'rerank-3';
 export const RERANK_URL          = 'https://openrouter.ai/api/v1/rerank';
 export const RERANK_MODEL        = 'mongodb/rerank-3';
-export const RERANK_POOL         = 18;
+// Measured 2026-12-29 with 142 chunks: 18 candidates left the right one out in 2 of 40 questions, 40 in none.
+export const RERANK_POOL         = 40;
 // Below this best score nothing is asked of a model. Measured 2026-12-28 on 80 answerable and 30
 // unanswerable questions: answerable ones started at 0.341, so a higher cut silences good
 // questions. The grader decides the rest.
