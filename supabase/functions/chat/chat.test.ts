@@ -38,7 +38,6 @@ import {
   GroqEmptyCompletionError,
   GroqRateLimitError,
   FALLBACK,
-  OFF_TOPIC_MESSAGE,
   MAX_CHUNK_CHARS,
   MAX_MESSAGE_LENGTH,
   OPENROUTER_MODELS,
@@ -64,7 +63,11 @@ import {
   runInBackground,
   retrieveClosestChunks,
   retrieveHybridChunks,
-  SECOND_LOOK_COUNT,
+  CACHE_TTL_DAYS,
+  FALLBACK_TTL_DAYS,
+  isCacheFresh,
+  LLM_TEMPERATURE,
+  RERANK_MIN_SCORE,
   CRITERIA_SOURCE,
   sha256hex,
   shouldCacheAnswer,
@@ -89,7 +92,7 @@ import { AVAILABILITY, GROUNDING } from './eval-cases.ts';
 import { REPHRASED } from './eval-rephrased.ts';
 import { UNSEEN_MESSAGES } from './language-cases.ts';
 import { resolveMessageLang } from './language.ts';
-import { answerQuestion, answerWithSecondLook, emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
+import { answerQuestion, emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -738,7 +741,7 @@ Deno.test('OpenRouter request — routing, reasoning and strict schema, with no 
   assertEquals(init.headers, { Authorization: 'Bearer o', 'Content-Type': 'application/json' });
   const body = JSON.parse(String(init.body));
   assertEquals(body.model, 'openai/gpt-oss-120b');
-  assertEquals(body.temperature, 0.1);
+  assertEquals(body.temperature, 0);
   assertEquals(body.max_tokens, GROQ_MAX_TOKENS);
   assertEquals('max_completion_tokens' in body, false);
   assertEquals(body.reasoning, { effort: 'low' });
@@ -757,7 +760,7 @@ Deno.test('Groq request bodies are byte-identical to what they were', async () =
     providers: buildProviders(ALL_KEYS), fetchImpl,
   }), GroqRateLimitError);
   const expected = (model: string) =>
-    `{"model":"${model}","temperature":0.1,"max_completion_tokens":1024,"reasoning_effort":"low",` +
+    `{"model":"${model}","temperature":0,"max_completion_tokens":1024,"reasoning_effort":"low",` +
     '"messages":[{"role":"system","content":"sys"},{"role":"user","content":"msg"}]}';
   assertEquals(requests.filter((r) => r.url !== OR_URL).map((r) => r.init.body), [
     'openai/gpt-oss-120b', 'openai/gpt-oss-20b',
@@ -889,7 +892,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v19:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v20:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -1043,7 +1046,7 @@ Deno.test('callGroqWithFallback — sends reasoning params gpt-oss needs', async
 
   assertEquals(sent.max_completion_tokens, GROQ_MAX_TOKENS);
   assertEquals(sent.reasoning_effort, 'low');
-  assertEquals(sent.temperature, 0.1);
+  assertEquals(sent.temperature, 0);
   assertEquals((sent as { max_tokens?: number }).max_tokens, undefined);
 });
 
@@ -1200,9 +1203,21 @@ Deno.test('checkRateLimitWithRpc — parses allowed, blocked, and fail-open stat
 Deno.test('shouldCacheAnswer — caches only answered responses backed by sources', () => {
   assertEquals(shouldCacheAnswer('answered', ['profile-overview']), true);
   assertEquals(shouldCacheAnswer('answered', []), false);
-  assertEquals(shouldCacheAnswer('abstained', []), false);
   assertEquals(shouldCacheAnswer('abstained', ['profile-overview']), false);
-  assertEquals(shouldCacheAnswer('no_evidence', []), false);
+  assertEquals(shouldCacheAnswer('no_evidence', ['profile-overview']), false);
+});
+
+Deno.test('shouldCacheAnswer — the fixed "no" is cached, with no sources', () => {
+  assertEquals(shouldCacheAnswer('abstained', []), true);
+  assertEquals(shouldCacheAnswer('no_evidence', []), true);
+});
+
+Deno.test('isCacheFresh — a "no" expires after a day, an answer with sources after a week', () => {
+  const now = Date.parse('2026-12-28T12:00:00Z');
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  assertEquals([FALLBACK_TTL_DAYS, CACHE_TTL_DAYS], [1, 7]);
+  assertEquals([isCacheFresh(ago(0.9), [], now), isCacheFresh(ago(1.1), [], now)], [true, false]);
+  assertEquals([isCacheFresh(ago(6.9), ['cv.md'], now), isCacheFresh(ago(7.1), ['cv.md'], now)], [true, false]);
 });
 
 // ─── Attempt observability (chat-observability spec S1, S2, S4) ──────────────
@@ -1393,6 +1408,19 @@ Deno.test('structured answer — a repeated empty sourceIds does not drop the ci
 });
 
 // ─── Re-ranking ───────────────────────────────────────────────────────────────
+
+Deno.test('rerank — returns the best score, and none when nothing was re-ranked', async () => {
+  const reranked = await rerankChunks('q', [POOL[0], POOL[1]], {
+    rerankers: [OPENROUTER],
+    ...rerankFetch({ openrouter: () => Response.json(openrouterBody(scores([0, 0.2], [1, 0.4]))) }),
+  });
+  assertEquals(reranked.topScore, 0.4);
+  const failed = await rerankChunks('q', [POOL[0], POOL[1]], {
+    rerankers: [OPENROUTER], ...rerankFetch({ openrouter: () => new Response('', { status: 500 }) }),
+  });
+  assertEquals(failed.topScore, undefined);
+  assertEquals(RERANK_MIN_SCORE, 0.33);
+});
 
 const POOL = Array.from({ length: 8 }, (_, i) => chunk(0.8, { id: BigInt(i), content: `chunk ${i}` }));
 const FIRST_SIX = POOL.slice(0, 6);
@@ -1759,149 +1787,13 @@ Deno.test('rewriteQuestion — without a provider of that model nothing is calle
   assertEquals(calls.length, 0);
 });
 
-// ─── Second look after an abstention ─────────────────────────────────────────
+// ─── Retrieval and prompt helpers ────────────────────────────────────────────
 
-const abstainedReply = () =>
-  respond(JSON.stringify({ status: 'abstained', needsContact: false, answer: '', sourceIds: [] }));
-const citing = (id: string) =>
-  respond(JSON.stringify({ status: 'answered', needsContact: false, answer: 'Yes.', sourceIds: [id] }));
-const FIRST = chunk(0.9, { content: 'Fact the pool returned.', source: 'pool.md' });
 const CLOSE = chunk(0.8, { content: 'Fact only the closest search returned.', source: 'close.md' });
-const SECOND_LOOK_PHRASE = { en: 'A first reading found no answer', es: 'Una primera lectura no encontró respuesta' };
-const sentPrompt = (request: { init: RequestInit }): string =>
-  JSON.parse(String(request.init.body)).messages[0].content;
-
-/** One OpenRouter provider, so each look is one request. */
-function secondLook(
-  reply: (call: number, time: { time: number }) => Response | Promise<Response>,
-  closest: (time: { time: number }) => Promise<ChunkResult[]> = () => Promise.resolve([FIRST, CLOSE]),
-  lang: 'en' | 'es' = 'en',
-) {
-  const { state, clock } = fakeClock();
-  const { fetchImpl, requests } = recordingFetch((_step, call) => reply(call, state));
-  const attempts: LlmAttempt[] = [];
-  const looked = { count: 0 };
-  const result = answerWithSecondLook('Synthetic question', [FIRST], lang, {
-    providers: buildProviders({ openrouter: 'o' }), fetchImpl, clock,
-    observeAttempt: attempt => { attempts.push(attempt); },
-    closest: () => { looked.count++; return closest(state); },
-  });
-  return { result: result.then(looked => looked.answer), requests, attempts, looked, state };
-}
-
-Deno.test('second look — restates the question first and may still abstain', async () => {
-  const { result, requests } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
-    { plainQuestion: 'Who won?', status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })));
-  const abstention = await result;
-  assertEquals([abstention.outcome, abstention.answer, abstention.sources], ['abstained', FALLBACK.en, []]);
-  const [first, second] = requests.map(r => JSON.parse(String(r.init.body)).response_format.json_schema.schema);
-  assertEquals([first.properties.status.enum, first.required[0]], [['answered', 'abstained'], 'status']);
-  assertEquals([second.properties.status.enum, second.required[0], Object.keys(second.properties)[0]],
-    [['answered', 'abstained', 'unrelated'], 'plainQuestion', 'plainQuestion']);
-});
-
-for (const lang of ['en', 'es'] as const) {
-  Deno.test(`second look — only a question that is clearly not about Luis gets the off-topic message (${lang})`, async () => {
-    for (const [aboutLuis, expected] of [[false, OFF_TOPIC_MESSAGE], [true, FALLBACK], [undefined, FALLBACK]] as const) {
-      const { result } = secondLook(call => call === 1 ? abstainedReply() : respond(JSON.stringify(
-        { plainQuestion: 'Synthetic?', aboutLuis, status: 'unrelated', needsContact: false, answer: '', sourceIds: [] })),
-        undefined, lang);
-      assertEquals(await result, { outcome: 'abstained', answer: expected[lang], sources: [], citedCount: 0 });
-    }
-    for (const contact of ['lueduar15@gmail.com', '+58 424 709 2980']) {
-      assertStringIncludes(FALLBACK[lang], contact);
-      assertEquals(OFF_TOPIC_MESSAGE[lang].includes(contact), false);
-    }
-  });
-}
-
-Deno.test('second look — never asks the small backup model, which made up a procedure', async () => {
-  for (const keys of [{ groq: 'g', openrouter: 'o' }, { groq: 'g' }]) {
-    const asked: string[] = [];
-    const result = await answerWithSecondLook('Synthetic question', [FIRST], 'en', {
-      providers: buildProviders(keys),
-      closest: () => Promise.resolve([CLOSE]),
-      fetchImpl: (_url, init) => {
-        asked.push(JSON.parse(String(init!.body)).model);
-        return Promise.resolve(asked.length === 1 ? abstainedReply() : new Response('', { status: 500 }));
-      },
-    });
-    assertEquals(result.answer.outcome, 'abstained');
-    assertEquals(asked.slice(1).includes(GROQ_MODELS[1]), false);
-    assertEquals(asked.length > 1, true);
-  }
-});
-
-Deno.test('second look — an answer at the first look never searches again', async () => {
-  const { result, requests, looked } = secondLook(() => citing('chunk-1'));
-  assertEquals((await result).sources, ['pool.md']);
-  assertEquals([looked.count, requests.length], [0, 1]);
-});
-
-for (const lang of ['en', 'es'] as const) {
-  Deno.test(`second look — an abstention is retried with the closest chunks added (${lang})`, async () => {
-    const { result, requests, attempts } = secondLook(
-      call => call === 1 ? abstainedReply() : citing('chunk-2'), undefined, lang);
-    assertEquals(await result, { outcome: 'answered', answer: 'Yes.', sources: ['close.md'], citedCount: 1 });
-    assertEquals(requests.length, 2);
-    assertEquals(sentPrompt(requests[0]).includes(SECOND_LOOK_PHRASE[lang]), false);
-    const prompt = sentPrompt(requests[1]);
-    assertStringIncludes(prompt, SECOND_LOOK_PHRASE[lang]);
-    assertStringIncludes(prompt, CLOSE.content);
-    assertEquals(prompt.split(FIRST.content).length - 1, 1, 'a chunk already present is not repeated');
-    assertEquals(attempts.map(attempt => attempt.outcome), ['abstained', 'answered']);
-  });
-}
-
-Deno.test('second look — abstaining twice returns the abstention after exactly two looks', async () => {
-  const { result, requests, looked } = secondLook(abstainedReply);
-  assertEquals(await result, { outcome: 'abstained', answer: FALLBACK.en, sources: [], citedCount: 0 });
-  assertEquals([looked.count, requests.length], [1, 2]);
-});
-
-for (const [name, fail] of [
-  ['a rate limit', () => status(429)],
-  ['a network failure', () => Promise.reject(new TypeError('network down'))],
-  ['an invalid reply', () => respond('not json')],
-] as const) {
-  Deno.test(`second look — ${name} keeps the first abstention`, async () => {
-    const { result, requests } = secondLook(call => call === 1 ? abstainedReply() : fail());
-    assertEquals((await result).outcome, 'abstained');
-    assertEquals(requests.length, 2);
-  });
-}
-
-Deno.test('second look — a failed search still looks again at the original chunks', async () => {
-  const { result, requests } = secondLook(
-    call => call === 1 ? abstainedReply() : citing('chunk-1'),
-    () => Promise.reject(new Error('rpc down')));
-  assertEquals((await result).sources, ['pool.md']);
-  assertStringIncludes(sentPrompt(requests[1]), SECOND_LOOK_PHRASE.en);
-  assertEquals(sentPrompt(requests[1]).includes(CLOSE.content), false);
-});
-
-Deno.test('second look — errors of the first look propagate', async () => {
-  const { result, looked } = secondLook(() => status(429));
-  await assertRejects(() => result, GroqRateLimitError);
-  assertEquals(looked.count, 0);
-});
-
-Deno.test('second look — both looks share one chain deadline', async () => {
-  const late = secondLook((_call, state) => { state.time = 14_500; return abstainedReply(); });
-  assertEquals((await late.result).outcome, 'abstained');
-  assertEquals([late.looked.count, late.requests.length], [0, 1], 'no time left, no second look');
-
-  // 12 s for the first look and 0.5 s searching leave 2.5 s of the 15.
-  const tight = secondLook(
-    (call, state) => { if (call === 1) state.time = 12_000; return abstainedReply(); },
-    state => { state.time += 500; return Promise.resolve([CLOSE]); });
-  await tight.result;
-  assertEquals(tight.state.timeouts, [6_000, 2_500]);
-});
 
 Deno.test('retrieveClosestChunks — calls match_documents and throws on error', async () => {
   const calls: Array<{ fn: string; params: Record<string, unknown> }> = [];
-  const opts = { embedding: [0.1], lang: 'es' as const, matchCount: SECOND_LOOK_COUNT };
+  const opts = { embedding: [0.1], lang: 'es' as const, matchCount: 14 };
   const rows = await retrieveClosestChunks((fn, params) => {
     calls.push({ fn, params });
     return Promise.resolve({ data: [CLOSE], error: null });
@@ -1965,23 +1857,33 @@ const CRITERION = chunk(0.9, { content: 'His criterion: measure first. In 2026, 
 const WORK = chunk(0.9, { content: 'At Acme he built a queue.', source: 'cv.md' });
 const NEAR = chunk(0.8, { content: 'He also ran a load test.', source: 'near.md' });
 
-type Kind = 'answer' | 'judgement' | 'check' | 'join';
+type Kind = 'grade' | 'answer' | 'judgement' | 'check';
 type Sent = { kind: Kind; system: string; user: string; body: Record<string, any> };
 type Reply = (sent: Sent, time: { time: number }) => unknown;
 
-const SCHEMAS: Record<string, Kind> = { portfolio_chat_answer: 'answer', answer_parts: 'judgement',
-  claim_check: 'check', joined_answer: 'join' };
+const SCHEMAS: Record<string, Kind> = { source_grades: 'grade', portfolio_chat_answer: 'answer',
+  answer_parts: 'judgement', claim_check: 'check' };
 const written = (answer: string, extra: Record<string, unknown> = {}) =>
   ({ status: 'answered', needsContact: false, answer, sourceIds: ['chunk-1'], ...extra });
 const nothing = { status: 'abstained', needsContact: false, answer: '', sourceIds: [] };
 const part = (type: 'position' | 'fact' | 'gap', text: string, ...sourceIds: string[]) => ({ type, text, sourceIds });
 const parts = (list: ReturnType<typeof part>[], extra: Record<string, unknown> = {}) =>
-  ({ kind: 'judgement', answered: true, needsContact: false, ...extra,
+  ({ kind: 'judgement', needsContact: false, ...extra,
     ...(list[0] && list[0].type !== 'gap' ? { opening: list[0], parts: list.slice(1) } : { opening: part('fact', ''), parts: list }) });
 const quote = (source: number, text: string, owner = 'Luis') => ({ source, quote: text, owner });
 /** Every numbered source in a check's input, quoted whole: the test sources are one line each. */
 const quotesIn = (input: string) => [...input.matchAll(/^\[(\d+)\](?: \(this chat\))?\n(.*)$/gm)]
   .map(([, source, text]) => quote(Number(source), text));
+/** A grade of every source, each with a real quote; `approve` says which ones answer. */
+const graded = (approve: (source: number) => boolean = () => true, asksJudgement = false): Reply => ({ system }) => ({
+  asks: 'Synthetic', asksJudgement, aboutThisChat: false,
+  sources: quotesIn(system).map(({ source, quote }) => ({ source, quote, tells: '', ofThisChat: false, answers: approve(source) })),
+});
+/** A grade written by hand: one [source, quote, answers] per entry. */
+const gradedAs = (...entries: Array<[number, string, boolean]>): Reply => () => ({
+  asks: 'Synthetic', asksJudgement: false, aboutThisChat: false,
+  sources: entries.map(([source, quote, answers]) => ({ source, quote, tells: '', ofThisChat: false, answers })),
+});
 /** A verdict on one statement: unchanged ones come back with no text. */
 const verdict = (quotes: ReturnType<typeof quote>[], extra: Record<string, unknown> = {}) =>
   ({ quotes, about: 'Luis', kind: 'claim', helps: true, added: '', text: '', comparedWith: '', ...extra });
@@ -1992,11 +1894,16 @@ const checkedAs = (...verdicts: ReturnType<typeof verdict>[]): Reply => () => re
 const statementsIn = (input: string) => [...input.matchAll(/^STATEMENT \d+: (.*)$/gm)].map(([, text]) => text);
 const unchanged: Reply = ({ system, user }) => results(...statementsIn(user).map(text =>
   verdict(quotesIn(system), /lueduar15|\+58/.test(text) ? { kind: 'contact' } : {})));
+/** The first request of a kind. */
+const of = (sent: Sent[], kind: Kind) => sent.find(request => request.kind === kind)!;
 
 const supported = verdict([quote(1, 'At Acme he built a queue.')]);
 const unsupported = verdict([], { added: 'the best' });
 
-/** `replies` answers by the kind of request; a check nobody scripted finds nothing to correct. */
+/**
+ * `replies` answers by the kind of request; a check nobody scripted finds nothing to correct, and a
+ * grade nobody scripted approves every source, asking for judgement when a judgement is scripted.
+ */
 async function question(
   chunks: ChunkResult[],
   replies: Partial<Record<Kind, Reply>>,
@@ -2005,64 +1912,135 @@ async function question(
   const { state, clock } = fakeClock();
   const sent: Sent[] = [];
   const attempts: LlmAttempt[] = [];
-  const looked = { count: 0 };
   const result = await answerQuestion(opts.message ?? 'Synthetic question about 2026?', chunks, opts.lang ?? 'en', {
     providers: buildProviders(opts.keys ?? { openrouter: 'o' }),
     clock,
     observeAttempt: attempt => { attempts.push(attempt); },
-    closest: () => { looked.count++; return Promise.resolve([WORK, NEAR]); },
     fetchImpl: (_url, init) => {
       const body = JSON.parse(String(init!.body));
       const request = { kind: SCHEMAS[body.response_format?.json_schema.name] ?? 'answer',
         system: body.messages[0].content, user: body.messages[1].content, body };
       // A model without a strict schema gets no response_format; only the answer path uses it.
       sent.push(request);
-      const reply = (replies[request.kind] ?? unchanged)(request, state);
+      const fallback = request.kind === 'grade' ? graded(undefined, Boolean(replies.judgement)) : unchanged;
+      const reply = (replies[request.kind] ?? fallback)(request, state);
       return Promise.resolve(reply instanceof Response ? reply : respond(JSON.stringify(reply)));
     },
   });
-  return { result, sent, kinds: sent.map(s => s.kind), attempts, looked, state };
+  return { result, sent, kinds: sent.map(s => s.kind), attempts, state };
 }
 
-Deno.test('routing — only a criterion ranked first goes to the judgement generator', async () => {
-  const judged = await question([CRITERION, WORK],
-    { judgement: () => parts([part('position', 'He measures first', 'chunk-1')]) });
-  assertEquals(judged.kinds, ['judgement', 'check']);
-  assertEquals(judged.result, { outcome: 'answered', answer: 'He measures first.', sources: [CRITERIA_SOURCE],
-    citedCount: 1, verified: true });
-  const live = await question([WORK, CRITERION], { answer: () => written('He built a queue.') });
-  assertEquals(live.kinds, ['answer', 'check']);
-  assertEquals(live.result, { outcome: 'answered', answer: 'He built a queue.', sources: ['cv.md'], citedCount: 1,
-    verified: true });
-  assertEquals(live.attempts.map(a => a.step), ['answer', 'check']);
-  assertEquals(judged.attempts.map(a => a.step), ['judgement', 'check']);
+const abstained = { outcome: 'abstained' as const, answer: FALLBACK.en, sources: [], citedCount: 0, verified: true };
+
+Deno.test('grader — one low-effort call reads the question and every source, in a strict shape', async () => {
+  const long = chunk(0.8, { content: `The long source ${'x'.repeat(MAX_CHUNK_CHARS)}`, source: 'long.md' });
+  const { sent, attempts } = await question([WORK, long], { answer: () => written('He built a queue.') });
+  const grade = sent[0];
+  assertEquals([grade.kind, grade.user], ['grade', 'QUESTION\nSynthetic question about 2026?']);
+  assertStringIncludes(grade.system,
+    `\n\nSOURCES\n[1]\n${WORK.content}\n\n---\n\n[2]\n${long.content.slice(0, MAX_CHUNK_CHARS)}`);
+  assertEquals(grade.system.includes('x'.repeat(MAX_CHUNK_CHARS)), false);
+  assertEquals(grade.body.reasoning, { effort: 'low' });
+  assertEquals(grade.body.temperature, LLM_TEMPERATURE);
+  assertEquals(LLM_TEMPERATURE, 0);
+  const { schema, strict, name } = grade.body.response_format.json_schema;
+  assertEquals([name, strict], ['source_grades', true]);
+  assertEquals(schema.required, ['asks', 'asksJudgement', 'aboutThisChat', 'sources']);
+  assertEquals(Object.keys(schema.properties), schema.required);
+  assertEquals(schema.properties.sources.items.required, ['source', 'quote', 'tells', 'ofThisChat', 'answers']);
+  assertEquals(attempts.map(a => a.step), ['grade', 'answer', 'check']);
 });
 
-Deno.test('routing — a question that asks for his judgement leaves the live generator, if a criterion was found', async () => {
-  const { result, kinds, sent, looked } = await question([WORK, CRITERION], {
-    answer: () => ({ ...nothing, asksJudgement: true }),
-    judgement: () => parts([part('position', 'He measures first.', 'chunk-2')]),
+Deno.test('grader — the writer and the check read only the approved sources, in their order', async () => {
+  const other = chunk(0.8, { content: 'He also likes to cook.', source: 'other.md' });
+  const { sent, result } = await question([other, WORK, NEAR], {
+    grade: graded(source => source !== 1), answer: () => written('He built a queue.'),
   });
-  assertEquals([kinds, looked.count], [['answer', 'judgement', 'check'], 0]);
-  assertEquals([result.outcome, result.answer], ['answered', 'He measures first.']);
-  const { required } = sent[0].body.response_format.json_schema.schema;
-  assertEquals(required[0], 'asksJudgement');
-  assertStringIncludes(sent[0].system, 'asksJudgement');
-
-  // Without a criterion there is nothing to answer it with, and the request stays as it was.
-  const plain = await question([WORK], { answer: () => written('He built a queue.') });
-  assertEquals(plain.sent[0].system.includes('asksJudgement'), false);
-  assertEquals('asksJudgement' in plain.sent[0].body.response_format.json_schema.schema.properties, false);
+  for (const kind of ['answer', 'check'] as const) {
+    const { system } = of(sent, kind);
+    assertEquals([system.includes(other.content), system.indexOf(WORK.content) < system.indexOf(NEAR.content),
+      system.includes(NEAR.content)], [false, true, true], kind);
+  }
+  assertEquals(result.sources, ['cv.md']);
 });
 
-Deno.test('routing — a fact question with a criterion among its chunks keeps the live answer', async () => {
-  const { result, kinds } = await question([WORK, CRITERION],
-    { answer: () => written('He built a queue.', { asksJudgement: false }) });
-  assertEquals([kinds, result.answer], [['answer', 'check'], 'He built a queue.']);
+for (const [name, grade] of [
+  ['no source answers', graded(() => false)],
+  ['the quote is not in the source', gradedAs([1, 'At Acme he ran a team of five.', true])],
+  ['the quote is of another source', gradedAs([2, 'At Acme he built a queue.', true])],
+  ['the source does not exist', gradedAs([7, 'At Acme he built a queue.', true])],
+  ['a piece of the elided quote is not there', gradedAs([1, 'At Acme he ... ran a team', true])],
+  ['no piece of the quote has three words', gradedAs([1, 'At Acme … a queue', true])],
+] as const) {
+  Deno.test(`grader — when ${name}, the fixed "no" is sent and nothing is written`, async () => {
+    const { result, kinds } = await question([WORK, NEAR], { grade });
+    assertEquals([result, kinds], [abstained, ['grade']]);
+  });
+}
+
+for (const copied of ['At Acme he … built a queue.', 'At Acme he ... built a queue ...', 'he built a...']) {
+  Deno.test(`grader — an elided quote counts by its pieces (${copied})`, async () => {
+    const { kinds } = await question([WORK], {
+      grade: gradedAs([1, copied, true]), answer: () => written('He built a queue.'),
+    });
+    assertEquals(kinds, ['grade', 'answer', 'check']);
+  });
+}
+
+for (const [name, fail] of [
+  ['an error', () => status(500)],
+  ['an unreadable reply', () => respond('not json')],
+  ['a wrong shape', () => ({ asks: 'x', asksJudgement: false, aboutThisChat: false, sources: [{ source: 1, quote: 'At Acme he built' }] })],
+] as const) {
+  Deno.test(`grader — after ${name} twice, nothing is written and the visitor is told to come back`, async () => {
+    const { result, kinds } = await question([WORK], { grade: fail });
+    assertEquals([result, kinds], [UNCHECKED, ['grade', 'grade']]);
+  });
+
+  Deno.test(`grader — ${name} is asked once more`, async () => {
+    let calls = 0;
+    const { kinds } = await question([WORK], {
+      grade: (sent, time) => ++calls === 1 ? fail() : graded()(sent, time), answer: () => written('He built a queue.'),
+    });
+    assertEquals(kinds, ['grade', 'grade', 'answer', 'check']);
+  });
+}
+
+Deno.test('grader — a rate limit everywhere still reaches the caller', async () => {
+  await assertRejects(() => question([WORK], { grade: () => status(429) }), GroqRateLimitError);
+});
+
+Deno.test('routing — a question about his judgement, with an approved criterion, gets the judgement writer', async () => {
+  const { result, kinds, attempts } = await question([WORK, CRITERION],
+    { judgement: () => parts([part('position', 'He measures first.', 'chunk-2')]) });
+  assertEquals(kinds, ['grade', 'judgement', 'check']);
+  assertEquals(result, { outcome: 'answered', answer: 'He measures first.', sources: [CRITERIA_SOURCE],
+    citedCount: 1, verified: true });
+  assertEquals(attempts.map(a => a.step), ['grade', 'judgement', 'check']);
+});
+
+for (const [name, grade] of [
+  ['the criterion was not approved', graded(source => source !== 1, true)],
+  ['the question is about a fact', graded(undefined, false)],
+] as const) {
+  Deno.test(`routing — the facts writer answers when ${name}`, async () => {
+    const { kinds, sent } = await question([CRITERION, WORK], { grade, answer: () => written('He built a queue.') });
+    assertEquals(kinds, ['grade', 'answer', 'check']);
+    assertEquals(of(sent, 'answer').body.response_format.json_schema.schema.required,
+      ['status', 'needsContact', 'answer', 'sourceIds']);
+  });
+}
+
+Deno.test('a writer that abstains sends the fixed "no", with no second reading', async () => {
+  for (const lang of ['en', 'es'] as const) {
+    const { result, kinds } = await question([WORK], { answer: () => nothing }, { lang });
+    assertEquals([result, kinds], [{ ...abstained, answer: FALLBACK[lang] }, ['grade', 'answer']]);
+    for (const contact of ['lueduar15@gmail.com', '+58 424 709 2980']) assertStringIncludes(FALLBACK[lang], contact);
+  }
 });
 
 Deno.test('claim check — sentences with nothing supported or repeated are left out', async () => {
-  const { result } = await question([WORK, chunk(0.8, { content: 'CHAT', source: CHAT_SOURCE })], {
+  const { result } = await question([WORK, chunk(0.8, { content: 'About this portfolio chat.', source: CHAT_SOURCE })], {
     answer: () => written('He built a queue. He is the best. He built it.'),
     check: checkedAs(supported, unsupported, verdict(supported.quotes, { helps: false })),
   });
@@ -2070,15 +2048,15 @@ Deno.test('claim check — sentences with nothing supported or repeated are left
 });
 
 Deno.test('claim check — the source about this chat is marked as such', async () => {
-  const { sent } = await question([WORK, chunk(0.8, { content: 'CHAT', source: CHAT_SOURCE })],
+  const { sent } = await question([WORK, chunk(0.8, { content: 'About this portfolio chat.', source: CHAT_SOURCE })],
     { answer: () => written('He built a queue.') });
-  assertStringIncludes(sent[1].system, '[2] (this chat)\nCHAT');
+  assertStringIncludes(of(sent, 'check').system, '[2] (this chat)\nAbout this portfolio chat.');
 });
 
 Deno.test('judgement — the answer opens with a position or a fact, never with what is missing', async () => {
   const { sent, result } = await question([CRITERION],
     { judgement: () => parts([part('fact', 'He measures first.', 'chunk-1'), part('gap', 'The cost is not documented.')]) });
-  const { properties, required } = sent[0].body.response_format.json_schema.schema;
+  const { properties, required } = of(sent, 'judgement').body.response_format.json_schema.schema;
   // The source comes first and there is no type that could make it a gap.
   assertEquals(Object.keys(properties.opening.properties), ['sourceIds', 'text']);
   assertEquals(required.includes('opening'), true);
@@ -2097,11 +2075,13 @@ Deno.test('claim check — a part that only repeats an earlier one is left out',
 Deno.test('routing — the judgement prompt carries the facts with their ids and the language', async () => {
   const { sent } = await question([CRITERION, WORK],
     { judgement: () => parts([part('position', 'Mide primero.', 'chunk-1')]) }, { lang: 'es' });
-  assertStringIncludes(sent[0].system, 'Answer in neutral Spanish');
-  assertStringIncludes(sent[0].system, `INFORMACIÓN SOBRE LUIS:\n[1] (chunk-1 | ${CRITERIA_SOURCE})`);
-  const schema = sent[0].body.response_format.json_schema.schema;
+  const { system, body } = of(sent, 'judgement');
+  assertStringIncludes(system, 'Answer in neutral Spanish');
+  assertStringIncludes(system, `INFORMACIÓN SOBRE LUIS:\n[1] (chunk-1 | ${CRITERIA_SOURCE})`);
+  const schema = body.response_format.json_schema.schema;
   assertEquals(schema.properties.parts.items.properties.sourceIds.items.enum, ['chunk-1', 'chunk-2']);
-  assertEquals(schema.properties.plainQuestion, undefined);
+  assertEquals(schema.required, ['needsContact', 'kind', 'opening', 'parts']);
+  assertEquals(schema.properties.kind.enum, ['judgement', 'fact']);
 });
 
 Deno.test('claim check — a detail added to a live answer is corrected, against every chunk and the question', async () => {
@@ -2110,8 +2090,8 @@ Deno.test('claim check — a detail added to a live answer is corrected, against
     check: checkedAs(verdict(supported.quotes, { added: 'fast', text: '**He built a queue.** (chunk-1)' })),
   });
   assertEquals([result.answer, result.verified], ['He built a queue.', true]);
-  assertStringIncludes(sent[1].system, `SOURCES\n[1]\n${WORK.content}\n\n---\n\n[2]\n${NEAR.content}`);
-  assertEquals(sent[1].user, 'QUESTION\nSynthetic question about 2026?\n\nSTATEMENT 0: He built a fast queue.');
+  assertStringIncludes(of(sent, 'check').system, `SOURCES\n[1]\n${WORK.content}\n\n---\n\n[2]\n${NEAR.content}`);
+  assertEquals(of(sent, 'check').user, 'QUESTION\nSynthetic question about 2026?\n\nSTATEMENT 0: He built a fast queue.');
 });
 
 const UNCHECKED = { outcome: 'abstained' as const, answer: BUSY_MESSAGE.en, sources: [], citedCount: 0, verified: false };
@@ -2130,12 +2110,12 @@ for (const [name, check] of [
 
 Deno.test('claim check — contact details are added after it, never sent to it', async () => {
   const { result, sent } = await question([WORK], { answer: () => written('Yes, he is available.', { needsContact: true }) });
-  assertEquals(sent[1].user.includes('lueduar15'), false);
+  assertEquals(of(sent, 'check').user.includes('lueduar15'), false);
   assertEquals(result.answer,
     'Yes, he is available. You can write to him at lueduar15@gmail.com or on WhatsApp at +58 424 709 2980.');
   const judged = await question([CRITERION],
     { judgement: () => parts([part('fact', 'He is available.', 'chunk-1')], { needsContact: true }) });
-  assertEquals(judged.sent[1].user.includes('lueduar15'), false);
+  assertEquals(of(judged.sent, 'check').user.includes('lueduar15'), false);
   assertStringIncludes(judged.result.answer, 'lueduar15@gmail.com');
 });
 
@@ -2153,7 +2133,7 @@ Deno.test('judgement — the cited chunks are listed once, and unsupported parts
     check: checkedAs(verdict([quote(1, CRITERION.content)]), verdict([quote(2, WORK.content)], { added: 'built' }),
       verdict([quote(2, WORK.content)]), verdict([quote(1, CRITERION.content)])),
   });
-  const [, check] = sent;
+  const check = of(sent, 'check');
   assertEquals(statementsIn(check.user).length, 4);
   assertStringIncludes(check.system, `SOURCES\n[1]\n${CRITERION.content}\n\n---\n\n[2]\n${WORK.content}`);
   assertEquals([check.system.split(WORK.content).length - 1, check.system.includes(NEAR.content)], [1, false]);
@@ -2162,27 +2142,9 @@ Deno.test('judgement — the cited chunks are listed once, and unsupported parts
     sources: [CRITERIA_SOURCE], citedCount: 1, verified: true });
 });
 
-Deno.test('judgement — a gap alone is never an answer: it retries with the closest chunks', async () => {
-  let calls = 0;
-  const { result, sent, looked } = await question([CRITERION], { judgement: () => ++calls === 1
-    ? parts([part('gap', 'I do not have that.')])
-    : parts([part('fact', 'He ran a load test.', 'chunk-3'), part('gap', 'I do not have the result.')]) });
-  assertEquals(looked.count, 1);
-  assertStringIncludes(sent[1].system, NEAR.content);
-  assertStringIncludes(sent[1].system, 'Then answer plainQuestion.');
-  assertEquals(sent[1].body.response_format.json_schema.schema.required[0], 'plainQuestion');
-  assertEquals([result.answer, result.sources], ['He ran a load test. I do not have the result.', ['near.md']]);
-
-  const empty = await question([CRITERION], { judgement: () => parts([part('gap', 'I do not have that.')]) });
-  assertEquals(empty.result, { outcome: 'abstained', answer: FALLBACK.en, sources: [], citedCount: 0, verified: true });
-});
-
-Deno.test('judgement — answered=false retries once, and a failed retry keeps the closest fact', async () => {
-  let calls = 0;
-  const { result, kinds } = await question([CRITERION], { judgement: () => ++calls === 1
-    ? parts([part('fact', 'He measures first.', 'chunk-1')], { answered: false }) : status(500) });
-  assertEquals(kinds, ['judgement', 'judgement', 'check']);
-  assertEquals(result.answer, 'He measures first.');
+Deno.test('judgement — a gap alone is never an answer, and there is a single round', async () => {
+  const { result, kinds } = await question([CRITERION], { judgement: () => parts([part('gap', 'I do not have that.')]) });
+  assertEquals([result, kinds], [abstained, ['grade', 'judgement']]);
 });
 
 for (const [name, owner, about, answer] of [
@@ -2210,20 +2172,14 @@ Deno.test('claim check — an unreadable reply is asked once more', async () => 
   assertEquals(sent.filter(({ kind }) => kind === 'check').map(({ body }) => body.reasoning.effort), ['medium', 'medium']);
 });
 
-for (const [name, joined, expected] of [
-  ['joined again as one text', 'He built a queue and tested it.', 'He built a queue and tested it.'],
-  ['kept as they were if the join adds a figure', 'He built 3 queues and tested them.', 'He built a queue. He also tested it.'],
-] as const) {
-  Deno.test(`claim check — statements that lost one are ${name}`, async () => {
-    const { result, sent } = await question([WORK], {
-      answer: () => written('He made it up. He built a queue. He also tested it.'),
-      check: () => results(verdict([]), verdict([quote(1, WORK.content)]), verdict([quote(1, WORK.content)])),
-      join: () => ({ answer: joined }),
-    });
-    assertEquals([result.answer, result.verified], [expected, true]);
-    assertEquals(sent.at(-1)!.user.includes('He made it up.'), false);
+Deno.test('claim check — statements that lost one are joined in code, with no other call', async () => {
+  const { result, kinds } = await question([WORK], {
+    answer: () => written('He made it up. He built a queue. He also tested it.'),
+    check: () => results(verdict([]), verdict([quote(1, WORK.content)]), verdict([quote(1, WORK.content)])),
   });
-}
+  assertEquals([result.answer, result.verified], ['He built a queue. He also tested it.', true]);
+  assertEquals(kinds, ['grade', 'answer', 'check']);
+});
 
 Deno.test('claim check — a quote may skip words of its passage, not bring its own', async () => {
   const LONG = chunk(0.9, { source: 'cv.md',
@@ -2239,7 +2195,6 @@ Deno.test('claim check — an answer that lost its first sentence does not open 
   const { result } = await question([WORK], {
     answer: () => written('He made it up. Also, he built a queue.'),
     check: () => results(verdict([]), verdict([quote(1, WORK.content)])),
-    join: () => ({ answer: 'Also, he built a queue.' }),
   });
   assertEquals(result.answer, 'He built a queue.');
 });
@@ -2265,6 +2220,28 @@ for (const [name, second, expected] of [
     assertEquals([result.answer, calls], [expected, 2]);
   });
 }
+
+Deno.test('grader — a question about this chat is answered only by sources about it', async () => {
+  const ABOUT = chunk(0.8, { content: 'This portfolio chat re-ranks what it finds.', source: CHAT_SOURCE });
+  const ask = async (aboutThisChat: boolean, ofThisChat: boolean, chunks: ChunkResult[]) => (await question(chunks, {
+    answer: () => written('He built a queue.'),
+    grade: ({ system }) => ({ asks: 'x', asksJudgement: false, aboutThisChat, sources: quotesIn(system)
+      .map(({ source, quote }) => ({ source, quote, tells: '', ofThisChat, answers: true })) }),
+  })).sent.find(({ kind }) => kind === 'answer')?.system;
+  assertEquals(await ask(true, false, [WORK]), undefined);
+  assertEquals((await ask(true, false, [WORK, ABOUT]))?.includes(WORK.content), false);
+  for (const [about, of] of [[true, true], [false, false]] as const) {
+    assertStringIncludes((await ask(about, of, [WORK]))!, WORK.content);
+  }
+});
+
+Deno.test('claim check — a name that only the question brings is not told back as a fact', async () => {
+  const { result } = await question([WORK], {
+    answer: () => written('He built a queue. It is faster than Synthetica.'),
+    check: () => results(verdict([quote(1, WORK.content)]), verdict([quote(1, WORK.content)])),
+  }, { message: 'Is his queue better than Synthetica?' });
+  assertEquals(result.answer, 'He built a queue.');
+});
 
 Deno.test('claim check — what is said of this chat needs a quote about this chat', async () => {
   const say = async (owner: string) => (await question([WORK], {
@@ -2296,71 +2273,32 @@ Deno.test('claim check — a long answer is checked in groups that each see the 
   assertEquals([result.answer, result.verified], [draft.filter((_, i) => i !== 3).join(' '), true]);
 });
 
-Deno.test('judgement — a question called unrelated once is read again before turning the visitor away', async () => {
-  let round = 0;
-  const { result } = await question([CRITERION], { judgement: () => ++round === 1
-    ? parts([], { kind: 'unrelated', answered: false }) : parts([part('position', 'He measures first.', 'chunk-1')]) });
-  assertEquals([round, result.outcome, result.answer], [2, 'answered', 'He measures first.']);
-});
-
-Deno.test('judgement — an unrelated question gets the off-topic message, unchecked', async () => {
-  const { result, kinds } = await question([CRITERION], { judgement: () => parts([], { kind: 'unrelated', answered: false }) });
-  assertEquals(result, { outcome: 'abstained', answer: OFF_TOPIC_MESSAGE.en, sources: [], citedCount: 0, verified: true });
-  assertEquals(kinds, ['judgement', 'judgement']);
-});
-
-Deno.test('abstention — becomes the closest fact and the gap, from all the chunks seen', async () => {
-  const { result, sent, kinds, looked } = await question([WORK], {
-    answer: () => nothing,
-    judgement: () => parts([part('fact', 'He ran a load test', 'chunk-2'), part('gap', 'I do not have the date.')],
-      { answered: false }),
-  });
-  assertEquals(kinds, ['answer', 'answer', 'judgement', 'check']);
-  assertEquals(looked.count, 1);
-  assertStringIncludes(sent[2].system, NEAR.content);
-  assertStringIncludes(sent[2].system, 'Then answer plainQuestion.');
-  assertEquals([result.outcome, result.answer], ['answered', 'He ran a load test. I do not have the date.']);
-});
-
-for (const [name, judgement] of [
-  ['fails', () => status(500)],
-  ['leaves nothing real', () => parts([part('gap', 'I do not have that.')])],
-] as const) {
-  Deno.test(`abstention — stays one when the judgement generator ${name}`, async () => {
-    const { result, kinds } = await question([WORK], { answer: () => nothing, judgement });
-    assertEquals(kinds, ['answer', 'answer', 'judgement']);
-    assertEquals(result, { outcome: 'abstained', answer: FALLBACK.en, sources: [], citedCount: 0, verified: true });
-  });
-}
-
-Deno.test('abstention — the off-topic message is left as it is', async () => {
-  let calls = 0;
-  const { result, kinds } = await question([WORK], { answer: () => ++calls === 1
-    ? nothing : { ...nothing, status: 'unrelated', aboutLuis: false, plainQuestion: 'Who won?' } });
-  assertEquals([result.answer, kinds.length], [OFF_TOPIC_MESSAGE.en, 2]);
-});
-
-Deno.test('deadline — every call of one question shares it, and a spent one skips the check', async () => {
-  const at = (ms: number, value: unknown): Reply => (_sent, time) => { time.time += ms; return value; };
+Deno.test('deadline — every call of one question shares it, and a spent one stops there', async () => {
+  const at = (ms: number, reply: Reply): Reply => (sent, time) => { time.time += ms; return reply(sent, time); };
   const shared = await question([WORK], {
-    answer: at(5_000, nothing), judgement: at(2_500, parts([part('fact', 'He built a queue.', 'chunk-1')])),
+    grade: at(5_000, graded()), answer: at(5_500, () => written('He built a queue.')),
   });
-  // 6 s is the cap of one attempt: 15 - 5 - 5 leaves 5 for the judgement, then 2.5 for its check.
-  assertEquals(shared.state.timeouts, [6_000, 6_000, 5_000, 2_500]);
-  const spent = await question([WORK], { answer: at(14_500, written('He built a queue.')) });
-  assertEquals([spent.kinds, spent.result], [['answer'], UNCHECKED]);
+  // 6 s is the cap of one attempt: 15 - 5 - 5.5 leaves 4.5 for the check.
+  assertEquals(shared.state.timeouts, [6_000, 6_000, 4_500]);
+  const noWriter = await question([WORK], { grade: at(14_500, graded()) });
+  assertEquals([noWriter.kinds, noWriter.result], [['grade'], UNCHECKED]);
+  const noCheck = await question([WORK], { answer: at(14_500, () => written('He built a queue.')) });
+  assertEquals([noCheck.kinds, noCheck.result], [['grade', 'answer'], UNCHECKED]);
+  const noRetry = await question([WORK], { grade: at(14_500, () => status(500)) });
+  assertEquals([noRetry.kinds, noRetry.result], [['grade'], UNCHECKED]);
 });
 
 Deno.test('models — the small one never checks or judges, even when the large one fails', async () => {
   const asked: string[] = [];
   const limited: Reply = ({ kind, body }) => { asked.push(`${kind} ${body.model}`); return status(429); };
   const keys = { groq: 'g' };
+  await assertRejects(() => question([WORK], { grade: limited }, { keys }), GroqRateLimitError);
   await assertRejects(() => question([CRITERION], { judgement: limited }, { keys }), GroqRateLimitError);
   await question([CRITERION], { judgement: () => parts([part('fact', 'He measures first.', 'chunk-1')]),
     check: limited }, { keys });
   await question([WORK], { answer: () => written('He built a queue.'), check: limited }, { keys });
-  // Each check is asked twice: a failed one is retried once.
-  assertEquals(asked, ['judgement', 'check', 'check', 'check', 'check'].map(kind => `${kind} ${GROQ_MODELS[0]}`));
+  // The grade and each check are asked twice: a failed one is retried once.
+  assertEquals(asked, ['grade', 'grade', 'judgement', 'check', 'check', 'check', 'check'].map(kind => `${kind} ${GROQ_MODELS[0]}`));
 });
 
 Deno.test('models — the check asks for more reasoning in each provider\'s own fields', async () => {
@@ -2369,17 +2307,17 @@ Deno.test('models — the check asks for more reasoning in each provider\'s own 
     [{ openrouter: 'o' }, { max_tokens: 3000, reasoning: { effort: 'medium' } }],
   ] as const) {
     const { sent } = await question([WORK], { answer: () => written('He built a queue.') }, { keys });
-    const [answer, check] = sent.map(({ body }) => {
+    const [grade, answer, check] = sent.map(({ body }) => {
       const { model: _model, messages: _messages, temperature: _temperature, response_format: _format, ...fields } = body;
       return fields;
     });
+    assertEquals(grade, answer);
     assertEquals(check, { ...answer, ...expected });
     assertEquals(JSON.stringify(answer).includes('medium'), false);
   }
 });
 
 const KIURA = chunk(0.8, { content: '### Backend Developer | Kiura - Teletherapy Platform', source: 'kiura.md' });
-const abstained = { outcome: 'abstained' as const, answer: FALLBACK.en, sources: [], citedCount: 0, verified: true };
 
 Deno.test('claim check — a claim needs a quote that is really in the source it numbers', async () => {
   const { result, sent } = await question([WORK, NEAR], {
@@ -2392,14 +2330,14 @@ Deno.test('claim check — a claim needs a quote that is really in the source it
     ),
   });
   assertEquals([result.answer, result.verified, result.sources], ['He built a queue.', true, ['cv.md']]);
-  const { required } = sent[1].body.response_format.json_schema.schema.properties.results.items;
+  const { required } = of(sent, 'check').body.response_format.json_schema.schema.properties.results.items;
   assertEquals(required, ['statement', 'quotes', 'about', 'kind', 'helps', 'added', 'text', 'comparedWith']);
 });
 
 Deno.test('claim check — both paths send one prompt, which asks for short quotes and no copy of the text', async () => {
   const live = await question([WORK], { answer: () => written('He built a queue.') });
-  const judged = await question([WORK], { answer: () => nothing,
-    judgement: () => parts([part('fact', 'He built a queue.', 'chunk-1')]) });
+  const judged = await question([CRITERION],
+    { judgement: () => parts([part('fact', 'He built a queue.', 'chunk-1')]) });
   const [a, b] = [live.sent.at(-1)!, judged.sent.at(-1)!];
   assertEquals([a.system.split('\nSOURCES\n')[0], a.body.response_format], [b.system.split('\nSOURCES\n')[0], b.body.response_format]);
   assertStringIncludes(a.system, '3 to 12 words');
@@ -2427,7 +2365,7 @@ Deno.test('claim check — splitting the draft into sentences loses nothing of i
   const source = chunk(0.9, { content: draft.replace(/\s+/g, ' '), source: 'cv.md' });
   const { result, sent } = await question([source], { answer: () => written(draft),
     check: ({ system, user }) => results(...statementsIn(user).map(() => verdict(quotesIn(system)))) });
-  assertEquals(statementsIn(sent[1].user), ['La llamada quedó agendada a las 10 a.m. en Mérida.',
+  assertEquals(statementsIn(of(sent, 'check').user), ['La llamada quedó agendada a las 10 a.m. en Mérida.',
     'Cuesta 0,06 USD y está en github.com/x, o llama al +58 424 709 2980.', 'Eso es todo.']);
   assertEquals(result.answer, draft);
 });
@@ -2481,7 +2419,7 @@ Deno.test('claim check — a statement that does not help answer the question is
     check: checkedAs(verdict([quote(1, CRITERION.content)]), verdict([quote(2, WORK.content)], { helps: false })),
   });
   assertEquals([result.answer, result.sources], ['He measures first.', [CRITERIA_SOURCE]]);
-  assertStringIncludes(sent[1].user, 'QUESTION\nSynthetic question about 2026?');
+  assertStringIncludes(of(sent, 'check').user, 'QUESTION\nSynthetic question about 2026?');
 });
 
 Deno.test('claim check — with nothing supported the live answer becomes an abstention', async () => {
@@ -2516,14 +2454,5 @@ Deno.test('claim check — what is missing and contact details need no quote', a
 
 Deno.test('judgement — different wording is not a reason to leave the opening empty', async () => {
   const { sent } = await question([CRITERION], { judgement: () => parts([part('fact', 'He measures first.', 'chunk-1')]) });
-  assertStringIncludes(sent[0].system, 'however it is worded');
-});
-
-Deno.test('judgement — on a question already known to be about Luis, unrelated is a missing detail', async () => {
-  const { result, kinds } = await question([WORK], {
-    answer: () => nothing,
-    judgement: () => parts([], { kind: 'unrelated', answered: false }),
-  });
-  assertEquals(kinds, ['answer', 'answer', 'judgement']);
-  assertEquals(result, abstained);
+  assertStringIncludes(of(sent, 'judgement').system, 'however it is worded');
 });

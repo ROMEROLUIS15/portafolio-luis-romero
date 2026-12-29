@@ -15,6 +15,7 @@
     "metrics:smoke:local": "node scripts/profile-metrics-smoke.mjs",
     "metrics:cronix:ci": "node scripts/profile-metrics-cronix.mjs",
     "test:e2e": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/e2e.test.ts",
+    "test:evidence": "deno test --config supabase/functions/deno.json --allow-env --allow-net supabase/functions/chat/evidence-gate.e2e.test.ts",
     "eval:chat": "deno run --env-file=.env --config supabase/functions/deno.json --allow-env --allow-net --allow-read --allow-write --allow-run=git scripts/eval-chat.ts",
     "eval:retrieval": "deno run --env-file=.env --config supabase/functions/deno.json --allow-env=OPENROUTER_API_KEY --allow-net=dsrxcqjivhvhvpqumcvb.supabase.co,openrouter.ai --allow-read=index.html,evals --allow-write=evals --allow-run=git scripts/eval-retrieval.ts",
     "test:all": "npm run test && npm run test:edge && npm run test:db",

@@ -26,9 +26,6 @@ export const MAX_MESSAGE_LENGTH   = 1000;
 export const RATE_LIMIT_MAX       = 10;
 export const RATE_LIMIT_WINDOW_S  = 60;
 export const RAG_MATCH_COUNT      = 6;
-// Closest chunks by meaning added when the model abstains: the hybrid pool loses some that rank low.
-// Six judgement texts per language joined the corpus and pushed a needed source from place 7-8 out of 8.
-export const SECOND_LOOK_COUNT = 14;
 // Widget failure reports are limited apart from questions, so they cost the
 // visitor none of them and still cannot fill the log table.
 export const REPORT_RATE_LIMIT_MAX = 5;
@@ -42,9 +39,9 @@ export const GROQ_MAX_TOKENS = 1024;
 // gpt-oss only. Keeps the hidden chain-of-thought short so the token budget
 // above is spent on the answer rather than on reasoning.
 export const GROQ_REASONING_EFFORT = 'low';
-// Low, because answers restate retrieved facts. Not 0: that does not guarantee
-// identical answers, and it can make reasoning models repeat themselves.
-export const LLM_TEMPERATURE = 0.1;
+// 0, because answers restate retrieved facts. It does not guarantee identical text from a
+// hosted model: the fixed fallback and the answer cache are what give the same reply twice.
+export const LLM_TEMPERATURE = 0;
 
 // Tried in order. Each Groq model has its own rate-limit bucket, so if the
 // primary is throttled we fall back to a second model on the same account.
@@ -69,6 +66,10 @@ export const VOYAGE_RERANK_MODEL = 'rerank-3';
 export const RERANK_URL          = 'https://openrouter.ai/api/v1/rerank';
 export const RERANK_MODEL        = 'mongodb/rerank-3';
 export const RERANK_POOL         = 18;
+// Below this best score nothing is asked of a model. Measured 2026-12-28 on 80 answerable and 30
+// unanswerable questions: answerable ones started at 0.341, so a higher cut silences good
+// questions. The grader decides the rest.
+export const RERANK_MIN_SCORE    = 0.33;
 /** For the whole chain, and the most a provider may take while another waits behind it. */
 export const RERANK_TIMEOUT_MS         = 1800;
 export const RERANK_ATTEMPT_TIMEOUT_MS = 1000;
@@ -105,7 +106,9 @@ export const CHAT_SOURCE = 'profile-chat';
 export const CRITERIA_SOURCE = 'profile-criteria';
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v19';
+/** A cached "no" expires sooner: a text loaded later may answer it. */
+export const FALLBACK_TTL_DAYS = 1;
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v20';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -118,12 +121,6 @@ export const FALLBACK: Record<Lang, string> = {
     'No tengo ese dato sobre Luis y prefiero no inventarlo. ' +
     'Él puede responderte directamente en lueduar15@gmail.com o por WhatsApp al +58 424 709 2980. ' +
     'También puedo contarte sobre sus proyectos, su experiencia o cómo trabaja.',
-};
-
-// Clearly not about Luis. When in doubt, FALLBACK is the one to send.
-export const OFF_TOPIC_MESSAGE: Record<Lang, string> = {
-  en: 'I can only answer questions about Luis: his experience, his projects and how he works. What would you like to know about him?',
-  es: 'Solo puedo responder sobre Luis: su experiencia, sus proyectos y cómo trabaja. ¿Qué te gustaría saber de él?',
 };
 
 // Shown when the upstream LLM is momentarily rate-limited — a soft, retryable
@@ -264,6 +261,8 @@ export interface RerankAttempt {
 export interface RerankResult<T> {
   chunks:       T[];
   outcome:      RerankOutcome;
+  /** The relevance of the best chunk; absent when nothing was re-ranked. */
+  topScore?:    number;
   httpStatus?:  number;
   costUsd?:     number;
   totalTokens?: number;
@@ -280,13 +279,14 @@ export function rerankWarnings(attempts: RerankAttempt[]): RerankAttempt[] {
     a.outcome !== 'reranked' && !(resolved && a.provider === 'voyage' && a.httpStatus === 429));
 }
 
-type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & { order?: number[] };
+type Ranking = { order: number[]; topScore: number };
+type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & Partial<Ranking>;
 
 const nonNegative = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-/** Indexes best first, or null unless every entry is valid and there are enough. */
-function rerankOrder(results: unknown, size: number, needed: number): number[] | null {
+/** Indexes best first and the best score, or null unless every entry is valid and there are enough. */
+function rerankOrder(results: unknown, size: number, needed: number): Ranking | null {
   if (!Array.isArray(results) || results.length < needed) return null;
   const scored = new Map<number, number>();
   for (const entry of results) {
@@ -295,7 +295,8 @@ function rerankOrder(results: unknown, size: number, needed: number): number[] |
       || scored.has(index) || typeof score !== 'number' || !Number.isFinite(score)) return null;
     scored.set(index, score);
   }
-  return [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([index]) => index);
+  const best = [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  return { order: best.map(([index]) => index), topScore: best[0]?.[1] ?? 0 };
 }
 
 async function rerankOnce(
@@ -327,13 +328,13 @@ async function rerankOnce(
     ).json() as { data?: unknown; results?: unknown; usage?: Record<string, unknown> | null } | null;
     // Voyage calls the array `data` and reports no cost.
     const voyage = reranker.name === 'voyage';
-    const order = rerankOrder(voyage ? data?.data : data?.results, documents.length, needed);
+    const ranking = rerankOrder(voyage ? data?.data : data?.results, documents.length, needed);
     const usage = {
       httpStatus,
       costUsd: voyage ? 0 : nonNegative(data?.usage?.cost),
       totalTokens: nonNegative(data?.usage?.total_tokens),
     };
-    return order ? { outcome: 'reranked', order, ...usage } : { outcome: 'invalid_response', ...usage };
+    return ranking ? { outcome: 'reranked', ...ranking, ...usage } : { outcome: 'invalid_response', ...usage };
   } catch (err) {
     const outcome = controller.signal.aborted ? 'timeout'
       : err instanceof SyntaxError ? 'invalid_response' : 'network';
@@ -377,12 +378,13 @@ export async function rerankChunks<T extends { content: string; similarity: numb
   const deadline = now() + timeoutMs;
   const attempts: RerankAttempt[] = [];
   let order: number[] | undefined;
+  let topScore: number | undefined;
 
   for (const [i, reranker] of rerankers.entries()) {
     const start = now();
     const remaining = deadline - start;
     if (remaining <= 0) break;
-    const { order: ranked, ...reply } = await rerankOnce(
+    const { order: ranked, topScore: best, ...reply } = await rerankOnce(
       reranker, message, documents, needed, fetchImpl,
       i === rerankers.length - 1 ? remaining : Math.min(attemptTimeoutMs, remaining));
     attempts.push({
@@ -390,6 +392,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
       latencyMs: Math.max(0, Math.round(now() - start)),
     });
     order = ranked;
+    topScore = best;
     if (order) break;
   }
 
@@ -399,6 +402,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
     chunks: order ? order.slice(0, limit).map(i => chunks[i]) : unrankedChunks(chunks, limit),
     // With no attempt there was no time or no provider for one.
     outcome: last?.outcome ?? 'timeout',
+    topScore,
     httpStatus: last?.httpStatus,
     costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : undefined,
     totalTokens: last?.totalTokens,
@@ -1089,7 +1093,7 @@ export interface LlmAttempt {
   retryAfterClass?: RetryAfterClass;
   retryAfterRange?: RetryAfterRange;
   /** Which part of answering the question made the call. */
-  step?: 'answer' | 'judgement' | 'check';
+  step?: 'grade' | 'answer' | 'judgement' | 'check';
 }
 
 interface ClassifiedCompletion {
@@ -1458,18 +1462,6 @@ export async function retrieveClosestChunks(
   return (data ?? []) as ChunkResult[];
 }
 
-/** Adds the closest chunks by meaning that are not there yet. A failed search leaves the chunks as they are. */
-export async function addClosestChunks(
-  chunks: ChunkResult[], closest: () => Promise<ChunkResult[]>,
-): Promise<ChunkResult[]> {
-  try {
-    const known = new Set(chunks.map(chunk => chunk.content));
-    return [...chunks, ...(await closest()).filter(chunk => !known.has(chunk.content))];
-  } catch {
-    return chunks;
-  }
-}
-
 // ─── Embeddings, rate limiting & caching helpers ──────────────────────────────
 
 export interface LocalAiSession {
@@ -1542,14 +1534,19 @@ export async function checkRateLimitWithRpc(
 }
 
 /**
- * Only cache answers grounded in cited sources; never persist abstentions or
- * no-evidence fallbacks for 7 days.
+ * Cache an answer that cites sources, and the fixed "no", which cites none. The caller keeps out
+ * what is transient: a busy reply, or anything weakened by a failed step.
  */
 export function shouldCacheAnswer(
   outcome: 'answered' | 'abstained' | 'no_evidence',
   sources: readonly string[],
 ): boolean {
-  return outcome === 'answered' && sources.length > 0;
+  return (outcome === 'answered') === sources.length > 0;
+}
+
+/** A cached row without sources is a "no", and is kept for less time. */
+export function isCacheFresh(createdAt: string, sources: readonly string[], now = Date.now()): boolean {
+  return now - Date.parse(createdAt) < (sources.length ? CACHE_TTL_DAYS : FALLBACK_TTL_DAYS) * 86_400_000;
 }
 
 // ─── Model answers ────────────────────────────────────────────────────────────

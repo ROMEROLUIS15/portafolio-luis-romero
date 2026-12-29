@@ -1,17 +1,14 @@
-// Questions about what Luis thinks or would do, and questions his facts do not answer directly.
+// Questions about what Luis thinks or would do.
 // The answer is written as typed parts that cite their sources, so each one can be checked alone.
 
 import {
-  addClosestChunks,
   callLlmWithFallback,
   cleanAnswerText,
   factSections,
   FALLBACK,
   InvalidLlmResponseError,
   largeModelProviders,
-  OFF_TOPIC_MESSAGE,
   parseJsonObject,
-  STRUCTURED_MIN_ATTEMPT_MS,
   withContact,
   type ChatAnswer,
   type ChunkResult,
@@ -38,11 +35,8 @@ Positions and facts cite in sourceIds the exact chunks that state them. No part 
 First decide kind:
 - "judgement": asks what he would do, decide, choose, change or expect. If FACTS states his criterion on that topic, open with that position as a direct answer, then the real case behind it: what he did or what happened, in which project. When FACTS holds no such case, the position stands alone; stating the criterion again is not a case. If it does not, open with a real case only if it helps the visitor who asked this, told as a case, and leave his view as the gap. When it asks why him or what he would bring, his strongest concrete results in FACTS are the answer.
 - "fact": asks what he did, knows, has or is, or how this chat works. Open with the fact that answers it, and give the details that matter to the question. When it asks for several things (techniques, tools, projects, results), cover all that FACTS states on that subject, each with what it does and its project, one part each.
-- "unrelated": general knowledge, other people or a task for a general assistant. Leave the opening text empty and add no parts. A question about Luis is never unrelated, even when FACTS has no answer: one resting on something FACTS does not state is about him, and it goes unanswered instead.
 
-Then set answered: true when FACTS states what was asked, or a real part of it; false when it only holds something near the subject. Be strict: false makes a wider search possible.
-
-The opening is always a position or a fact, never what is missing. Choose its sourceIds first: the chunks that bear on the question. Then write what those chunks state, named as what it is. A related real fact is welcome only if it really helps the visitor who asked this. Only when no fact, however it is worded, answers the question or a real part of it, or really helps with it, leave the opening text empty, add no parts and set answered to false: the visitor is then told that the detail is not available. Different wording is never a reason to leave it empty. What is missing goes after the opening, as the gap.
+The opening is always a position or a fact, never what is missing. Choose its sourceIds first: the chunks that bear on the question. Then write what those chunks state, named as what it is. A related real fact is welcome only if it really helps the visitor who asked this. Only when no fact, however it is worded, answers the question or a real part of it, or really helps with it, leave the opening text empty and add no parts: the visitor is then told that the detail is not available. Different wording is never a reason to leave it empty. What is missing goes after the opening, as the gap.
 
 Set needsContact to true when the visitor asks whether Luis is available, is looking for work or can be hired, or how to contact him. To the first three the answer is yes: Luis is available for work and open to new projects and offers. Do not mention his current job there unless they ask where he works, and add no schedule, contract type or salary.
 
@@ -51,15 +45,11 @@ Answer in {{LANGUAGE}}, in plain text without markdown, warm and professional. U
 FACTS
 `;
 
-// The question is restated first: that frees the answer from its literal wording.
-const RETRY = '\n\nA first reading did not find the answer, and FACTS now holds more. Write first, in plainQuestion, what the visitor wants to know about Luis as a short direct question in the third person: drop the imaginary situation, the example, the figures of speech and what it takes for granted. Then answer plainQuestion.';
-
 const PART_TYPES = ['position', 'fact', 'gap'] as const;
-const KINDS = ['judgement', 'fact', 'unrelated'] as const;
+const KINDS = ['judgement', 'fact'] as const;
 
 interface Draft {
   kind: (typeof KINDS)[number];
-  answered: boolean;
   needsContact: boolean;
   parts: Array<{ type: (typeof PART_TYPES)[number]; text: string; sourceIds: unknown[] }>;
 }
@@ -68,7 +58,7 @@ function parseDraft(raw: string): Draft {
   const { opening, ...reply } = parseJsonObject(raw);
   const parts = Array.isArray(reply.parts) ? [{ ...opening as object, type: 'fact' }, ...reply.parts] : reply.parts;
   const value = { ...reply, parts } as unknown as Draft;
-  if (!KINDS.includes(value.kind) || typeof value.answered !== 'boolean' || !Array.isArray(value.parts)
+  if (!KINDS.includes(value.kind) || !Array.isArray(value.parts)
     || !value.parts.every(part => PART_TYPES.includes(part?.type) && typeof part.text === 'string'
       && Array.isArray(part.sourceIds))) {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
@@ -76,10 +66,7 @@ function parseDraft(raw: string): Draft {
   return value;
 }
 
-/**
- * With `closest`, a first round that finds too little is retried once with those chunks added.
- * Without it, the chunks are already everything there is to read and there is a single round.
- */
+/** A single round over the sources the grader approved. */
 export async function generateJudgementAnswer(
   message: string,
   chunks: ChunkResult[],
@@ -90,15 +77,12 @@ export async function generateJudgementAnswer(
     clock?: LlmClock;
     observeAttempt?: (event: LlmAttempt) => void;
     remaining: () => number;
-    closest?: () => Promise<ChunkResult[]>;
   },
 ): Promise<ChatAnswer & { verified: boolean }> {
-  const { remaining, closest, ...calls } = opts;
-  const abstention = (answer: string) =>
-    ({ outcome: 'abstained' as const, answer, sources: [], citedCount: 0, verified: true });
+  const { remaining, ...calls } = opts;
 
-  async function write(read: ChunkResult[], retry: boolean) {
-    const byId = new Map(read.map((chunk, i) => [`chunk-${i + 1}`, chunk]));
+  async function write() {
+    const byId = new Map(chunks.map((chunk, i) => [`chunk-${i + 1}`, chunk]));
     const facts = factSections(
       [...byId].map(([id, chunk]) => ({ ...chunk, source: `${id} | ${chunk.source}` })), lang, message);
     const text = { type: 'string' };
@@ -107,8 +91,6 @@ export async function generateJudgementAnswer(
     const object = (properties: Record<string, unknown>) =>
       ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
     const properties = {
-      ...(retry ? { plainQuestion: text } : {}),
-      answered: flag,
       needsContact: flag,
       kind: { type: 'string', enum: KINDS },
       // Its source is chosen before its text: asked for the text first, the model wrote what is missing.
@@ -116,7 +98,7 @@ export async function generateJudgementAnswer(
       parts: { type: 'array', items: object({ type: { type: 'string', enum: PART_TYPES }, text, sourceIds }) },
     };
     const prompt = PROMPT.replace('{{LANGUAGE}}', lang === 'es' ? 'neutral Spanish' : 'English')
-      + facts + (retry ? RETRY : '');
+      + facts;
     const { draft } = await callLlmWithFallback(prompt, message, {
       ...calls,
       providers: largeModelProviders(opts.providers),
@@ -127,7 +109,7 @@ export async function generateJudgementAnswer(
         observeAttempt: attempt => opts.observeAttempt?.({ ...attempt, step: 'judgement' }),
         decode: raw => {
           const draft = parseDraft(raw);
-          const answered = draft.kind !== 'unrelated' && draft.answered;
+          const answered = draft.parts.some(part => part.type !== 'gap' && part.text.trim());
           return { outcome: answered ? 'answered' as const : 'abstained' as const, draft };
         },
       },
@@ -176,26 +158,6 @@ export async function generateJudgementAnswer(
     };
   }
 
-  const first = await write(chunks, !closest);
-  // Without `closest`, the live generator already said that the question is about Luis.
-  if (!closest) return await verify(first) ?? abstention(FALLBACK[lang]);
-
-  // One reading is not enough to turn a visitor away: an unrelated question goes to the second round.
-  if (first.draft.kind !== 'unrelated' && first.draft.answered) {
-    const result = await verify(first);
-    if (result) return result;
-  }
-  if (remaining() >= STRUCTURED_MIN_ATTEMPT_MS) {
-    const all = await addClosestChunks(chunks, closest);
-    try {
-      const second = await write(all, true);
-      if (second.draft.kind === 'unrelated') return abstention(OFF_TOPIC_MESSAGE[lang]);
-      const result = await verify(second);
-      if (result) return result;
-    } catch {
-      // What the first round found, if anything, still stands.
-    }
-  }
-  // A first round that only came close was set aside for the retry; it is better than nothing.
-  return (!first.draft.answered && await verify(first)) || abstention(FALLBACK[lang]);
+  return await verify(await write())
+    ?? { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0, verified: true };
 }

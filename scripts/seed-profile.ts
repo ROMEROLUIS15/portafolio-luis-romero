@@ -15,6 +15,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { clearCachedAnswers } from './cached-answers.ts';
 
 const CONTENT: Record<'es' | 'en', string> = {
   es:
@@ -91,6 +92,8 @@ async function main(): Promise<void> {
     (text) => embed(text, env.supabaseUrl, env.supabaseAnonKey),
     (name, args) => supabase.rpc(name, args),
   );
+  const cacheError = await clearCachedAnswers(supabase, 'profile-overview');
+  if (cacheError) throw new Error(`rows inserted, but clearing cached answers failed: ${cacheError}`);
 }
 
 if (import.meta.main) {

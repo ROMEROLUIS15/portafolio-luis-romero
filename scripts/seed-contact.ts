@@ -34,6 +34,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { clearCachedAnswers } from './cached-answers.ts';
 
 const SOURCE = 'profile-contact';
 
@@ -99,6 +100,8 @@ async function main(): Promise<void> {
 
   const { error } = await supabase.from('documents').insert(rows);
   if (error) throw new Error(`insert failed: ${error.message}`);
+  const cacheError = await clearCachedAnswers(supabase, SOURCE);
+  if (cacheError) throw new Error(`rows inserted, but clearing cached answers failed: ${cacheError}`);
 
   console.log(`[seed] ✓ Inserted ${rows.length} contact rows.`);
 }

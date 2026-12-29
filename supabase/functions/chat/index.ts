@@ -11,15 +11,14 @@ import {
   BUSY_MESSAGE,
   CACHE_TTL_DAYS,
   FALLBACK,
-  OFF_TOPIC_MESSAGE,
   GroqRateLimitError,
   InvalidLlmResponseError,
   MAX_MESSAGE_LENGTH,
   RAG_MATCH_COUNT,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_S,
+  RERANK_MIN_SCORE,
   RERANK_POOL,
-  SECOND_LOOK_COUNT,
   REPORT_RATE_LIMIT_MAX,
   buildAllowedOrigins,
   buildCorsHeaders,
@@ -27,6 +26,7 @@ import {
   cacheKey,
   checkRateLimitWithRpc,
   buildProviders,
+  isCacheFresh,
   isClientReportKind,
   isOriginAllowed,
   isValidMessage,
@@ -36,7 +36,6 @@ import {
   rerankWarnings,
   resolveEmbedding,
   resolveTraffic,
-  retrieveClosestChunks,
   retrieveHybridChunks,
   rewriteQuestion,
   rewriteWarnings,
@@ -354,7 +353,7 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
   const cutoff = new Date(Date.now() - CACHE_TTL_DAYS * 86_400_000).toISOString();
   const { data, error } = await supabaseAdmin
     .from('chat_cache')
-    .select('answer, sources')
+    .select('answer, sources, created_at')
     .eq('cache_key', key)
     .gt('created_at', cutoff)
     .maybeSingle();
@@ -364,7 +363,9 @@ async function readCache(key: string): Promise<CachedAnswer | null> {
     return null; // fail open — fall through to the live pipeline
   }
   if (!data) return null;
-  return { answer: data.answer as string, sources: (data.sources ?? []) as string[] };
+  const sources = (data.sources ?? []) as string[];
+  if (!isCacheFresh(data.created_at as string, sources)) return null;
+  return { answer: data.answer as string, sources };
 }
 
 const PROFILE_METRICS_GENERATION_TIMEOUT_MS = 300;
@@ -457,7 +458,6 @@ async function runRagPipeline(
   let cronixGeneration: string | null;
   let profileMetricsGeneration: string | null;
   let chunks: ChunkResult[];
-  let embedding: number[];
   try {
     const [vector, cronixToken, profileMetricsToken] = await Promise.all([
       (async () => {
@@ -472,12 +472,11 @@ async function runRagPipeline(
       readCacheGeneration('get_cronix_cache_generation'),
       readCacheGeneration('get_profile_metrics_cache_generation'),
     ]);
-    embedding = vector;
     cronixGeneration = cronixToken;
     profileMetricsGeneration = profileMetricsToken;
     const retrievalStart = Date.now();
     try {
-      chunks = await retrieveChunks(embedding, question, lang);
+      chunks = await retrieveChunks(vector, question, lang);
     } finally {
       trace.retrievalMs = Date.now() - retrievalStart;
       trace.timing.retrieval = { startMs: retrievalStart, durationMs: trace.retrievalMs };
@@ -489,13 +488,20 @@ async function runRagPipeline(
     throw err;
   }
 
-  // Below threshold, nothing resembles the question: answer without invoking the LLM or poisoning cache
-  if (shouldUseFallback(chunks)) {
-    return finish({ answer: OFF_TOPIC_MESSAGE[lang], sources: [] }, { route: 'retrieval', outcome: 'no_evidence', cache: 'miss',
-      retrievedCount: Math.min(chunks.length, RAG_MATCH_COUNT), citedCount: 0 });
-  }
-
+  // A failed rewrite, re-ranking or check is transient and weakens the reply: do not keep it for days.
   let rerankFailed = false;
+  const keep = (answer: string, sources: string[], outcome: 'answered' | 'abstained' | 'no_evidence') => {
+    if (trace.skipCache || rewriteFailed || rerankFailed || !shouldCacheAnswer(outcome, sources)) return;
+    void writeCache(key, lang, answer, sources, cronixGeneration, profileMetricsGeneration).catch(() => {});
+  };
+  // Nothing resembles the question: send the fixed "no" without invoking a model
+  const noEvidence = (retrievedCount: number) => {
+    keep(FALLBACK[lang], [], 'no_evidence');
+    return finish({ answer: FALLBACK[lang], sources: [] },
+      { route: 'retrieval', outcome: 'no_evidence', cache: 'miss', retrievedCount, citedCount: 0 });
+  };
+  if (shouldUseFallback(chunks)) return noEvidence(Math.min(chunks.length, RAG_MATCH_COUNT));
+
   if (RERANKERS.length && chunks.length > 1) {
     const startMs = Date.now();
     const ranked = await rerankChunks(question, chunks, { rerankers: RERANKERS });
@@ -505,6 +511,7 @@ async function runRagPipeline(
     }
     rerankFailed = ranked.outcome !== 'reranked';
     chunks = ranked.chunks;
+    if (ranked.topScore !== undefined && ranked.topScore < RERANK_MIN_SCORE) return noEvidence(chunks.length);
   }
 
   // Correlate only these provider attempts and their terminal decision, never visitor sessions.
@@ -519,17 +526,6 @@ async function runRagPipeline(
   try {
     const result = await answerQuestion(question, chunks, lang, {
       providers: LLM_PROVIDERS,
-      closest: async () => {
-        try {
-          // Cut short: the visitor already has a valid abstention to receive.
-          return await retrieveClosestChunks(
-            (fn, params) => supabase.rpc(fn, params).abortSignal(AbortSignal.timeout(2_000)),
-            { embedding, lang, matchCount: SECOND_LOOK_COUNT });
-        } catch (err) {
-          console.warn('[chat] second look retrieval failed');
-          throw err;
-        }
-      },
       observeAttempt: event => {
         // The row names the model that wrote the answer, not the one that checked it.
         if (event.step !== 'check') trace.lastAttempt = event;
@@ -539,11 +535,7 @@ async function runRagPipeline(
       },
     });
     trace.generationMs = Date.now() - generationStart;
-    // A failed rewrite, re-ranking or check is transient and weakens the answer: do not keep it for days.
-    if (!trace.skipCache && !rewriteFailed && !rerankFailed && result.verified && shouldCacheAnswer(result.outcome, result.sources)) {
-      void writeCache(key, lang, result.answer, result.sources, cronixGeneration, profileMetricsGeneration)
-        .catch(() => {});
-    }
+    if (result.verified) keep(result.answer, result.sources, result.outcome);
     return finish(result, { ...generation, outcome: result.outcome, citedCount: result.citedCount,
       retryDecision: 'not_needed' });
   } catch (err) {

@@ -102,7 +102,7 @@ const listed = (sources: Source[]) =>
 const projectsOf = (chunks: ChunkResult[]) => [...new Set(chunks.flatMap(chunk => projectOf(chunk) ?? []))];
 
 /** True when the quote is in the source: word for word or, if long, nearly so. */
-function isQuoted(quote: string, source: string, projects: string[]): boolean {
+export function isQuoted(quote: string, source: string, projects: string[]): boolean {
   const words = normalizeMessage(quote).split(' ').filter(Boolean);
   const all = normalizeMessage(source).split(' ');
   // One or two words are in almost any source, unless they are the figure or the name at stake.
@@ -138,6 +138,11 @@ function sameOwner(owner: string, about: string): boolean {
  * give a figure, never a project: that is how a detail of one project gets told as part of the one
  * asked about.
  */
+/** Capitalised words that do not open a sentence. */
+const namesIn = (text: string) =>
+  [...text.matchAll(/(?<=[\p{L}\p{N},;:)"'] )\p{Lu}[\p{L}\p{N}]{2,}/gu)].map(([name]) => name);
+const hasWord = (text: string, word: string) => ` ${normalizeMessage(text)} `.includes(` ${normalizeMessage(word)} `);
+
 function keep(
   verdict: Verdict, original: string, sources: Source[], question: string, projects: string[],
 ): Kept | undefined {
@@ -159,7 +164,11 @@ function keep(
   // A comparison needs a source that speaks of the other side: real figures of his do not prove it.
   const spoken = new Set(normalizeMessage(evidence).split(' '));
   const compared = normalizeMessage(verdict.comparedWith).split(' ').filter(word => word.length > 3);
+  // A name that only the visitor brought ("Google") is his premise, not something the sources state.
+  const read = sources.map(source => source.text).join('\n');
+  const brought = namesIn(question).filter(name => !hasWord(read, name));
   return figures(text).every(figure => known.has(figure))
+      && !brought.some(name => hasWord(text, name))
       && compared.every(word => spoken.has(word))
       && projects.every(project => !namesProject(text, project) || namesProject(evidence, project))
     ? kept : undefined;
@@ -179,40 +188,9 @@ export const uncheckedAnswer = (lang: Lang) =>
   ({ outcome: 'abstained' as const, answer: BUSY_MESSAGE[lang], sources: [], citedCount: 0, verified: false });
 
 /** "Also, he ..." as first words, once what it was added to is gone. */
-const withoutOpener = (text: string) => text.replace(
+export const withoutOpener = (text: string) => text.replace(
   /^(?:además|también|asimismo|also|additionally|furthermore|moreover|in addition),?\s+(\p{L})/iu,
   (_, letter: string) => letter.toUpperCase());
-
-const JOIN = `You join statements about Luis that are already verified into one natural answer to the QUESTION. Use all of them, in the same language, and nothing else: no new detail, reason, link between facts or conclusion. Keep whose fact each one is. Remove words that point to something no longer there ("also", "these techniques").
-Return only JSON.`;
-
-/**
- * Statements that lost others around them, as one text again. The plain join comes back if there is
- * no time or reply, or if the new text brings a figure or a project that they do not have.
- */
-export async function joinStatements(
-  question: string, statements: string[], read: ChunkResult[], opts: CheckOptions,
-): Promise<string> {
-  const plain = withoutOpener(statements.join(' '));
-  if (opts.chainMs < STRUCTURED_MIN_ATTEMPT_MS) return plain;
-  try {
-    const { text } = await callLlmWithFallback(JOIN, `QUESTION\n${question}\n\nSTATEMENTS\n${statements.join('\n')}`, {
-      ...opts,
-      providers: largeModelProviders(opts.providers),
-      protocol: {
-        responseFormat: { type: 'json_schema', json_schema: { name: 'joined_answer', strict: true, schema: {
-          type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: STRING } } } },
-        observeAttempt: attempt => opts.observeAttempt?.({ ...attempt, step: 'check' }),
-        decode: raw => ({ outcome: 'answered' as const, text: withoutOpener(cleanAnswerText(String(parseJsonObject(raw).answer ?? ''))) }),
-      },
-    });
-    const known = new Set(figures(plain));
-    return text && figures(text).every(figure => known.has(figure))
-      && projectsOf(read).every(project => !namesProject(text, project) || namesProject(plain, project)) ? text : plain;
-  } catch {
-    return plain;
-  }
-}
 
 // More at once spent the whole token limit on reasoning, and the answer went out unchecked.
 const STATEMENTS_PER_CALL = 3;

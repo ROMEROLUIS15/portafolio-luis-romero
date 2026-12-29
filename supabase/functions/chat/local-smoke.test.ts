@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OFF_TOPIC_MESSAGE, OPENROUTER_URL, RERANK_URL, sha256hex,
+import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, sha256hex,
   VOYAGE_RERANK_URL } from './lib.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
@@ -20,13 +20,13 @@ const FIXTURES = [
   { message: '¿Cuál es el perfil profesional?', lang: 'es', source: 'profile-overview',
     answer: 'El perfil de prueba describe a un ingeniero de software.' },
   { message: '¿Cuál es la receta de pasta carbonara?', lang: 'es', source: null,
-    answer: OFF_TOPIC_MESSAGE.es },
+    answer: FALLBACK.es },
 ] as const;
 
 type Fixture = { message: string; lang: 'en' | 'es'; source: string | null; answer: string };
 const GEN_BEFORE = '3468ac41-0e47-43f6-a842-d62b56440367';
 const GEN_AFTER = '6ba46004-9a50-424f-bac7-3ece94be5aff';
-type Answer = { answer: string; sources: string[] };
+type Answer = { answer: string; sources: string[]; created_at?: string };
 type Telemetry = { event: string; outcome: string; step?: string; cache?: 'hit' | 'miss'; elapsedMs?: number;
   provider?: string; model?: string; diagnosticId?: string; httpStatus?: number;
   retryAfterClass?: string; retryAfterRange?: string; retryDecision?: string; retryAfterSeconds?: number };
@@ -37,6 +37,11 @@ type Sample = { status: number; clientMs: number; serverMs: number; cache: 'hit'
 const completion = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
 type ModelBody = { messages: Array<{ content: string }>; response_format?: { json_schema?: { name?: string } } };
 const isCheck = (body: ModelBody) => body.response_format?.json_schema?.name === 'claim_check';
+const isGrade = (body: ModelBody) => body.response_format?.json_schema?.name === 'source_grades';
+/** A grade that approves every source (or none), quoting each one whole. */
+const graded = ({ messages: [system] }: ModelBody, answers = true) => completion({ asks: 'Fixture', asksJudgement: false, aboutThisChat: false,
+  sources: system.content.split('\nSOURCES\n')[1].split('\n\n---\n\n')
+    .map((block, i) => ({ source: i + 1, quote: block.slice(block.indexOf('\n') + 1), tells: '', ofThisChat: false, answers })) });
 /** A check that finds nothing to correct: every statement, supported by the whole first source. */
 const checked = ({ messages: [system, user] }: ModelBody) => {
   const quote = system.content.split('\nSOURCES\n[1]\n')[1].split('\n\n---\n\n')[0];
@@ -76,7 +81,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   const cache = new Map<string, Answer>();
   const events: Telemetry[] = [];
   const rejectedRequests: string[] = [];
-  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, closest: 0, models: 0, checks: 0, judgements: 0, generationReads: 0,
+  const calls = { cachedReads: 0, embeddings: 0, retrieval: 0, grades: 0, models: 0, checks: 0, generationReads: 0,
     cronixWrites: 0 };
   let checkFails = false;
   let cronixGeneration = GEN_BEFORE;
@@ -91,7 +96,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
   let systemPrompt: string | undefined;
   let handler: Handler | undefined;
   let providerErrors: Array<{ status?: number; wait?: string }> = [];
-  let modelAbstains = false;
+  let noSourceAnswers = false;
+  let gradeFails = false;
 
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info };
   Deno.serve = ((callback: Handler) => { handler = callback; }) as typeof Deno.serve;
@@ -117,13 +123,13 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         return Response.json(answer ? [answer] : []);
       }
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_cache`: {
-        const { cache_key, answer, sources, cronix_generation } = await request.json();
+        const { cache_key, answer, sources, cronix_generation, created_at } = await request.json();
         if (sources.includes('cronix-stats.json')) {
           calls.cronixWrites++;
           pausedModel?.attemptedGeneration.resolve(cronix_generation);
           if (cronix_generation !== cronixGeneration) return new Response(null, { status: 201 });
         } else assert.equal(cronix_generation, undefined);
-        cache.set(cache_key, { answer, sources });
+        cache.set(cache_key, { answer, sources, created_at });
         return new Response(null, { status: 201 });
       }
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_cronix_cache_generation`:
@@ -149,23 +155,16 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
           id: 1, content: fixture.answer, source: fixture.source, lang: fixture.lang, similarity: 0.99,
         }] : []);
       }
-      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/match_documents`: {
-        calls.closest++;
-        const { query_lang, match_count } = await request.json();
-        assert.equal(match_count, 14);
-        return Response.json([{ id: 2, content: 'A closer fixture fact.', source: 'profile-overview',
-          lang: query_lang, similarity: 0.9 }]);
-      }
       case `POST ${GROQ_URL}`: {
         const body = await request.json();
+        if (isGrade(body)) {
+          calls.grades++;
+          return gradeFails ? new Response('synthetic-private-provider-body', { status: 500 })
+            : graded(body, !noSourceAnswers);
+        }
         if (isCheck(body)) {
           calls.checks++;
           return checkFails ? new Response('synthetic-private-provider-body', { status: 500 }) : checked(body);
-        }
-        if (body.response_format?.json_schema?.name === 'answer_parts') {
-          calls.judgements++;
-          return completion({ kind: 'fact', answered: false, needsContact: false,
-            parts: [{ type: 'gap', text: 'I do not have that detail.', sourceIds: [] }] });
         }
         calls.models++;
         const error = providerErrors.shift();
@@ -183,10 +182,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
           pausedModel.started.resolve();
           await pausedModel.resume.promise;
         }
-        return Response.json({ choices: [{ message: { content: JSON.stringify(modelAbstains
-          ? { status: 'abstained', answer: '', sourceIds: [] } : {
-          status: 'answered', answer: fixture.answer, sourceIds: ['chunk-1'],
-        }) } }] });
+        return completion({ status: 'answered', answer: fixture.answer, sourceIds: ['chunk-1'] });
       }
       default:
         rejectedRequests.push(route);
@@ -239,6 +235,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       assert.equal(calls.generationReads - before.generationReads, expectedCold);
       assert.equal(calls.embeddings - before.embeddings, expectedCold);
       assert.equal(calls.retrieval - before.retrieval, expectedCold);
+      assert.equal(calls.grades - before.grades, expectedModel);
       assert.equal(calls.models - before.models, expectedModel);
       assert.equal(calls.checks - before.checks, expectedModel);
       if (expectedModel) {
@@ -270,7 +267,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
     }
     assert.deepEqual(rejectedRequests, []);
     assert.equal(rateLimits.length, 45);
-    assert.equal(cache.size, 23, 'Off-topic abstention must not enter the cache');
+    assert.equal(cache.size, 24, 'The fixed "no" is cached too');
 
     // Hold a real in-flight request after its generation lookup and retrieval.
     // Simulate the committed DB fence; pgTAP independently checks the SQL trigger.
@@ -400,7 +397,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         const generationEvents = events.slice(before);
         const recorded = generationEvents.filter(event => event.event === 'chat_model_attempt');
         const attempts = recorded.filter(event => event.step === 'answer');
-        assert.deepEqual(recorded.slice(attempts.length).map(event => event.step), answered ? ['check'] : []);
+        assert.deepEqual(recorded.filter(event => event.step !== 'answer').map(event => event.step),
+          answered ? ['grade', 'check'] : ['grade']);
         const terminal = generationEvents.at(-1);
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts.map(event => event.httpStatus), statuses);
@@ -425,30 +423,36 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       }
     });
 
-    await t.step('an off-topic question that abstains twice returns the fallback and is not cached', async () => {
+    await t.step('the fixed "no" is cached and the second ask calls no model', async () => {
       cache.clear();
       const question = 'What is a carbonara recipe?';
       fixture = FIXTURES[1];
       activeMessage = question;
-      modelAbstains = true;
-      const token = crypto.randomUUID();
-      const completed = Promise.withResolvers<void>();
-      logged.set(token, completed);
-      const before = { ...calls };
-      const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
-        method: 'POST',
-        headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
-        body: JSON.stringify({ message: question, lang: 'en' }),
-      }));
-      assert.equal(response.status, 200);
-      assert.deepEqual(await response.json(), { answer: FALLBACK.en, sources: [] });
-      await completed.promise;
-      logged.delete(token);
-      assert.deepEqual([calls.models - before.models, calls.closest - before.closest,
-        calls.judgements - before.judgements, calls.checks - before.checks], [2, 1, 1, 0]);
-      assert.equal(events.filter(event => event.event === 'chat_response').at(-1)?.outcome, 'abstained');
-      assert.equal(cache.size, 0);
-      modelAbstains = false;
+      noSourceAnswers = true;
+      async function send() {
+        const token = crypto.randomUUID();
+        const completed = Promise.withResolvers<void>();
+        logged.set(token, completed);
+        const before = { ...calls };
+        const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+          method: 'POST',
+          headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
+          body: JSON.stringify({ message: question, lang: 'en' }),
+        }));
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { answer: FALLBACK.en, sources: [] });
+        await completed.promise;
+        logged.delete(token);
+        return { models: [calls.grades - before.grades, calls.models - before.models, calls.checks - before.checks],
+          outcome: events.filter(event => event.event === 'chat_response').at(-1)?.outcome };
+      }
+      assert.deepEqual(await send(), { models: [1, 0, 0], outcome: 'abstained' });
+      assert.equal(cache.size, 1);
+      assert.deepEqual(await send(), { models: [0, 0, 0], outcome: 'cache_hit' });
+      // A "no" older than a day is asked again; a text loaded since may answer it.
+      for (const entry of cache.values()) entry.created_at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+      assert.deepEqual(await send(), { models: [1, 0, 0], outcome: 'abstained' });
+      noSourceAnswers = false;
     });
 
     await t.step('an answer whose check failed is not sent nor cached', async () => {
@@ -469,6 +473,27 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       logged.delete(token);
       assert.equal(cache.size, 0);
       checkFails = false;
+    });
+
+    await t.step('a question whose grade failed gets the busy reply, not cached', async () => {
+      cache.clear();
+      gradeFails = true;
+      fixture = FIXTURES[1];
+      activeMessage = 'Question whose grade fails';
+      const token = crypto.randomUUID();
+      const completed = Promise.withResolvers<void>();
+      logged.set(token, completed);
+      const before = { ...calls };
+      const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
+        method: 'POST',
+        headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
+        body: JSON.stringify({ message: activeMessage, lang: 'en' }),
+      }));
+      assert.deepEqual(await response.json(), { answer: BUSY_MESSAGE.en, sources: [] });
+      await completed.promise;
+      logged.delete(token);
+      assert.deepEqual([calls.grades - before.grades, calls.models - before.models, cache.size], [2, 0, 0]);
+      gradeFails = false;
     });
 
     await t.step('the cache-skip header neither reads nor writes the cache', async () => {
@@ -554,7 +579,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     if (request.url === GROQ_URL) {
       time += 30;
       const body = await request.json();
-      return isCheck(body) ? checked(body) : groq();
+      return isGrade(body) ? graded(body) : isCheck(body) ? checked(body) : groq();
     }
     if (request.url === OPENROUTER_URL) { time += 40; return openrouter(); }
     if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
@@ -609,27 +634,29 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       'question', 'response_time_ms', 'retrieval_ms',
       'session_token', 'traffic']);
     assert.deepEqual(observed(answered.row), { outcome: 'answered', provider: 'openrouter', embedding_ms: 10,
-      retrieval_ms: 20, generation_ms: 100, attempts: [{ ...limited, step: 'answer' }, { provider: 'openrouter',
+      retrieval_ms: 20, generation_ms: 130, attempts: [
+        { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, step: 'grade' },
+        { ...limited, step: 'answer' }, { provider: 'openrouter',
         upstream: 'DeepInfra', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, promptTokens: 900,
         completionTokens: 40, costUsd: 0.0002, step: 'answer' },
         { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, step: 'check' }] });
     const attemptLines = lines.filter(line => line.includes('chat_model_attempt')).map(line => JSON.parse(line));
     assert.deepEqual(attemptLines.map(event => event.diagnosticId),
-      Array(3).fill(answered.row.diagnostic_id));
+      Array(4).fill(answered.row.diagnostic_id));
 
     openrouter = () => new Response('synthetic-private-body', { status: 429 });
     const busy = await ask();
     assert.equal(busy.body.answer, BUSY_MESSAGE.en);
     assert.equal(busy.row.outcome, 'rate_limited');
-    assert.equal((busy.row.attempts as unknown[]).length, 3);
-    assert.equal(busy.row.generation_ms, 100);
+    assert.equal((busy.row.attempts as unknown[]).length, 4);
+    assert.equal(busy.row.generation_ms, 130);
 
     groq = () => Response.json({ choices: [{ message: { content: 'synthetic-private-prose' } }] });
     openrouter = groq;
     const invalid = await ask();
     assert.equal(invalid.body.answer, FALLBACK.en);
     assert.equal(invalid.row.outcome, 'invalid_output');
-    assert.deepEqual((invalid.row.attempts as Array<{ reason: string }>).map(a => a.reason),
+    assert.deepEqual((invalid.row.attempts as Array<{ reason: string }>).slice(1).map(a => a.reason),
       ['invalid_json', 'invalid_json', 'invalid_json']);
 
     const empty = { provider: null, generation_ms: null, attempts: null };
@@ -638,7 +665,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.deepEqual(observed(noEvidence.row), { ...empty, outcome: 'no_evidence', embedding_ms: 10, retrieval_ms: 20 });
     assert.equal(noEvidence.row.diagnostic_id, null);
 
-    cached = { answer: ANSWER, sources: ['profile-overview'] };
+    cached = { answer: ANSWER, sources: ['profile-overview'], created_at: new Date(time).toISOString() };
     const hit = await ask();
     assert.deepEqual(observed(hit.row), { ...empty, outcome: 'cache_hit', embedding_ms: null, retrieval_ms: null });
     assert.equal(hit.row.diagnostic_id, null);
@@ -652,7 +679,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       logWrite = write;
       const result = await ask();
       assert.equal(result.status, 200);
-      assert.deepEqual(result.body, cached);
+      assert.deepEqual(result.body, { answer: ANSWER, sources: ['profile-overview'] });
     }
 
     // S4, S13: the question is kept in its own column, on every row, and nowhere else.
@@ -713,7 +740,11 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
     calls.push(path.split('/').at(-1)!);
-    if (request.url === GROQ_URL) { time += 30; return groq(); }
+    if (request.url === GROQ_URL) {
+      time += 30;
+      const body = await request.json();
+      return isGrade(body) ? graded(body) : groq();
+    }
     if (path.endsWith('/check_rate_limit')) {
       const { p_ip, p_max } = await request.json();
       const count = (limits.get(p_ip) ?? 0) + 1;
@@ -780,9 +811,9 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
       assert.deepEqual([result.status, result.body], [500, { error: 'internal_error' }]);
       const row = onlyRow();
       assert.deepEqual([row.outcome, row.chunks_retrieved, row.generation_ms, row.provider],
-        ['provider_error', 1, 30, 'groq']);
+        ['provider_error', 1, 60, 'groq']);
       assert.equal(row.question, QUESTION);
-      assert.deepEqual((row.attempts as Array<{ httpStatus: number }>).map(a => a.httpStatus), [503]);
+      assert.deepEqual((row.attempts as Array<{ httpStatus: number }>).map(a => a.httpStatus), [200, 503]);
       assert.match(row.diagnostic_id as string, /^[0-9a-f-]{36}$/);
       assertNoContent();
     });
@@ -945,7 +976,9 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
       .replace(/"created_at":"[^"]*"|created_at=gt\.[^& ]*/g, 'created_at'));
     if (request.url === GROQ_URL) {
       time += 30;
-      return isCheck(JSON.parse(body)) ? checked(JSON.parse(body)) : new Response('synthetic-private-body', { status: 429 });
+      const sent = JSON.parse(body);
+      return isGrade(sent) ? graded(sent) : isCheck(sent) ? checked(sent)
+        : new Response('synthetic-private-body', { status: 429 });
     }
     if (request.url === OPENROUTER_URL) {
       time += 40;
@@ -964,7 +997,8 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
     if (path.endsWith('/chat_cache')) {
       if (request.method !== 'GET') return new Response(null, { status: 201 });
       time += 7;
-      return Response.json(scenario.cached ? [{ answer: ANSWER, sources: ['profile-overview'] }] : []);
+      return Response.json(scenario.cached
+        ? [{ answer: ANSWER, sources: ['profile-overview'], created_at: new Date(START).toISOString() }] : []);
     }
     if (path.endsWith('/chat_logs')) { rows.push(JSON.parse(body)); return new Response(null, { status: 201 }); }
     throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
@@ -1059,21 +1093,24 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
         at: [from, to], attributes: { ...common, 'langfuse.observation.type': 'generation',
           'langfuse.observation.model.name': 'openai/gpt-oss-120b', ...attributes } });
       assert.deepEqual(spans, [
-        step('chat', 0, 142),
+        step('chat', 0, 172),
         step('rate_limit', 0, 5),
         step('cache_lookup', 5, 12),
         step('embedding', 12, 22),
         step('retrieval', 22, 42),
-        attempt(42, 72, { 'langfuse.observation.level': 'WARNING',
+        attempt(42, 72, { 'langfuse.observation.metadata.provider': 'groq',
+          'langfuse.observation.metadata.outcome': 'answered', 'langfuse.observation.metadata.http_status': '200',
+          'langfuse.observation.metadata.step': 'grade' }),
+        attempt(72, 102, { 'langfuse.observation.level': 'WARNING',
           'langfuse.observation.status_message': 'rate_limited', 'langfuse.observation.metadata.provider': 'groq',
           'langfuse.observation.metadata.outcome': 'rate_limited',
           'langfuse.observation.metadata.http_status': '429', 'langfuse.observation.metadata.step': 'answer' }),
-        attempt(72, 112, { 'langfuse.observation.usage_details': '{"input":900,"output":40}',
+        attempt(102, 142, { 'langfuse.observation.usage_details': '{"input":900,"output":40}',
           'langfuse.observation.cost_details': '{"total":0.0002}',
           'langfuse.observation.metadata.provider': 'openrouter',
           'langfuse.observation.metadata.upstream': 'DeepInfra', 'langfuse.observation.metadata.outcome': 'answered',
           'langfuse.observation.metadata.http_status': '200', 'langfuse.observation.metadata.step': 'answer' }),
-        attempt(112, 142, { 'langfuse.observation.metadata.provider': 'groq',
+        attempt(142, 172, { 'langfuse.observation.metadata.provider': 'groq',
           'langfuse.observation.metadata.outcome': 'answered', 'langfuse.observation.metadata.http_status': '200',
           'langfuse.observation.metadata.step': 'check' }),
       ]);
@@ -1204,6 +1241,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
   let cached: Answer | undefined;
   let prompt = '';
   let cacheWrites = 0;
+  let grades = 0;
   let voyage: () => Response;
   let openrouter: () => Response;
   // Best first: 7, 6, ... 0.
@@ -1220,6 +1258,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     if (request.url === RERANK_URL) { reranks.push('openrouter'); return openrouter(); }
     if (request.url === GROQ_URL) {
       const body = await request.json();
+      if (isGrade(body)) { grades++; return graded(body); }
       if (isCheck(body)) return checked(body);
       prompt = body.messages[0].content;
       return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -1250,7 +1289,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     logged = Promise.withResolvers();
     reranks.length = warnings.length = telemetry.length = 0;
     prompt = '';
-    cacheWrites = 0;
+    cacheWrites = grades = 0;
     const response = await handler!(new Request(`${PORTFOLIO_ORIGIN}/functions/v1/chat`, {
       method: 'POST',
       headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': crypto.randomUUID() },
@@ -1303,17 +1342,30 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     await t.step('below the threshold no re-ranker is called', async () => {
       pool = POOL.map(row => ({ ...row, similarity: 0.5 }));
       const result = await ask();
-      assert.equal(result.body.answer, OFF_TOPIC_MESSAGE.en);
+      assert.equal(result.body.answer, FALLBACK.en);
+      assert.deepEqual([grades, cacheWrites], [0, 1]);
       assert.equal(result.row.chunks_retrieved, 0);
       assert.equal(telemetry.find(event => event.event === 'chat_response')?.retrievedCount, 6);
       assert.deepEqual(reranks, []);
       pool = POOL;
     });
 
+    await t.step('a best re-rank score below the cut sends the fixed "no" without calling a model', async () => {
+      const scored = (best: number) => () =>
+        Response.json({ data: POOL.map((_, index) => ({ index, relevance_score: index ? 0.1 : best })) });
+      voyage = scored(0.32);
+      const cut = await ask();
+      assert.deepEqual([cut.body, cut.row.outcome, grades, prompt, cacheWrites],
+        [{ answer: FALLBACK.en, sources: [] }, 'no_evidence', 0, '', 1]);
+      voyage = scored(0.33);
+      const kept = await ask();
+      assert.deepEqual([kept.body.answer, grades], ['A fixture answer.', 1]);
+    });
+
     await t.step('a cache hit calls no re-ranker', async () => {
-      cached = { answer: 'Cached.', sources: ['profile-overview'] };
+      cached = { answer: 'Cached.', sources: ['profile-overview'], created_at: new Date().toISOString() };
       const result = await ask();
-      assert.deepEqual(result.body, cached);
+      assert.deepEqual(result.body, { answer: 'Cached.', sources: ['profile-overview'] });
       assert.equal(result.row.outcome, 'cache_hit');
       assert.deepEqual(reranks, []);
     });
@@ -1370,6 +1422,10 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
         return request.url === GROQ_URL ? groqRewrite() : openrouterRewrite();
       }
       assert.equal(JSON.stringify(body).includes('synthetic-private-earlier'), false, 'the models see no history');
+      if (isGrade(body)) {
+        note('grade', body.messages.at(-1).content);
+        return graded(body);
+      }
       if (isCheck(body)) {
         note('check', body.messages.at(-1).content);
         return checked(body);
@@ -1423,7 +1479,7 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
     return rows[0];
   }
   const everyStep = async (question: string) => ({
-    embedding: [question], retrieval: [question], rerank: [question], generation: [question],
+    embedding: [question], retrieval: [question], rerank: [question], grade: [`QUESTION\n${question}`], generation: [question],
     check: [`QUESTION\n${question}\n\nSTATEMENT 0: A fixture answer.`],
     cacheRead: [await cacheKey(question, 'en')], cacheWrite: [await cacheKey(question, 'en')],
   });
