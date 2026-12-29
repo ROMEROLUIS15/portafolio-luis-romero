@@ -85,6 +85,11 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
     ...(needsContact === true ? { needsContact } : {}) };
 }
 
+const EVIDENCE: Record<Lang, string> = {
+  es: 'Un revisor marcó estas oraciones de la información de arriba como las que responden la pregunta. Básate primero en ellas, con sus cifras, y no digas que falta un dato que está en ellas:',
+  en: 'A reviewer marked these sentences of the information above as the ones that answer the question. Rely on them first, with their figures, and do not say that a detail is missing when it is in them:',
+};
+
 export async function generateStructuredChatAnswer(
   message: string,
   chunks: ChunkResult[],
@@ -95,6 +100,8 @@ export async function generateStructuredChatAnswer(
     observeAttempt?: (event: LlmAttempt) => void;
     clock?: LlmClock;
     chainMs?: number;
+    /** The sentences that answer: among whole chunks the model could miss the one with the figure. */
+    evidence?: string[];
   },
 ): Promise<DraftAnswer> {
   const sourceById = new Map<string, string>();
@@ -121,8 +128,11 @@ export async function generateStructuredChatAnswer(
       },
     },
   };
-  return await callLlmWithFallback(`${buildSystemPrompt(promptChunks, lang, message)}\n\n${RULES[lang]}`, message, {
-    ...opts,
+  const { evidence = [], ...calls } = opts;
+  const system = [buildSystemPrompt(promptChunks, lang, message), RULES[lang],
+    ...evidence.length ? [`${EVIDENCE[lang]}\n${evidence.map(sentence => `- ${sentence}`).join('\n')}`] : []];
+  return await callLlmWithFallback(system.join('\n\n'), message, {
+    ...calls,
     protocol: { responseFormat, observeAttempt: opts.observeAttempt, decode: raw => parseAnswer(raw, sourceById, lang) },
   });
 }
@@ -178,7 +188,7 @@ export async function answerQuestion(
     if (err instanceof GroqRateLimitError) throw err;
     return uncheckedAnswer(lang);
   }
-  const { approved, asksJudgement } = graded;
+  const { approved, evidence, asksJudgement } = graded;
   if (!approved.length) return fallback;
   if (remaining() < STRUCTURED_MIN_ATTEMPT_MS) return uncheckedAnswer(lang);
 
@@ -190,7 +200,7 @@ export async function answerQuestion(
   }
 
   const draft = await generateStructuredChatAnswer(message, facts, lang, {
-    ...calls, chainMs: remaining(), observeAttempt: attempt => observeAttempt?.({ ...attempt, step: 'answer' }),
+    ...calls, evidence, chainMs: remaining(), observeAttempt: attempt => observeAttempt?.({ ...attempt, step: 'answer' }),
   });
   if (draft.outcome !== 'answered') return fallback;
   const { needsContact, ...answered } = draft;

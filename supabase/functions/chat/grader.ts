@@ -85,7 +85,8 @@ function decode(raw: string, sources: Sentence[][]) {
 }
 
 /**
- * The chunks that answer the question and the best ranked one, in the order given. One retry, then the error: without a
+ * The chunks that answer the question and the best ranked one, in the order given, and as `evidence`
+ * the sentences of fact that answer it. One retry, then the error: without a
  * grade nothing may be written.
  */
 export async function gradeSources(
@@ -99,7 +100,7 @@ export async function gradeSources(
     /** What is left of the question's deadline. */
     chainMs: number;
   },
-): Promise<{ approved: ChunkResult[]; asksJudgement: boolean }> {
+): Promise<{ approved: ChunkResult[]; evidence: string[]; asksJudgement: boolean }> {
   const { clock = SYSTEM_CLOCK } = opts;
   const endsAt = clock.now() + opts.chainMs;
   const sources = numberSentences(chunks);
@@ -122,11 +123,16 @@ export async function gradeSources(
     if (endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) throw error;
     return grade();
   });
+  const evidence: string[] = [];
   const approved = chunks.flatMap((chunk, i) => {
     if (!cited[i].length) return [];
-    if (!aboutThisChat || chunk.source.endsWith(CHAT_SOURCE)) return [chunk];
+    if (!aboutThisChat || chunk.source.endsWith(CHAT_SOURCE)) {
+      if (chunk.source !== CRITERIA_SOURCE) evidence.push(...cited[i].map(({ text }) => text));
+      return [chunk];
+    }
     // What another project does is no answer about this chat: only what names it is handed on.
     const named = cited[i].filter(({ text }) => /\bchat/i.test(text));
+    evidence.push(...named.map(({ text }) => text));
     return named.length ? [{ ...chunk, content: named.map(({ text }) => text).join('\n') }] : [];
   });
   // Once there is evidence, the best ranked chunk goes too: the grader can miss the exact figure in it.
@@ -134,5 +140,5 @@ export async function gradeSources(
   const [best] = chunks;
   if (approved.length && !cited[0].length && best.source !== CRITERIA_SOURCE
     && (!aboutThisChat || best.source.endsWith(CHAT_SOURCE))) approved.unshift(best);
-  return { approved, asksJudgement };
+  return { approved, evidence, asksJudgement };
 }

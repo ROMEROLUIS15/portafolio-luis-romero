@@ -108,7 +108,7 @@ export const CRITERIA_SOURCE = 'profile-criteria';
 export const CACHE_TTL_DAYS = 7;
 /** A cached "no" expires sooner: a text loaded later may answer it. */
 export const FALLBACK_TTL_DAYS = 1;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v20';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v21';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.

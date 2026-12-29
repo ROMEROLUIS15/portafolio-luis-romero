@@ -1304,7 +1304,8 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
       clearTimeout(timer);
     }
   }
-  const inPrompt = () => prompt.match(/pool-chunk-\d/g)?.map(found => Number(found.at(-1)));
+  // The facts only: the sentences that answer are listed again after them, as "- ...".
+  const inPrompt = () => prompt.match(/^pool-chunk-\d/gm)?.map(found => Number(found.at(-1)));
 
   try {
     await import('./index.ts?rerank');

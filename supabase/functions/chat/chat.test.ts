@@ -892,7 +892,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v20:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v21:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -2227,6 +2227,16 @@ for (const [name, second, expected] of [
     assertEquals([result.answer, calls], [expected, 2]);
   });
 }
+
+Deno.test('grader — the writer is shown the sentences that answer, never those of a criterion', async () => {
+  const STATS = chunk(0.7, { content: 'Tests: 2104.\nAppointments: 459.', source: 'stats.json' });
+  const { sent } = await question([WORK, STATS, CRITERION], {
+    grade: gradedAs([], [3], [4]), answer: () => written('He built a queue.'),
+  });
+  const { system } = of(sent, 'answer');
+  assertEquals(system.split('\n').filter(line => line.startsWith('- ')).at(-1), '- Appointments: 459.');
+  assertEquals(system.includes('- Tests: 2104.'), false);
+});
 
 Deno.test('routing — a criterion is never told as something that happened', async () => {
   const kinds = async (chunks: ChunkResult[], reply: Reply) => (await question(chunks, {
