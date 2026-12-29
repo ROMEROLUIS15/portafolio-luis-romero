@@ -232,10 +232,10 @@ Deno.test('Property 6 — System prompt always restricts the agent to Luis Romer
 
 Deno.test('system prompt — a question about how Luis would work is answered from what he did, naming where', () => {
   const es = buildSystemPrompt([chunk(0.9)], 'es');
-  assertMatch(es, /qué haría Luis.*lo que ya hizo.*nombrando el proyecto o la empresa.*lo que haría lo dices como propuesta/);
+  assertMatch(es, /qué haría Luis.*lo que ya hizo.*nombrando el proyecto o la empresa.*un caso, en pasado.*No agregues qué haría/);
   assertMatch(es, /nunca atribuyas a uno lo que abajo pertenece a otro/);
   const en = buildSystemPrompt([chunk(0.9)], 'en');
-  assertMatch(en, /what Luis would do.*what he already did.*naming the project or company.*what he would do as a proposal/);
+  assertMatch(en, /what Luis would do.*what he already did.*naming the project or company.*a case, in the past tense.*Do not add what he would do/);
   assertMatch(en, /never credit one with what belongs to another below/);
 });
 
@@ -892,7 +892,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v21:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v22:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
