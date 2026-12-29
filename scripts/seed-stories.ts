@@ -165,11 +165,13 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'pull request, cada cambio pasa por reglas de arquitectura y calidad, un control que pide evidencia de lo que ' +
     'afirma el agente y una validación independiente. Lo hace en Herdr, su entorno de desarrollo, con Gentle AI como ' +
     'capa de workflow y Engram como memoria de los agentes.',
-    'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, refactorización). En Complexity ' +
+    'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, auditoría, refactorización). En Complexity ' +
     'heredó un backend con módulos muy acoplados: lo auditó al llegar, presentó los hallazgos y dirigió el plan de ' +
     'remediación aprobado sin frenar el roadmap. En Complexity también refactorizó de forma incremental: bajó las ' +
     'dependencias circulares de 31 a 0 y llevó la lógica de negocio a casos de uso sobre arquitectura hexagonal. Como ' +
-    'allí ningún pull request ejecutaba pruebas, construyó el pipeline que hoy valida cada cambio. En el hackathon ' +
+    'allí ningún pull request ejecutaba pruebas, construyó el pipeline que hoy valida cada cambio. En IBIME Connect ' +
+    'reemplazó el sistema legacy (HTML/CSS) de una red pública de bibliotecas por una plataforma digital completa, ' +
+    'que la institución adoptó como su plataforma oficial. En el hackathon ' +
     'Frontier BOG26 hizo ingeniería inversa de un servicio HTTP sin documentar: registró 84 experimentos, los ' +
     'convirtió en pruebas de equivalencia y comparó su réplica con el original, lo que destapó una regla de negocio ' +
     'oculta.',
@@ -311,11 +313,13 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'change goes through architecture and quality rules, a check that asks for evidence of what the agent claims and ' +
     'an independent validation. He does it in Herdr, his development environment, with Gentle AI as the workflow ' +
     'layer and Engram as the agents\' memory.',
-    'What Luis has done with inherited, messy or undocumented code (legacy, refactoring). At Complexity he inherited ' +
+    'What Luis has done with inherited, messy or undocumented code (legacy, auditing, refactoring). At Complexity he inherited ' +
     'a backend with tightly coupled modules: he audited it on arrival, presented the findings and led the approved ' +
     'remediation plan without stopping the roadmap. Also at Complexity he refactored incrementally: he took circular ' +
     'dependencies from 31 to 0 and moved the business logic to use cases on a hexagonal architecture. As no pull ' +
-    'request was running tests there, he built the pipeline that validates every change today. At the Frontier BOG26 ' +
+    'request was running tests there, he built the pipeline that validates every change today. At IBIME Connect he replaced a ' +
+    'public library network\'s legacy HTML/CSS system with a complete digital platform, which the institution ' +
+    'adopted as its official platform. At the Frontier BOG26 ' +
     'hackathon he reverse-engineered an undocumented HTTP service: he recorded 84 experiments, turned them into ' +
     'equivalence tests and compared his replica with the original, which uncovered a hidden business rule.',
     'How Luis makes a semantic search or a RAG answer fast (speed, latency). At IBIME Connect he caches embeddings in ' +
