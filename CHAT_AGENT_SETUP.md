@@ -115,6 +115,8 @@ npm run seed:criteria
 npm run seed:profile
 ```
 
+The first load of an empty project is not measured: there are no texts to lose. Every later one is.
+
 `seed:stories` writes the `profile-stories` source: the stories behind the work
 (hardest problem, rejected alternatives, a mistake, an incident). They come from
 merged pull requests and the code of the project each one names. Edit both

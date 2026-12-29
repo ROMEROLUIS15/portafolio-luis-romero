@@ -24,6 +24,8 @@ export interface SourceLoad {
 export interface LoadDeps {
   embed:       (text: string) => Promise<number[]>;
   read:        (source: string) => Promise<StoredRow[]>;
+  /** Whether no source has any text. */
+  isEmpty:     () => Promise<boolean>;
   /** One transaction. No rows removes the source: it did not exist before. */
   replace:     (source: string, rows: StoredRow[]) => Promise<void>;
   writeBackup: (path: string, text: string) => Promise<void>;
@@ -138,7 +140,9 @@ export async function guardedLoad(
         await deps.writeBackup(backup.path, JSON.stringify(backup.rows) + '\n');
         backups.push(backup);
       }
-      before = await deps.measure();
+      // The first load of a project: there is nothing to lose, and an empty search cannot be measured.
+      if (await deps.isEmpty()) deps.log('[load] The store has no texts yet: nothing to compare with.');
+      else before = await deps.measure();
     }
   } catch (error) {
     deps.log(`[load] ${message(error)}\n[load] Nothing was loaded.`);

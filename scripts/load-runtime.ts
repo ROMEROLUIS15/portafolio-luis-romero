@@ -60,6 +60,11 @@ export function loadRuntime() {
         embedding: typeof row.embedding === 'string' ? JSON.parse(row.embedding) : row.embedding,
       })) as StoredRow[];
     },
+    isEmpty: async () => {
+      const { data, error } = await supabase.from('documents').select('id').limit(1);
+      check('reading the stored texts', error);
+      return !data?.length;
+    },
     replace: async (source, rows) => {
       // The RPC refuses an empty list: a source that did not exist is removed.
       const { error } = rows.length

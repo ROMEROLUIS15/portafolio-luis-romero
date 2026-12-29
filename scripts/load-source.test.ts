@@ -36,6 +36,7 @@ function harness(options: Options = {}) {
   const deps: LoadDeps = {
     embed: options.embed ?? ((text) => { events.push(`embed ${text}`); return Promise.resolve(VECTOR); }),
     read: (source) => Promise.resolve(documents.get(source) ?? []),
+    isEmpty: () => Promise.resolve([...documents.values()].every((rows) => !rows.length)),
     replace: async (source, rows) => {
       events.push(`replace ${source} ${rows.map((r) => r.content).join(',')}`);
       await options.replace?.(source, rows);
@@ -130,6 +131,16 @@ Deno.test('load — without a first measurement nothing is loaded', async () => 
   assertEquals(await guardedLoad([h.load], h.deps), 2);
   assertEquals(h.contents(), ['old es', 'old en']);
   assert(!h.events.some((e) => e.startsWith('replace')));
+});
+
+Deno.test('load — an empty store has nothing to compare, so the first load is not measured', async () => {
+  const h = harness({ measures: [] });
+  h.documents.clear();
+  assertEquals(await guardedLoad([h.load], h.deps), 0);
+  assertEquals(h.contents(), ['new es', 'new en']);
+  assert(!h.events.includes('measure'));
+  assertEquals(h.records, [['profile-chat', null]]);
+  assertStringIncludes(h.text(), 'no texts yet');
 });
 
 Deno.test('load — a failed restore prints the backup path and exits non-zero', async () => {
