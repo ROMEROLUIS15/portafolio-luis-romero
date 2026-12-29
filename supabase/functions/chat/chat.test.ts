@@ -893,7 +893,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v22:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v23:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -2205,6 +2205,16 @@ Deno.test('claim check — an answer that lost its first sentence does not open 
     check: () => results(verdict([]), verdict([quote(1, WORK.content)])),
   });
   assertEquals(result.answer, 'He built a queue.');
+});
+
+Deno.test('claim check — a name only the visitor brought is not told, but Luis is whom every source is about', async () => {
+  const say = async (message: string, text: string) => (await question([WORK], {
+    answer: () => written(text), check: () => results(verdict([quote(1, WORK.content)])),
+  }, { message })).result.answer;
+  assertEquals([await say('What did Luis build?', 'Luis built a queue.'),
+    await say('What did Luis Romero build?', 'Luis Romero built a queue.'),
+    await say('Would Luis build it for Google?', 'Luis built a queue for Google.')],
+  ['Luis built a queue.', 'Luis Romero built a queue.', FALLBACK.en]);
 });
 
 Deno.test('claim check — a comparison needs a source that speaks of the other side', async () => {

@@ -15,6 +15,7 @@ const report = (rank: number | null) => ({
 const ANSWERS: Record<string, string> = {
   '¿Dónde trabajas actualmente?': 'Luis trabaja en Complexity.',
   'Where are you based?': 'Luis lives in Mérida, Venezuela.',
+  '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?': 'Reemplazó el sistema HTML/CSS de una red de bibliotecas.',
   '¿Cuál es tu LinkedIn?': 'Su LinkedIn es linkedin.com/in/hernandezrs955.',
   '¿Cuál es tu color favorito?': FALLBACK.es,
 };
@@ -58,7 +59,7 @@ function harness(options: Options = {}) {
       const request = new Request(input, init);
       requests.push({ url: request.url, headers: request.headers });
       if (request.url.includes('/chat_logs')) {
-        return Response.json(options.rows ?? Array(4).fill({ code_version: 'deploy_9' }));
+        return Response.json(options.rows ?? Array(5).fill({ code_version: 'deploy_9' }));
       }
       if (request.url.includes('/current_corpus_version')) return Response.json('0123456789ab');
       const { message } = await request.json();
@@ -84,7 +85,7 @@ function harness(options: Options = {}) {
     parallel: () => parallel, text: () => output.join('\n') };
 }
 
-Deno.test('release — suites in parallel, measurement, deploy, four questions, rows and one line', async () => {
+Deno.test('release — suites in parallel, measurement, deploy, five questions, rows and one line', async () => {
   const h = harness();
   assertEquals(await release(h.deps), 0);
   assertEquals(h.parallel(), 3);
@@ -93,7 +94,7 @@ Deno.test('release — suites in parallel, measurement, deploy, four questions, 
   ]);
   assertEquals(h.commands.at(-1)!.env, { SUPABASE_ACCESS_TOKEN: 'synthetic-cli-token' });
   const chat = h.requests.filter((r) => r.url.endsWith('/functions/v1/chat'));
-  assertEquals(chat.length, 4);
+  assertEquals(chat.length, 5);
   assertEquals(['origin', 'x-chat-traffic', 'x-chat-cache', 'x-session-token'].map((n) => chat[0].headers.get(n)),
     ['https://portafolio-luis-romero.vercel.app', 'eval', 'skip', '11111111-1111-4111-8111-111111111111']);
   assertEquals(h.appended.length, 1);
@@ -142,7 +143,7 @@ const AFTER_DEPLOY: [string, Options, string][] = [
   ['a missing contact', { answers: { '¿Cuál es tu LinkedIn?': 'No.' } }, 'contact'],
   ['an invented answer', { answers: { '¿Cuál es tu color favorito?': 'El azul.' } }, 'unanswerable'],
   ['missing rows', { rows: [] }, 'chat_logs'],
-  ['rows without a code version', { rows: Array(4).fill({ code_version: null }) }, 'chat_logs'],
+  ['rows without a code version', { rows: Array(5).fill({ code_version: null }) }, 'chat_logs'],
 ];
 for (const [name, options, expected] of AFTER_DEPLOY) {
   Deno.test(`release — ${name} after the deploy says it is deployed and what was before`, async () => {

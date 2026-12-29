@@ -689,7 +689,7 @@ fila en `chat_logs` y las cargas fallan.
 En el proyecto de este repositorio, `chat` se despliega solo con
 `npm run release:chat`: rechaza un árbol sucio o un commit distinto de `origin/main`,
 corre las pruebas gratuitas, compara la búsqueda con la línea base, despliega, hace
-cuatro preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
+cinco preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` y `OPENROUTER_API_KEY`. Cada
 despliegue agrega una línea a `evals/releases.jsonl`: confírmela en git
 después; mientras tanto no bloquea el siguiente despliegue. Los comandos manuales de abajo quedan para un proyecto nuevo.

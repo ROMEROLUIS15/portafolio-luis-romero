@@ -138,6 +138,9 @@ function sameOwner(owner: string, about: string): boolean {
  * give a figure, never a project: that is how a detail of one project gets told as part of the one
  * asked about.
  */
+// Every source is about him, and most CV chunks never write his name.
+const SUBJECT = 'Luis Romero';
+
 /** Capitalised words that do not open a sentence. */
 const namesIn = (text: string) =>
   [...text.matchAll(/(?<=[\p{L}\p{N},;:)"'] )\p{Lu}[\p{L}\p{N}]{2,}/gu)].map(([name]) => name);
@@ -165,7 +168,7 @@ function keep(
   const spoken = new Set(normalizeMessage(evidence).split(' '));
   const compared = normalizeMessage(verdict.comparedWith).split(' ').filter(word => word.length > 3);
   // A name that only the visitor brought ("Google") is his premise, not something the sources state.
-  const read = sources.map(source => source.text).join('\n');
+  const read = [SUBJECT, ...sources.map(source => source.text)].join('\n');
   const brought = namesIn(question).filter(name => !hasWord(read, name));
   return figures(text).every(figure => known.has(figure))
       && !brought.some(name => hasWord(text, name))

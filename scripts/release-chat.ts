@@ -1,6 +1,6 @@
 /**
  * The one way the chat function reaches production: the commit on origin/main, after the free suites
- * and a retrieval measurement, followed by four questions against what was deployed.
+ * and a retrieval measurement, followed by five questions against what was deployed.
  *
  * Migrations go first (npm run db:migrate): this command does not apply them.
  *
@@ -40,6 +40,9 @@ const SUITES = [['npm', 'test'], ['npm', 'run', '-s', 'test:edge'], ['npm', 'run
 const QUESTIONS: { name: string; lang: 'es' | 'en'; message: string; ok: (answer: string) => boolean }[] = [
   { name: 'fact ES', lang: 'es', message: '¿Dónde trabajas actualmente?', ok: (a) => /Complexity/i.test(a) },
   { name: 'fact EN', lang: 'en', message: 'Where are you based?', ok: (a) => /M[ée]rida/i.test(a) },
+  // Names Luis, and is answered by a CV chunk that does not.
+  { name: 'legacy', lang: 'es', message: '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?',
+    ok: (a) => /HTML/.test(a) && a !== FALLBACK.es },
   { name: 'contact', lang: 'es', message: '¿Cuál es tu LinkedIn?', ok: (a) => a.includes('hernandezrs955') },
   { name: 'unanswerable', lang: 'es', message: '¿Cuál es tu color favorito?', ok: (a) => a === FALLBACK.es },
 ];
