@@ -127,14 +127,15 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'Cronix orquesta con un motor propio, sin framework; aplica enrutamiento determinista (el código resuelve las ' +
     'intenciones claras sin llamar al modelo) y tool calling restringido (el modelo solo ve las herramientas y los ' +
     'argumentos permitidos). También en Cronix evalúa con golden conversations, DeepEval y LLM-as-a-Judge, y bloquea ' +
-    'el despliegue si el agente empeora, y observa trazas, tokens, latencia p50/p95 y errores con LangSmith. En IBIME ' +
-    'Connect orquesta con un grafo de estado en LangGraph (un extractor, un validador y un corrector, con reintentos ' +
-    'limitados) y usa RAG con embeddings en pgvector y umbral de similitud. En CMMS Hidrobombas Mérida combina varios ' +
-    'grafos de LangGraph con RAG sobre el historial real de reportes. En Motosmax Cordialidad usa LangGraph con ' +
-    'memoria de sesión. En Voice Call Agent guía la conversación con Pipecat Flows. En Complexity mide con evals y ' +
-    'trazas en Langfuse. En el chat de este portafolio usa RAG con búsqueda híbrida (semántica y por palabras), ' +
-    'Reciprocal Rank Fusion y re-ranking, reescribe la pregunta según la conversación, y pide salidas estructuradas ' +
-    'con esquema JSON y fallback entre modelos y proveedores.',
+    'el despliegue si el agente empeora, y observa trazas, tokens, latencia p50/p95 y errores con LangSmith. En ' +
+    'IBIME Connect orquesta con un grafo de estado en LangGraph (un extractor, un validador y un corrector, con ' +
+    'reintentos limitados) y usa RAG con embeddings en pgvector y umbral de similitud. En CMMS Hidrobombas Mérida ' +
+    'combina varios grafos de LangGraph con RAG sobre el historial real de reportes. En Motosmax Cordialidad usa ' +
+    'LangGraph con memoria de sesión. En Voice Call Agent guía la conversación con Pipecat Flows y evalúa el agente ' +
+    'con un dataset golden de 29 casos, cada uno repetido 3 veces. En Complexity mide con evals y trazas en ' +
+    'Langfuse. En el chat de este portafolio usa RAG con búsqueda híbrida (semántica y por palabras), Reciprocal ' +
+    'Rank Fusion y re-ranking, reescribe la pregunta según la conversación, y pide salidas estructuradas con esquema ' +
+    'JSON y fallback entre modelos y proveedores.',
     'Técnicas anti-alucinación de Luis: cómo evita que un agente de IA invente datos o actúe mal (guardrails). Modelo ' +
     'fuera del camino crítico: si el dato está en la base, responde el código (IBIME Connect, Cronix). Confirmation ' +
     'gate de dos turnos: las herramientas quedan bloqueadas hasta que el usuario confirma (agente de WhatsApp de ' +
@@ -286,10 +287,11 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'At IBIME Connect he orchestrates with a state graph in LangGraph (an extractor, a validator and a corrector, ' +
     'with bounded retries) and uses RAG with embeddings in pgvector and a similarity threshold. In CMMS Hidrobombas ' +
     'Merida he combines several LangGraph graphs with RAG over the real history of reports. In Motosmax Cordialidad ' +
-    'he uses LangGraph with session memory. In Voice Call Agent he guides the conversation with Pipecat Flows. At ' +
-    'Complexity he measures with evals and traces in Langfuse. In this portfolio chat he uses RAG with hybrid search ' +
-    '(semantic and by words), Reciprocal Rank Fusion and re-ranking, rewrites the question from the conversation, and ' +
-    'asks for structured outputs with a JSON schema and fallback between models and providers.',
+    'he uses LangGraph with session memory. In Voice Call Agent he guides the conversation with Pipecat Flows and ' +
+    'evaluates the agent with a golden dataset of 29 cases, each repeated 3 times. At Complexity he measures with ' +
+    'evals and traces in Langfuse. In this portfolio chat he uses RAG with hybrid search (semantic and by words), ' +
+    'Reciprocal Rank Fusion and re-ranking, rewrites the question from the conversation, and asks for structured ' +
+    'outputs with a JSON schema and fallback between models and providers.',
     'Luis\'s anti-hallucination techniques: how he keeps an AI agent from making up data or acting wrongly ' +
     '(guardrails). Model out of the critical path: if the fact is in the database, the code answers (IBIME Connect, ' +
     'Cronix). Two-turn confirmation gate: the tools stay blocked until the user confirms (Cronix WhatsApp agent). ' +
