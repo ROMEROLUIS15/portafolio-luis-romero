@@ -159,11 +159,13 @@ reordenamiento se compara su orden híbrido con el reordenado, sin complete@6.
 Toda carga de textos (`npm run ingest` y `seed:*`) ejecuta esta misma medición antes y
 después. Si un caso que estaba entre los 6 primeros (o completo) se pierde, o la segunda
 medición falla dos veces, restaura las filas anteriores. El respaldo queda en
-`evals/reports/backups/` y el resumen de la medición, en la tabla `corpus_versions`.
+`evals/reports/backups/` y la medición, con el resultado de cada pregunta, en la tabla
+`corpus_versions`; una carga restaurada también deja su fila, con lo que se perdió.
 Por eso cada carga es paga.
 
 `npm run release:chat` compara la búsqueda con `evals/retrieval-baseline.json` antes de
-desplegar y registra cada despliegue en `evals/releases.jsonl`.
+desplegar y registra en `evals/releases.jsonl` cada intento de despliegue, fallido o no,
+con las respuestas a sus preguntas de control.
 
 La línea base de respuestas (`evals/baseline.json`) requiere una corrida paga para
 renovarse; no se renovó con estos cambios.

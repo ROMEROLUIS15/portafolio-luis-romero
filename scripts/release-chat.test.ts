@@ -102,22 +102,30 @@ Deno.test('release — suites in parallel, measurement, deploy, five questions, 
   assert(h.appended[0].endsWith('\n'));
   assertEquals([line.date, line.commit, line.codeVersion, line.corpusVersion, line.retrieval.hit6, line.result],
     ['2026-12-29T10:00:00.000Z', HEAD, 'deploy_9', '0123456789ab', 1, 'ok']);
+  assertEquals(line.deployed, true);
+  assertEquals(line.answers.length, 5);
+  assertEquals(line.answers[0], { name: 'fact ES', status: 200, answer: 'Luis trabaja en Complexity.' });
   for (const secret of ['synthetic-cli-token', 'synthetic-service']) {
     assert(!(h.text() + h.appended[0]).includes(secret), 'no secret is printed or stored');
   }
 });
 
-for (const [name, options, expected] of [
-  ['a dirty tree', { dirty: ' M index.html' }, 'not clean'],
-  ['a commit that is not origin/main', { origin: 'b'.repeat(40) }, 'origin/main'],
-  ['a failing suite', { failing: 'test:edge' }, 'test:edge'],
-  ['a retrieval loss', { measured: report(null) }, 'lost hit@6: alpha (es)'],
+for (const [name, options, expected, recorded] of [
+  ['a dirty tree', { dirty: ' M index.html' }, 'not clean', 0],
+  ['a commit that is not origin/main', { origin: 'b'.repeat(40) }, 'origin/main', 0],
+  ['a failing suite', { failing: 'test:edge' }, 'test:edge', 1],
+  // What stopped a known commit is recorded, though nothing was deployed.
+  ['a retrieval loss', { measured: report(null) }, 'lost hit@6: alpha (es)', 1],
 ] as const) {
   Deno.test(`release — ${name} stops before the deploy`, async () => {
     const h = harness(options);
     assertEquals(await release(h.deps), 1);
     assert(!h.deployed());
-    assertEquals([h.appended, h.requests], [[], []]);
+    assertEquals([h.appended.length, h.requests], [recorded, []]);
+    for (const line of h.appended) {
+      assertEquals(JSON.parse(line).deployed, false);
+      assertStringIncludes(JSON.parse(line).result, expected);
+    }
     assertStringIncludes(h.text(), expected);
   });
 }
@@ -130,11 +138,21 @@ Deno.test('release — a missing variable stops before anything runs', async () 
   assertStringIncludes(h.text(), 'SUPABASE_SECRET_CLI');
 });
 
-Deno.test('release — a failed deploy records nothing and asks no question', async () => {
+Deno.test('release — a failed deploy is recorded as not deployed and asks no question', async () => {
   const h = harness({ failing: 'deploy:chat' });
   assertEquals(await release(h.deps), 1);
-  assertEquals([h.appended, h.requests], [[], []]);
-  assert(!h.text().includes('synthetic-cli-token'));
+  assertEquals(h.requests, []);
+  const line = JSON.parse(h.appended[0]);
+  assertEquals([line.commit, line.deployed, line.answers], [HEAD, false, []]);
+  assertStringIncludes(line.result, 'deploy command failed');
+  assert(!(h.text() + h.appended[0]).includes('synthetic-cli-token'));
+});
+
+Deno.test('release — after a failed line, what was released before is the last one that was deployed', async () => {
+  const lines = [{ commit: 'c'.repeat(40), result: 'ok' }, { commit: 'd'.repeat(40), deployed: false }];
+  const h = harness({ failing: 'deploy:chat', released: lines.map((l) => JSON.stringify(l)).join('\n') + '\n' });
+  assertEquals(await release(h.deps), 1);
+  assertStringIncludes(h.text(), `Released before: ${'c'.repeat(40)}`);
 });
 
 const released = JSON.stringify({ commit: 'c'.repeat(40) }) + '\n';
@@ -155,3 +173,15 @@ for (const [name, options, expected] of AFTER_DEPLOY) {
     assertStringIncludes(JSON.parse(h.appended[0]).result, expected);
   });
 }
+
+Deno.test('release — the legacy question answered with the fallback fails the release, and keeps it', async () => {
+  const legacy = '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?';
+  const h = harness({ answers: { [legacy]: FALLBACK.es } });
+  assertEquals(await release(h.deps), 1);
+  assertStringIncludes(h.text(), 'Question "legacy" failed');
+  const line = JSON.parse(h.appended[0]);
+  assertEquals(line.answers.find((a: { name: string }) => a.name === 'legacy'),
+    { name: 'legacy', status: 200, answer: FALLBACK.es });
+  // The questions after it are asked all the same.
+  assertEquals(line.answers.length, 5);
+});

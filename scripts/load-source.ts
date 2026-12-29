@@ -1,7 +1,7 @@
 /**
  * The one way texts reach `documents`: embed everything, keep the current rows, measure retrieval,
  * replace, measure again, and put the old rows back when a case that was found is not. Every load
- * records a text version. No side effects here: the dependencies are in load-runtime.ts.
+ * records a text version, and so does a restore, with what was lost. No side effects here: the dependencies are in load-runtime.ts.
  */
 
 import { losses, type Report } from './eval-retrieval.ts';
@@ -82,16 +82,31 @@ interface Backup {
   path:   string;
 }
 
-async function restore(backups: Backup[], deps: LoadDeps): Promise<void> {
+/** Whether every source got its previous rows back. */
+async function restore(backups: Backup[], deps: LoadDeps): Promise<boolean> {
+  let restored = true;
   for (const { source, rows, path } of backups) {
     try {
       await deps.replace(source, rows);
       deps.log(`[load] Restored the previous ${rows.length} rows of "${source}".`);
     } catch (error) {
       deps.log(`[load] RESTORE FAILED for "${source}": ${message(error)}. The previous rows are in ${path}`);
+      restored = false;
     }
   }
   await clearCaches(backups.map(({ source }) => source), deps);
+  return restored;
+}
+
+/** Restores and leaves a row saying why. Failing to record it changes nothing else. */
+async function rollBack(backups: Backup[], why: Record<string, unknown>, name: string, deps: LoadDeps): Promise<void> {
+  const restored = await restore(backups, deps);
+  if (!backups.length) return;
+  try {
+    await deps.record(name, { restored, ...why });
+  } catch (error) {
+    deps.log(`[load] Recording the restore failed: ${message(error)}`);
+  }
 }
 
 export const summary = (report: Report) => ({
@@ -101,6 +116,21 @@ export const summary = (report: Report) => ({
   hit6:      report.metrics.reranked.all.hit6,
   complete6: report.complete.reranked.all.complete6,
 });
+
+/** The figures and the result of every question, so a stored row tells which one changed. */
+const evaluation = (report: Report) => ({
+  ...summary(report),
+  cases:         report.cases.map(({ name, lang, ranks }) => ({ name, lang, rank: ranks.reranked })),
+  completeCases: report.completeCases.map(({ name, lang, missing }) => ({ name, lang, missing: missing.reranked })),
+});
+
+/** The questions the search does not answer in full, one line each. */
+export const incomplete = (report: Report): string[] => [
+  ...report.cases.filter(({ ranks }) => ranks.reranked === null || ranks.reranked > 6)
+    .map(({ name, lang }) => `Not among the first 6: ${name} (${lang})`),
+  ...report.completeCases.filter(({ missing }) => missing.reranked.length)
+    .map(({ name, lang, missing }) => `Missing facts: ${name} (${lang}) ${missing.reranked.join(' ')}`),
+];
 
 function table(before: Report, after: Report): string {
   const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
@@ -155,7 +185,7 @@ export async function guardedLoad(
     } catch (error) {
       deps.log(`[load] Writing "${source}" failed: ${message(error)}`);
       // Including this one: a lost response does not tell whether it was written.
-      await restore(backups.slice(0, i + 1), deps);
+      await rollBack(backups.slice(0, i + 1), { failed: message(error) }, name, deps);
       return 1;
     }
   }
@@ -166,14 +196,16 @@ export async function guardedLoad(
       after = await deps.measure().catch(() => deps.measure());
     } catch (error) {
       deps.log(`[load] Retrieval could not be measured after the load: ${message(error)}`);
-      await restore(backups, deps);
+      await rollBack(backups, { failed: message(error) }, name, deps);
       return 1;
     }
     deps.log(table(before, after));
+    for (const line of incomplete(after)) deps.log(`[load] ${line}`);
     const lost = losses(before, after);
     if (lost.length) {
       for (const { metric, name: found } of lost) deps.log(`[load] lost ${metric}: ${found}`);
-      await restore(backups, deps);
+      await rollBack(backups, { ...evaluation(after), lost: lost.map(({ metric, name }) => ({ metric, name })) },
+        name, deps);
       deps.log('[load] The load was not kept.');
       return 1;
     }
@@ -181,7 +213,7 @@ export async function guardedLoad(
 
   let failed = false;
   try {
-    const version = await deps.record(name, after ? summary(after) : null);
+    const version = await deps.record(name, after ? evaluation(after) : null);
     deps.log(`[load] Loaded ${rows.flat().length} rows of ${name}. Text version ${version}.`);
   } catch (error) {
     deps.log(`[load] The rows are loaded, but recording the text version failed: ${message(error)}`);

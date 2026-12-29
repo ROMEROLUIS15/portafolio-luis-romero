@@ -638,7 +638,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     const answered = await ask();
     assert.deepEqual(answered.body, { answer: ANSWER, sources: ['profile-overview'] });
     assert.deepEqual(Object.keys(answered.row).sort(), ['attempts', 'chunks_retrieved', 'cited_count',
-      'code_version', 'corpus_version', 'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash',
+      'code_version', 'corpus_version', 'decision', 'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash',
       'model', 'outcome', 'provider', 'question', 'response_time_ms', 'retrieval', 'retrieval_ms',
       'session_token', 'stage', 'traffic']);
     // S16: what the search did, who decided, and with which code and texts.
@@ -659,8 +659,22 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.deepEqual(attemptLines.map(event => event.diagnosticId),
       Array(4).fill(answered.row.diagnostic_id));
 
+    // S22: the whole decision, with the reply and what every step said.
+    type Stored = { reply: string; draft?: string; failed?: string;
+      grade?: { asks: string; sources: Array<{ source: string; hash: string; evidence: number[] }> };
+      checks?: Array<{ sources: unknown[]; statements: Array<{ statement: string; kept: boolean; rule?: string }> }> };
+    const decided = (row: Record<string, unknown>) => row.decision as Stored;
+    const hash = await documentFingerprint(CONTENT);
+    const full = decided(answered.row);
+    assert.deepEqual([full.reply, full.draft, full.grade?.asks], [ANSWER, ANSWER, 'Fixture']);
+    assert.deepEqual(full.grade?.sources.map(s => [s.source, s.hash, s.evidence]), [['profile-overview', hash, [1]]]);
+    assert.deepEqual(full.checks?.map(c => [c.sources, c.statements.map(s => [s.statement, s.kept])]),
+      [[[{ source: 'profile-overview', hash }], [[ANSWER, true]]]]);
+
     openrouter = () => new Response('synthetic-private-body', { status: 429 });
     const busy = await ask();
+    assert.equal(decided(busy.row).reply, BUSY_MESSAGE.en);
+    assert.equal(decided(busy.row).grade?.asks, 'Fixture');
     assert.equal(busy.body.answer, BUSY_MESSAGE.en);
     assert.equal(busy.row.outcome, 'rate_limited');
     assert.equal((busy.row.attempts as unknown[]).length, 4);
@@ -676,6 +690,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       ['invalid_json', 'invalid_json', 'invalid_json']);
 
     assert.deepEqual(trace(invalid.row), stamped('writer', true, false));
+    assert.equal(decided(invalid.row).reply, FALLBACK.en);
 
     const empty = { provider: null, generation_ms: null, attempts: null };
     evidence = false;
@@ -683,11 +698,13 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.deepEqual(observed(noEvidence.row), { ...empty, outcome: 'no_evidence', embedding_ms: 10, retrieval_ms: 20 });
     assert.equal(noEvidence.row.diagnostic_id, null);
     assert.deepEqual(trace(noEvidence.row), ['similarity', { candidates: [] }, 'fixture_deploy_1', VERSION]);
+    assert.deepEqual(noEvidence.row.decision, { reply: FALLBACK.en });
 
     cached = { answer: ANSWER, sources: ['profile-overview'], created_at: new Date(time).toISOString() };
     const hit = await ask();
     assert.deepEqual(observed(hit.row), { ...empty, outcome: 'cache_hit', embedding_ms: null, retrieval_ms: null });
     assert.equal(hit.row.diagnostic_id, null);
+    assert.deepEqual(hit.row.decision, { reply: ANSWER });
     // Nothing was searched, so there is neither a trace nor a text version to store.
     assert.deepEqual([hit.row.stage, hit.row.code_version, 'retrieval' in hit.row, 'corpus_version' in hit.row],
       ['cache', 'fixture_deploy_1', false, false]);
@@ -721,9 +738,41 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
       assert.deepEqual(result.body, { answer: ANSWER, sources: ['profile-overview'] });
     }
 
+    // S23: a project without one of the optional columns still gets its row.
+    logWrite = () => Promise.resolve(rows.at(-1)!.decision === undefined
+      ? new Response(null, { status: 201 })
+      : Response.json({ code: 'PGRST204', message: 'synthetic-private-db-error' }, { status: 400 }));
+    // Let the writes of the cases above finish first.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const written = rows.length;
+    lines.length = 0;
+    await ask();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const optional = ['retrieval', 'stage', 'code_version', 'corpus_version', 'decision'];
+    const [refused, retried] = rows.slice(written);
+    assert.equal(rows.length, written + 2, 'one retry');
+    assert.deepEqual(retried,
+      Object.fromEntries(Object.entries(refused).filter(([column]) => !optional.includes(column))));
+    assert.deepEqual(lines.filter(line => line.includes('chat_logs')),
+      ['[chat] chat_logs insert failed; retrying without the optional columns']);
+    assert.equal(lines.join('\n').includes('synthetic-private'), false);
+
+    // Without a reply from the database the row may be there already: no second one.
+    logWrite = () => Promise.reject(new Error('synthetic-private-network-error'));
+    await ask();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(rows.length, written + 3, 'no retry');
+
     // S4, S13: the question is kept in its own column, on every row, and nowhere else.
     assert.deepEqual(rows.map(row => row.question), rows.map(() => QUESTION));
-    const stored = JSON.stringify(rows.map(({ session_token: _token, question: _question, ...row }) => row));
+    // The decision holds texts (S22), so only keys and identifiers are looked for in it.
+    const stored = JSON.stringify(rows.map(
+      ({ session_token: _token, question: _question, decision: _decision, ...row }) => row));
+    const decisions = JSON.stringify(rows.map(row => row.decision));
+    for (const forbidden of ['synthetic-private-body', 'synthetic-private-db', 'synthetic-groq-key',
+      'synthetic-openrouter-key', 'synthetic-service-key', IP]) {
+      assert.equal(decisions.includes(forbidden), false, forbidden);
+    }
     for (const forbidden of ['synthetic-private', 'synthetic-groq-key', 'synthetic-openrouter-key',
       'synthetic-service-key', IP, 'chunk-1', 'ABOUT LUIS']) {
       assert.equal(stored.includes(forbidden), false, forbidden);
@@ -840,6 +889,7 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
       assert.match(row.message_hash as string, /^[0-9a-f]{64}$/);
       assert.equal(row.question, QUESTION);
       assert.deepEqual([row.stage, 'retrieval' in row], ['error', false]);
+      assert.deepEqual(row.decision, { reply: 'internal_error' });
       assert.equal(background.length, 1, 'the insert outlives the response');
       assertNoContent();
     });
@@ -1157,6 +1207,9 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
           'langfuse.observation.metadata.outcome': 'answered', 'langfuse.observation.metadata.http_status': '200',
           'langfuse.observation.metadata.step': 'check' }),
       ]);
+      // S22: the texts are in the row; trace() above found none of them in the export.
+      assert.equal((rows[0].decision as { reply: string }).reply, ANSWER);
+      assert.equal(lines.join('\n').includes('synthetic-private'), false);
     });
 
     await t.step('cache hit', async () => {
@@ -1551,6 +1604,10 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
       assert.deepEqual([row.question, row.standalone_question], [FOLLOW_UP, STANDALONE]);
       assert.equal(row.message_hash, await sha256hex(FOLLOW_UP));
       assert.match(exports[0], /"name":"rewrite"/);
+      const { reply, rewrite: rewrites, rerank } = row.decision as {
+        reply: string; rewrite: Array<{ outcome: string }>; rerank: Array<{ outcome: string }> };
+      assert.deepEqual([reply, rewrites.map(a => a.outcome), rerank.map(a => a.outcome)],
+        ['A fixture answer.', ['rewritten'], ['reranked']]);
       assert.deepEqual(rewriteWarnings(), []);
       assertNoText();
     });

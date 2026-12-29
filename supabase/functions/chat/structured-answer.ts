@@ -21,8 +21,10 @@ import {
   STRUCTURED_MIN_ATTEMPT_MS,
   SYSTEM_CLOCK,
   splitSentences,
+  type DiscardedReply,
 } from './lib.ts';
 import { checkStatements, uncheckedAnswer, withoutOpener } from './claim-check.ts';
+import type { Evidence } from './decision.ts';
 import { gradeSources } from './grader.ts';
 import { generateJudgementAnswer } from './judgement-answer.ts';
 
@@ -43,6 +45,8 @@ const EXPLICIT_REFUSALS = [
   /^I (?:cannot|can['’]t) answer(?: (?:that|this))?(?: from (?:the )?available (?:facts|information))?(?:[.!?]|$)/i,
   /^No puedo responder(?: (?:a )?(?:eso|(?:esta|esa) pregunta))?(?: con (?:los (?:datos|hechos) disponibles|la información disponible))?(?:[.!?]|$)/i,
 ];
+
+export type { Evidence };
 
 /** needsContact: the details are still to be appended, so that the check never reads them. */
 type DraftAnswer = ChatAnswer & { needsContact?: true };
@@ -171,13 +175,6 @@ async function checkDraft(
   return { answer };
 }
 
-/** What a reply was built from, and the step that decided it. For the log only. */
-export interface Evidence {
-  stage?: 'grader' | 'writer' | 'check';
-  approved?: ChunkResult[];
-  cited?: ChunkResult[];
-}
-
 /**
  * Answers one question. The grader decides first whether any source answers it: with none, the
  * fixed "no" is sent and nothing is written. Only the approved sources reach the writer and the
@@ -206,7 +203,8 @@ export async function answerQuestion(
   };
   const startedAt = clock.now();
   const remaining = () => STRUCTURED_CHAIN_DEADLINE_MS - (clock.now() - startedAt);
-  const calls = { providers, fetchImpl, clock, observeAttempt };
+  const calls = { providers, fetchImpl, clock, observeAttempt,
+    observeDiscarded: (discarded: DiscardedReply) => note({ discarded }) };
   const fallback = { outcome: 'abstained' as const, answer: FALLBACK[lang], sources: [], citedCount: 0, verified: true };
 
   let graded: Awaited<ReturnType<typeof gradeSources>>;
@@ -214,12 +212,13 @@ export async function answerQuestion(
     graded = await gradeSources(message, chunks, { ...calls, chainMs: remaining() });
   } catch (err) {
     // Fails closed: without a grade nothing is written. A rate limit keeps its own reply.
+    note({ failed: 'grader' });
     if (err instanceof GroqRateLimitError) throw err;
     note({ stage: 'grader' });
     return uncheckedAnswer(lang);
   }
   const { approved, evidence, asksJudgement } = graded;
-  note({ approved });
+  note({ approved, grade: graded.grade });
   if (!approved.length || remaining() < STRUCTURED_MIN_ATTEMPT_MS) {
     note({ stage: 'grader' });
     return approved.length ? uncheckedAnswer(lang) : fallback;
@@ -229,7 +228,7 @@ export async function answerQuestion(
   // only the judgement answer, which names it as a criterion, reads one.
   const facts = approved.filter(chunk => chunk.source !== CRITERIA_SOURCE);
   if (facts.length < approved.length && (asksJudgement || !facts.length)) {
-    return await generateJudgementAnswer(message, approved, lang, { ...calls, remaining, observe: note });
+    return await generateJudgementAnswer(message, approved, lang, { ...calls, remaining, graded: chunks, observe: note });
   }
 
   const draft = await generateStructuredChatAnswer(message, facts, lang, {
@@ -240,9 +239,10 @@ export async function answerQuestion(
     note({ stage: 'writer' });
     return fallback;
   }
-  note({ stage: 'check' });
+  note({ stage: 'check', draft: draft.answer });
   const { needsContact, ...answered } = draft;
-  const checked = await checkDraft(message, draft.answer, facts, lang, { ...calls, chainMs: remaining() });
+  const checked = await checkDraft(message, draft.answer, facts, lang,
+    { ...calls, chainMs: remaining(), graded: chunks, observe: note });
   if (checked === 'unchecked') return uncheckedAnswer(lang);
   if (!checked) return fallback;
   return { ...answered, verified: true, answer: needsContact ? withContact(checked.answer, lang) : checked.answer };

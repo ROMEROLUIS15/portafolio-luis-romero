@@ -60,6 +60,25 @@ export interface Kept {
   quoted: ChunkResult[];
 }
 
+/** The rule that dropped a statement. */
+export type DropRule = 'no_text' | 'not_helpful' | 'no_quote' | 'wrong_owner' | 'figure' | 'name' | 'comparison'
+  | 'project' | 'no_verdict';
+
+/** What one reading said of one statement, and what the code decided. */
+export interface Judged extends Partial<Omit<Verdict, 'text'>> {
+  statement: string;
+  /** As it stays, or would have stayed. */
+  text?: string;
+  kept: boolean;
+  rule?: DropRule;
+}
+
+/** One reading of the answer. The sources are numbered in its quotes from 1. */
+export interface Reading {
+  sources: ChunkResult[];
+  statements: Judged[];
+}
+
 const STRING = { type: 'string' };
 // In this order: the model writes the evidence before it judges the text.
 const VERDICT = {
@@ -132,12 +151,6 @@ function sameOwner(owner: string, about: string): boolean {
   return a === 'luis' || b === 'luis' || a.includes(b) || b.includes(a);
 }
 
-/**
- * Decides what to show of a statement. A claim needs a quote that exists and belongs to whom it
- * speaks of, and every figure and project name of its text in the quoted sources. The question may
- * give a figure, never a project: that is how a detail of one project gets told as part of the one
- * asked about.
- */
 // Every source is about him, and most CV chunks never write his name.
 const SUBJECT = 'Luis Romero';
 
@@ -146,35 +159,48 @@ const namesIn = (text: string) =>
   [...text.matchAll(/(?<=[\p{L}\p{N},;:)"'] )\p{Lu}[\p{L}\p{N}]{2,}/gu)].map(([name]) => name);
 const hasWord = (text: string, word: string) => ` ${normalizeMessage(text)} `.includes(` ${normalizeMessage(word)} `);
 
+/**
+ * Decides what to show of a statement, or which rule drops it. A claim needs a quote that exists and
+ * belongs to whom it speaks of, and every figure and project name of its text in the quoted sources.
+ * The question may give a figure, never a project: that is how a detail of one project gets told as
+ * part of the one asked about. `graded` is every text the grader read for this question.
+ */
 function keep(
-  verdict: Verdict, original: string, sources: Source[], question: string, projects: string[],
-): Kept | undefined {
+  verdict: Verdict, original: string, sources: Source[], question: string, projects: string[], graded: string[],
+): { text: string; kept?: Kept; rule?: DropRule } {
   const { kind, helps, added } = verdict;
   // The chunks need not hold his contact details, so there is nothing to correct in that one.
   const text = added && kind !== 'contact' ? cleanAnswerText(verdict.text) : original;
-  if (!text) return undefined;
+  if (!text) return { text, rule: 'no_text' };
   // The chat is one more project: what is said of it needs a quote about it.
   const ofChat = /\b(?:chat|chatbot)\b/i.test(text);
-  const found = verdict.quotes.flatMap(({ source, quote, owner }) => {
+  // Those that are really in their source, whoever they belong to.
+  const quoted = verdict.quotes.flatMap(({ source, quote, owner }) => {
     const listed = sources[source - 1];
-    return listed && sameOwner(owner, verdict.about) && (!ofChat || sameOwner(owner, 'this chat')) && isQuoted(quote, listed.text, projects) ? [listed] : [];
+    return listed && isQuoted(quote, listed.text, projects) ? [{ listed, owner }] : [];
   });
-  const kept = { kind, text, quoted: found.map(({ chunk }) => chunk) };
+  const found = quoted.flatMap(({ listed, owner }) =>
+    sameOwner(owner, verdict.about) && (!ofChat || sameOwner(owner, 'this chat')) ? [listed] : []);
+  const kept = { text, kept: { kind, text, quoted: found.map(({ chunk }) => chunk) } };
   if (kind !== 'claim') return kept;
-  if (!helps || !found.length) return undefined;
+  const drop = (rule: DropRule) => ({ text, rule });
+  if (!helps) return drop('not_helpful');
+  if (!found.length) return drop(quoted.length ? 'wrong_owner' : 'no_quote');
   const evidence = found.map(source => `${source.text}\n${source.project ?? ''}`).join('\n');
   const known = new Set(figures(`${evidence}\n${question}`));
   // A comparison needs a source that speaks of the other side: real figures of his do not prove it.
   const spoken = new Set(normalizeMessage(evidence).split(' '));
   const compared = normalizeMessage(verdict.comparedWith).split(' ').filter(word => word.length > 3);
   // A name that only the visitor brought ("Google") is his premise, not something the sources state.
-  const read = [SUBJECT, ...sources.map(source => source.text)].join('\n');
+  const read = [SUBJECT, ...graded].join('\n');
   const brought = namesIn(question).filter(name => !hasWord(read, name));
-  return figures(text).every(figure => known.has(figure))
-      && !brought.some(name => hasWord(text, name))
-      && compared.every(word => spoken.has(word))
-      && projects.every(project => !namesProject(text, project) || namesProject(evidence, project))
-    ? kept : undefined;
+  if (!figures(text).every(figure => known.has(figure))) return drop('figure');
+  if (brought.some(name => hasWord(text, name))) return drop('name');
+  if (!compared.every(word => spoken.has(word))) return drop('comparison');
+  if (!projects.every(project => !namesProject(text, project) || namesProject(evidence, project))) {
+    return drop('project');
+  }
+  return kept;
 }
 
 interface CheckOptions {
@@ -184,6 +210,10 @@ interface CheckOptions {
   observeAttempt?: (event: LlmAttempt) => void;
   /** What is left of the question's deadline. */
   chainMs: number;
+  /** Every chunk the grader read, approved or not. */
+  graded: ChunkResult[];
+  /** Each reading of the answer, and a reading that failed. */
+  observe?: (found: { reading?: Reading; failed?: 'check' | 'second_check' }) => void;
 }
 
 /** For an answer that could not be checked: sent as written, one of them invented a comparison. */
@@ -249,19 +279,40 @@ export async function checkStatements(
         return review(first);
       })))).flat();
   }
+  const graded = opts.graded.map(chunk => chunkText(chunk));
+  const judgeAll = (results: Array<Verdict & { statement: number }>): Judged[] => statements.map((original, i) => {
+    const verdict = results.find(entry => entry.statement === i);
+    if (!verdict) return { statement: original, kept: false, rule: 'no_verdict' };
+    const { text, kept, rule } = keep(verdict, original, sources, question, projects, graded);
+    const { statement: _, text: _correction, ...said } = verdict;
+    return { statement: original, ...said, text, kept: Boolean(kept), ...(rule && { rule }) };
+  });
   const keepAll = (results: Array<Verdict & { statement: number }>) => statements.map((original, i) => {
     const verdict = results.find(entry => entry.statement === i);
-    return verdict && keep(verdict, original, sources, question, projects);
+    return verdict && keep(verdict, original, sources, question, projects, graded).kept;
   });
+  /** A reading that counts: reported, then applied. */
+  const apply = (results: Array<Verdict & { statement: number }>) => {
+    opts.observe?.({ reading: { sources: chunks, statements: judgeAll(results) } });
+    return keepAll(results);
+  };
   try {
     const results = await reviewAll();
-    const kept = keepAll(results);
+    const kept = apply(results);
     if (kept.some(result => result && result.kind !== 'missing')) return kept;
     // One reading is not enough to silence an answer that its sources do state.
     const stated = keepAll(results.map(verdict => ({ ...verdict, helps: true }))).some(result => result?.kind === 'claim');
     if (!stated || endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) return kept;
-    return keepAll(await reviewAll().catch(() => results));
+    let again: typeof results;
+    try {
+      again = await reviewAll();
+    } catch {
+      opts.observe?.({ failed: 'second_check' });
+      return kept;
+    }
+    return apply(again);
   } catch {
+    opts.observe?.({ failed: 'check' });
     return null;
   }
 }

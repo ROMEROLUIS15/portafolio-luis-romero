@@ -50,6 +50,7 @@ import {
   type LocalAiSession,
   type Turn,
 } from './lib.ts';
+import { buildDecision, type Decision } from './decision.ts';
 import { exportTrace, langfuseConfig, type Phase, type TraceTiming } from './langfuse.ts';
 import { resolveMessageLang } from './language.ts';
 import {
@@ -245,6 +246,7 @@ interface LogEntry {
   codeVersion?:    string | null;
   corpusVersion?:  string | null;
   search?:         SearchTrace;
+  decision?:       Decision;
 }
 
 /** Who decided the outcome. */
@@ -261,12 +263,23 @@ async function retrievalTrace(search: SearchTrace | undefined): Promise<Retrieva
   }
 }
 
-// The only place the question is written: the chat_logs.question and
-// standalone_question columns, which visitors cannot read and cleanup erases
-// after 90 days. Never log it elsewhere.
+/** As above: a decision that cannot be built is absent. */
+async function decisionTrace(decision: Decision | undefined): Promise<unknown> {
+  if (!decision) return undefined;
+  try {
+    return await buildDecision(decision);
+  } catch {
+    console.warn('[chat] decision trace failed');
+    return undefined;
+  }
+}
+
+// The only place the texts are written: the chat_logs.question,
+// standalone_question and decision columns, which visitors cannot read and
+// cleanup erases after 90 days. Never log them elsewhere.
 async function logRequest(opts: LogEntry): Promise<void> {
-  const retrieval = await retrievalTrace(opts.search);
-  const { error } = await supabaseAdmin.from('chat_logs').insert({
+  const [retrieval, decision] = await Promise.all([retrievalTrace(opts.search), decisionTrace(opts.decision)]);
+  const row = {
     session_token:    opts.sessionToken,
     traffic:          opts.traffic,
     lang:             opts.lang,
@@ -287,13 +300,24 @@ async function logRequest(opts: LogEntry): Promise<void> {
     embedding_ms:     opts.embeddingMs,
     retrieval_ms:     opts.retrievalMs,
     generation_ms:    opts.generationMs,
-    // Omitted when undefined, like standalone_question. These columns need migration 017.
+  };
+  // Omitted when undefined, like standalone_question. These columns need migrations 017 and 018.
+  const optional = {
     ...(retrieval === undefined ? {} : { retrieval }),
     ...(opts.stage === undefined ? {} : { stage: opts.stage }),
     ...(opts.codeVersion === undefined ? {} : { code_version: opts.codeVersion }),
     ...(opts.corpusVersion === undefined ? {} : { corpus_version: opts.corpusVersion }),
-  });
+    ...(decision === undefined ? {} : { decision }),
+  };
+  const insert = (values: Record<string, unknown>) => supabaseAdmin.from('chat_logs').insert(values);
 
+  let { error } = await insert({ ...row, ...optional });
+  // A migration still to be applied must not cost the row. Only when the database refused it:
+  // without its reply (no code) the row may be there already.
+  if (error?.code && Object.keys(optional).length) {
+    console.warn('[chat] chat_logs insert failed; retrying without the optional columns');
+    ({ error } = await insert(row));
+  }
   if (error) {
     console.warn('[chat] chat_logs insert failed');
   }
@@ -349,6 +373,9 @@ interface QuestionTrace {
   // Absent until it is read: a cached reply never does.
   corpusVersion?: string | null;
   search?:        SearchTrace;
+  // What the steps said, and the reply once there is one.
+  decision:       Omit<Decision, 'reply' | 'rewrite' | 'rerank'>;
+  reply?:         string;
 }
 
 interface RequestState {
@@ -384,6 +411,12 @@ function logQuestion(
     codeVersion:     CODE_VERSION,
     corpusVersion:   trace.corpusVersion,
     search:          trace.search,
+    decision:        trace.reply === undefined ? undefined : {
+      ...trace.decision,
+      reply:   trace.reply,
+      rewrite: trace.timing.rewrite?.attempts,
+      rerank:  trace.timing.rerank?.attempts,
+    },
   }, trace.timing, trace.startTime + elapsedMs);
   return elapsedMs;
 }
@@ -475,6 +508,7 @@ async function runRagPipeline(
   const { message, startTime } = trace;
   let { lang } = trace;
   const finish = (result: ChatResponse, event: Omit<Parameters<typeof emitChatTelemetry>[0], 'elapsedMs'>) => {
+    trace.reply = result.answer;
     const elapsedMs = logQuestion(trace, event.outcome,
       event.outcome === 'no_evidence' ? 0 : event.retrievedCount, event.citedCount, event.diagnosticId ?? null);
     emitChatTelemetry({ ...event, elapsedMs });
@@ -604,10 +638,13 @@ async function runRagPipeline(
         recorded.push(stored);
         emitChatModelAttempt({ ...event, diagnosticId });
       },
-      observe: ({ stage, approved, cited }) => {
+      observe: ({ stage, approved, cited, reading, discarded, ...steps }) => {
         if (stage) trace.stage = stage;
         if (approved) search.approved = approved;
         if (cited) search.cited = cited;
+        Object.assign(trace.decision, steps);
+        if (reading) (trace.decision.checks ??= []).push(reading);
+        if (discarded) (trace.decision.discarded ??= []).push(discarded);
       },
     });
     trace.generationMs = Date.now() - generationStart;
@@ -745,6 +782,7 @@ async function handleChatRequest(req: Request, state: RequestState): Promise<Res
     startTime: state.startTime, failure: 'unhandled_error', chunks: 0,
     timing: { startMs: state.startTime, rateLimit: state.rateLimit },
     diagnosticId: null, lastAttempt: null, attempts: null, embeddingMs: null, retrievalMs: null, generationMs: null,
+    decision: {},
   };
   return await runRagPipeline(state.question, corsHeaders);
 }
@@ -760,6 +798,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const trace = state.question;
     if (trace) {
       trace.stage = 'error';
+      trace.reply = 'internal_error';
       logQuestion(trace, trace.failure, trace.chunks, 0, trace.diagnosticId);
     }
     return new Response(JSON.stringify({ error: 'internal_error' }), {

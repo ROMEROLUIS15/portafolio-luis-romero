@@ -19,7 +19,7 @@ OpenRouter available as an optional paid fallback.
 ## Step 1 — Run database migrations
 
 Enable the `vector` extension under **Database → Extensions** in the Supabase
-Dashboard. Preview and apply migrations `001` through `017` with the CLI.
+Dashboard. Preview and apply migrations `001` through `018` with the CLI.
 
 ```bash
 supabase login
@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v20` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v23` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -74,9 +74,11 @@ chat still answers, but no `chat_logs` row is stored.
 Apply migration `016` before deploying `chat` with conversation memory. Without it the
 chat still answers, but the rows of rewritten follow-ups are not stored.
 
-Apply migration `017` before deploying this `chat` version (without it no `chat_logs` row
-is stored), before running any data script and before the Cronix workflow runs from `main`
-(both fail without it).
+Apply migration `017` before deploying this `chat` version, before running any data script
+and before the Cronix workflow runs from `main` (both fail without it).
+
+Apply migration `018` before deploying this `chat` version. If a column of `017` or `018`
+is missing, the row is still stored, without the optional columns, and the console says so.
 
 On this repository's project, deploy `chat` with `npm run release:chat` (see
 [Releasing](#releasing)). For a new project:
@@ -213,8 +215,8 @@ the widget, `client_timeout`, `client_network`, `client_http_error`,
 Question text lives only in the database, readable by the project owner (dashboard or
 `service_role` key), never by visitors. It is set to null after 90 days and the row
 stays. That cleanup is opportunistic, so on low traffic it can run late; run
-`SELECT * FROM public.cleanup_expired_chat_state();` to force it. `chat_logs` holds no answers, retrieved
-content, prompts, raw provider bodies, error messages, keys or cited IDs,
+`SELECT * FROM public.cleanup_expired_chat_state();` to force it. Outside `decision`, `chat_logs`
+holds no answers or retrieved content, and no column holds prompts, raw provider bodies, error messages, keys or cited IDs,
 and the question is never written to the console.
 
 With migration `017` each question also stores `stage` (which step decided: `cache`,
@@ -224,13 +226,22 @@ fingerprint of the text (never the text), positions, score and whether it was ap
 and cited. `chat-health.yml` checks the last day once a day and fails on any error or busy
 reply, 3 client reports, or over 30 % of at least 10 questions without an answer.
 
+With migration `018`, `decision` holds the whole decision of each question: the reply sent
+(also a cached one, `internal_error` on a failure), what the grader said, the draft or parts
+as written, and for each statement of the check its quotes, whether it stayed and the rule
+that dropped it (`no_text`, `not_helpful`, `no_quote`, `wrong_owner`, `figure`, `name`,
+`comparison`, `project`, `no_verdict`), plus the rewrite and re-ranking attempts. It holds
+texts: visitors cannot read it, it is erased after 90 days with the question, and it never
+goes to Langfuse or the console.
+
 ### Releasing
 
 `npm run release:chat` refuses a dirty tree or a commit that is not `origin/main`, runs the
-free suites, compares retrieval with `evals/retrieval-baseline.json`, deploys, asks four
+free suites, compares retrieval with `evals/retrieval-baseline.json`, deploys, asks five
 questions and checks their `chat_logs` rows. It needs `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` and `OPENROUTER_API_KEY` in `.env`.
-Apply migrations first. Each deploy adds a line to `evals/releases.jsonl`: commit it
+Apply migrations first. Each attempted deploy, good or bad, adds a line with the answers to
+`evals/releases.jsonl`: commit it
 afterwards; until then it does not block the next release.
 
 Read-only queries (rejected attempts, share answered by each step, busy rate, p50/p95 per

@@ -18,6 +18,7 @@ import {
   type LlmProvider,
 } from './lib.ts';
 import { checkStatements, type Kept, uncheckedAnswer } from './claim-check.ts';
+import type { Evidence } from './decision.ts';
 
 const PROMPT = `You are the assistant on the portfolio of Luis Romero, an AI and backend engineer. Visitors, often recruiters or technical leads, speak to you as if you were him: "you" and "your" mean Luis. You speak about him in the third person, like someone who knows his work well.
 
@@ -48,7 +49,8 @@ FACTS
 const PART_TYPES = ['position', 'fact', 'gap'] as const;
 const KINDS = ['judgement', 'fact'] as const;
 
-interface Draft {
+/** A judgement answer as written. */
+export interface Draft {
   kind: (typeof KINDS)[number];
   needsContact: boolean;
   parts: Array<{ type: (typeof PART_TYPES)[number]; text: string; sourceIds: unknown[] }>;
@@ -77,10 +79,12 @@ export async function generateJudgementAnswer(
     clock?: LlmClock;
     observeAttempt?: (event: LlmAttempt) => void;
     remaining: () => number;
-    observe?: (found: { stage?: 'writer' | 'check'; cited?: ChunkResult[] }) => void;
+    /** Every chunk the grader read. */
+    graded: ChunkResult[];
+    observe?: (found: Evidence) => void;
   },
 ): Promise<ChatAnswer & { verified: boolean }> {
-  const { remaining, observe, ...calls } = opts;
+  const { remaining, observe, graded, ...calls } = opts;
 
   async function write() {
     const byId = new Map(chunks.map((chunk, i) => [`chunk-${i + 1}`, chunk]));
@@ -120,6 +124,7 @@ export async function generateJudgementAnswer(
 
   /** Null when no position or fact survives: a gap alone is never an answer. */
   async function verify({ draft, byId }: Awaited<ReturnType<typeof write>>) {
+    observe?.({ judgement: draft });
     const parts = draft.parts.map(part => ({
       type: part.type,
       text: cleanAnswerText(part.text),
@@ -130,7 +135,8 @@ export async function generateJudgementAnswer(
     // Every cited chunk once: a part may turn out to be stated by the source of another.
     const checked = claims.length
       ? await checkStatements(message, claims.map(claim => claim.text),
-        [...new Set(claims.flatMap(claim => claim.chunks))], [...byId.values()], { ...calls, chainMs: remaining() })
+        [...new Set(claims.flatMap(claim => claim.chunks))], [...byId.values()],
+        { ...calls, chainMs: remaining(), graded, observe })
       : [];
     observe?.({ stage: claims.length ? 'check' : 'writer' });
     if (!checked) return uncheckedAnswer(lang);
