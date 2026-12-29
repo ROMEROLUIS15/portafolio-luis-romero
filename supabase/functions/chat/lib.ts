@@ -109,7 +109,7 @@ export const CRITERIA_SOURCE = 'profile-criteria';
 export const CACHE_TTL_DAYS = 7;
 /** A cached "no" expires sooner: a text loaded later may answer it. */
 export const FALLBACK_TTL_DAYS = 1;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v23';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v24';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -701,8 +701,10 @@ export function chunkText({ content }: ChunkResult, now = new Date()): string {
 export function splitSentences(text: string, lang: Lang): string[] {
   const sentences: string[] = [];
   for (const { segment } of new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)) {
-    // A blank line is a segment of its own: it stays with the sentence before it.
-    if (sentences.length && !segment.trim()) sentences[sentences.length - 1] += segment;
+    // A blank line is a segment of its own, and the dot of ".NET" reads as an end:
+    // both stay with the sentence before them, which ends only where a space follows.
+    const last = sentences.at(-1);
+    if (last && (!segment.trim() || !/\s$/.test(last))) sentences[sentences.length - 1] += segment;
     else sentences.push(segment);
   }
   return sentences;
