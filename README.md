@@ -691,8 +691,8 @@ En el proyecto de este repositorio, `chat` se despliega solo con
 corre las pruebas gratuitas, compara la búsqueda con la línea base, despliega, hace
 cuatro preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` y `OPENROUTER_API_KEY`. Cada
-despliegue agrega una línea a `evals/releases.jsonl`: confírmela en git antes del
-siguiente. Los comandos manuales de abajo quedan para un proyecto nuevo.
+despliegue agrega una línea a `evals/releases.jsonl`: confírmela en git
+después; mientras tanto no bloquea el siguiente despliegue. Los comandos manuales de abajo quedan para un proyecto nuevo.
 
 La línea base de respuestas (`evals/baseline.json`) no se renovó: hacerlo requiere una
 corrida paga.

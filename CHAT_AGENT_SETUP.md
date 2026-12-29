@@ -228,8 +228,8 @@ reply, 3 client reports, or over 30 % of at least 10 questions without an answer
 free suites, compares retrieval with `evals/retrieval-baseline.json`, deploys, asks four
 questions and checks their `chat_logs` rows. It needs `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` and `OPENROUTER_API_KEY` in `.env`.
-Apply migrations first. Each deploy adds a line to `evals/releases.jsonl`: commit it, or the
-next release does not count it as a pending change.
+Apply migrations first. Each deploy adds a line to `evals/releases.jsonl`: commit it
+afterwards; until then it does not block the next release.
 
 Read-only queries (rejected attempts, share answered by each step, busy rate, p50/p95 per
 phase, cost per day, failures, unanswered and most repeated questions) are in
