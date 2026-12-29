@@ -147,3 +147,69 @@ FROM public.chat_logs AS l
 LEFT JOIN LATERAL jsonb_array_elements(l.attempts) WITH ORDINALITY AS a(attempt, step) ON true
 WHERE l.session_token = '00000000-0000-4000-8000-000000000000'
 ORDER BY l.created_at, a.step;
+
+-- The queries below need migration 017.
+
+-- What the search did for one question (replace the zeros with its diagnostic_id, or filter by id):
+-- each candidate and who dropped it. `text` is null when that wording is no longer stored.
+SELECT l.created_at, l.outcome, l.stage, l.question, l.retrieval->>'topScore' AS top_score,
+       (c.entry->>'search')::int AS search,
+       (c.entry->>'rerank')::int AS rerank,
+       c.entry->>'score'         AS score,
+       CASE
+         WHEN (c.entry->>'cited')::boolean    THEN 'none: cited'
+         WHEN (c.entry->>'approved')::boolean THEN 'writer: approved, not cited'
+         WHEN c.entry ? 'approved'            THEN 'grader'
+         WHEN l.stage IN ('similarity', 'rerank_cut') THEN l.stage
+         WHEN c.entry ? 'rerank'              THEN 're-ranker'
+         ELSE 'search'
+       END AS dropped_by,
+       c.entry->>'source' AS source,
+       c.entry->>'hash'   AS hash,
+       (SELECT left(d.content, 120) FROM public.documents AS d
+        WHERE public.document_fingerprint(d.content) = c.entry->>'hash' LIMIT 1) AS text
+FROM public.chat_logs AS l
+CROSS JOIN LATERAL jsonb_array_elements(l.retrieval->'candidates') AS c(entry)
+WHERE l.diagnostic_id = '00000000-0000-4000-8000-000000000000'
+ORDER BY rerank NULLS LAST, search;
+
+-- Abstentions by the step that decided them, per code and text version (last 7 days).
+SELECT traffic, stage, code_version, corpus_version,
+       count(*) AS abstentions,
+       min(created_at) AS first_at,
+       max(created_at) AS last_at
+FROM public.chat_logs
+WHERE created_at >= now() - interval '7 days'
+  AND outcome IN ('abstained', 'no_evidence', 'invalid_output', 'invalid_evidence')
+GROUP BY 1, 2, 3, 4
+ORDER BY traffic DESC, last_at DESC, abstentions DESC;
+
+-- The same question across versions (replace the text; case and surrounding spaces are ignored).
+-- A cached reply has no text version: it was written by an earlier one.
+SELECT created_at, traffic, outcome, stage, cited_count, retrieval->>'topScore' AS top_score,
+       code_version, corpus_version,
+       (SELECT string_agg(c.entry->>'hash', ' ' ORDER BY c.entry->>'hash')
+        FROM jsonb_array_elements(retrieval->'candidates') AS c(entry)
+        WHERE (c.entry->>'cited')::boolean) AS cited_texts
+FROM public.chat_logs
+WHERE lower(btrim(question)) = lower(btrim('¿Dónde vives?'))
+ORDER BY created_at DESC
+LIMIT 50;
+
+-- What changed between two text versions (replace both; see SELECT * FROM public.corpus_versions).
+WITH texts AS (
+  SELECT DISTINCT ON (v.version, f.entry) v.version, f.entry
+  FROM public.corpus_versions AS v
+  CROSS JOIN LATERAL jsonb_array_elements(v.fingerprints) AS f(entry)
+  WHERE v.version IN ('000000000000', '111111111111')
+),
+before AS (SELECT entry FROM texts WHERE version = '000000000000'),
+after AS (SELECT entry FROM texts WHERE version = '111111111111')
+SELECT CASE WHEN b.entry IS NULL THEN 'added' ELSE 'removed' END AS change,
+       coalesce(a.entry, b.entry)->>'source' AS source,
+       coalesce(a.entry, b.entry)->>'lang'   AS lang,
+       coalesce(a.entry, b.entry)->>'hash'   AS hash
+FROM before AS b
+FULL JOIN after AS a ON a.entry = b.entry
+WHERE a.entry IS NULL OR b.entry IS NULL
+ORDER BY source, lang, change;

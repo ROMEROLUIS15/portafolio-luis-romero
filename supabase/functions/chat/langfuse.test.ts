@@ -164,3 +164,12 @@ Deno.test('langfuse payload: one rewrite generation per attempt, without text', 
   const [unresolved] = spansFor([limited]);
   assert.deepEqual([unresolved.own.level, unresolved.own.status_message], ['WARNING', 'http_error']);
 });
+
+Deno.test('langfuse payload: stage, versions and best score are trace metadata', () => {
+  const [root] = spansOf({ ...INPUT, stage: 'check', codeVersion: 'deploy_7', corpusVersion: '1f9b3995087b',
+    topScore: 0.912 });
+  const read = Object.fromEntries(root.attributes.map(({ key, value }) =>
+    [key.replace('langfuse.trace.metadata.', ''), value.stringValue]));
+  assert.deepEqual([read.stage, read.code_version, read.corpus_version, read.top_score],
+    ['check', 'deploy_7', '1f9b3995087b', '0.912']);
+});

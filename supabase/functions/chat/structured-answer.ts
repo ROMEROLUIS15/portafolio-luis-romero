@@ -57,7 +57,9 @@ function repeatedSourceIds(raw: string): unknown[] {
   return lists.map(([, list]) => JSON.parse(list) as unknown[]).findLast(list => list.length) ?? [];
 }
 
-function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang): DraftAnswer {
+function parseAnswer(
+  raw: string, sourceById: ReadonlyMap<string, string>, lang: Lang, onCited?: (ids: string[]) => void,
+): DraftAnswer {
   const value = parseJsonObject(raw);
   const { status, needsContact, answer, sourceIds } = value;
   if ((status !== 'answered' && status !== 'abstained') || typeof answer !== 'string'
@@ -81,6 +83,7 @@ function parseAnswer(raw: string, sourceById: ReadonlyMap<string, string>, lang:
     sources.add(source);
   }
   if (!cited.size) throw new InvalidLlmResponseError('invalid_evidence', 'no_citation');
+  onCited?.([...cited]);
   return { outcome: 'answered', answer: text, sources: [...sources], citedCount: cited.size,
     ...(needsContact === true ? { needsContact } : {}) };
 }
@@ -102,6 +105,8 @@ export async function generateStructuredChatAnswer(
     chainMs?: number;
     /** The sentences that answer: among whole chunks the model could miss the one with the figure. */
     evidence?: string[];
+    /** The chunks an accepted answer cites. */
+    observeCited?: (cited: ChunkResult[]) => void;
   },
 ): Promise<DraftAnswer> {
   const sourceById = new Map<string, string>();
@@ -128,12 +133,21 @@ export async function generateStructuredChatAnswer(
       },
     },
   };
-  const { evidence = [], ...calls } = opts;
+  const { evidence = [], observeCited, ...calls } = opts;
+  const chunkById = new Map([...sourceById.keys()].map((id, i) => [id, chunks[i]]));
+  const onCited = (ids: string[]) => {
+    try {
+      observeCited?.(ids.map(id => chunkById.get(id)!));
+    } catch {
+      // An observer never changes the answer.
+    }
+  };
   const system = [buildSystemPrompt(promptChunks, lang, message), RULES[lang],
     ...evidence.length ? [`${EVIDENCE[lang]}\n${evidence.map(sentence => `- ${sentence}`).join('\n')}`] : []];
   return await callLlmWithFallback(system.join('\n\n'), message, {
     ...calls,
-    protocol: { responseFormat, observeAttempt: opts.observeAttempt, decode: raw => parseAnswer(raw, sourceById, lang) },
+    protocol: { responseFormat, observeAttempt: opts.observeAttempt,
+      decode: raw => parseAnswer(raw, sourceById, lang, onCited) },
   });
 }
 
@@ -157,6 +171,13 @@ async function checkDraft(
   return { answer };
 }
 
+/** What a reply was built from, and the step that decided it. For the log only. */
+export interface Evidence {
+  stage?: 'grader' | 'writer' | 'check';
+  approved?: ChunkResult[];
+  cited?: ChunkResult[];
+}
+
 /**
  * Answers one question. The grader decides first whether any source answers it: with none, the
  * fixed "no" is sent and nothing is written. Only the approved sources reach the writer and the
@@ -172,9 +193,17 @@ export async function answerQuestion(
     fetchImpl?: typeof fetch;
     clock?: LlmClock;
     observeAttempt?: (event: LlmAttempt) => void;
+    observe?: (found: Evidence) => void;
   },
 ): Promise<ChatAnswer & { verified: boolean }> {
   const { providers, fetchImpl, clock = SYSTEM_CLOCK, observeAttempt } = opts;
+  const note = (found: Evidence) => {
+    try {
+      opts.observe?.(found);
+    } catch {
+      // An observer never changes the answer.
+    }
+  };
   const startedAt = clock.now();
   const remaining = () => STRUCTURED_CHAIN_DEADLINE_MS - (clock.now() - startedAt);
   const calls = { providers, fetchImpl, clock, observeAttempt };
@@ -186,23 +215,32 @@ export async function answerQuestion(
   } catch (err) {
     // Fails closed: without a grade nothing is written. A rate limit keeps its own reply.
     if (err instanceof GroqRateLimitError) throw err;
+    note({ stage: 'grader' });
     return uncheckedAnswer(lang);
   }
   const { approved, evidence, asksJudgement } = graded;
-  if (!approved.length) return fallback;
-  if (remaining() < STRUCTURED_MIN_ATTEMPT_MS) return uncheckedAnswer(lang);
+  note({ approved });
+  if (!approved.length || remaining() < STRUCTURED_MIN_ATTEMPT_MS) {
+    note({ stage: 'grader' });
+    return approved.length ? uncheckedAnswer(lang) : fallback;
+  }
 
   // A criterion says what he would do. Told as a fact it became an event that never happened, so
   // only the judgement answer, which names it as a criterion, reads one.
   const facts = approved.filter(chunk => chunk.source !== CRITERIA_SOURCE);
   if (facts.length < approved.length && (asksJudgement || !facts.length)) {
-    return await generateJudgementAnswer(message, approved, lang, { ...calls, remaining });
+    return await generateJudgementAnswer(message, approved, lang, { ...calls, remaining, observe: note });
   }
 
   const draft = await generateStructuredChatAnswer(message, facts, lang, {
     ...calls, evidence, chainMs: remaining(), observeAttempt: attempt => observeAttempt?.({ ...attempt, step: 'answer' }),
+    observeCited: cited => note({ cited }),
   });
-  if (draft.outcome !== 'answered') return fallback;
+  if (draft.outcome !== 'answered') {
+    note({ stage: 'writer' });
+    return fallback;
+  }
+  note({ stage: 'check' });
   const { needsContact, ...answered } = draft;
   const checked = await checkDraft(message, draft.answer, facts, lang, { ...calls, chainMs: remaining() });
   if (checked === 'unchecked') return uncheckedAnswer(lang);

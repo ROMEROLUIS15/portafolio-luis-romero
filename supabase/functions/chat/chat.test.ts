@@ -92,7 +92,8 @@ import { AVAILABILITY, GROUNDING } from './eval-cases.ts';
 import { REPHRASED } from './eval-rephrased.ts';
 import { UNSEEN_MESSAGES } from './language-cases.ts';
 import { resolveMessageLang } from './language.ts';
-import { answerQuestion, emitChatModelAttempt, generateStructuredChatAnswer } from './structured-answer.ts';
+import { buildRetrievalTrace, codeVersion, corpusVersion, documentFingerprint } from './retrieval-trace.ts';
+import { answerQuestion, emitChatModelAttempt, type Evidence, generateStructuredChatAnswer } from './structured-answer.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -2493,4 +2494,117 @@ Deno.test('claim check — what is missing and contact details need no quote', a
 Deno.test('judgement — different wording is not a reason to leave the opening empty', async () => {
   const { sent } = await question([CRITERION], { judgement: () => parts([part('fact', 'He measures first.', 'chunk-1')]) });
   assertStringIncludes(of(sent, 'judgement').system, 'however it is worded');
+});
+
+// ─── Retrieval trace (chat-observability S16) ────────────────────────────────
+
+const found = (id: number, content: string, source = 'cv.md') =>
+  ({ ...chunk(0.9, { content, source }), id: BigInt(id) }) as ChunkResult;
+
+Deno.test('fingerprint — the same value document_fingerprint computes in the database', async () => {
+  // The constant of supabase/tests/chat_retrieval_trace.test.sql.
+  assertEquals(await documentFingerprint('Mérida — ¿añadió pruebas? 🚀'), '1f9b3995087b');
+});
+
+Deno.test('versions — only a short plain token or a 12 hex version is stored', () => {
+  assertEquals(codeVersion('abcd1234_5f0e-41d2_75'), 'abcd1234_5f0e-41d2_75');
+  for (const bad of [undefined, '', 'a b', 'x'.repeat(129), 'https://x/y']) assertEquals(codeVersion(bad), null);
+  assertEquals(corpusVersion('1f9b3995087b'), '1f9b3995087b');
+  for (const bad of [null, 12, '1f9b3995087', '1F9B3995087B']) assertEquals(corpusVersion(bad), null);
+});
+
+Deno.test('retrieval trace — positions, scores, who reached the grader, who was approved and cited', async () => {
+  const retrieved = Array.from({ length: 9 }, (_, i) => found(i + 1, `text ${i + 1}`));
+  // The re-ranker reverses the order and scores only eight of them.
+  const ranking = [8, 7, 6, 5, 4, 3, 2, 1].map((index, i) => ({ index, score: 0.9 - i * 0.10001 }));
+  const finalists = ranking.slice(0, 6).map(({ index }) => retrieved[index]);
+  const trace = await buildRetrievalTrace({
+    retrieved, ranking, finalists,
+    // The grader can hand on a cut copy of a chunk; it is still the same chunk.
+    approved: [{ ...retrieved[8], content: 'cut' }], cited: [retrieved[8]],
+  });
+  assertEquals(trace.topScore, 0.9);
+  assertEquals(trace.candidates.length, 9);
+  assertEquals(trace.candidates[8], { source: 'cv.md', hash: await documentFingerprint('text 9'), search: 9,
+    rerank: 1, score: 0.9, approved: true, cited: true });
+  assertEquals(trace.candidates[3], { source: 'cv.md', hash: await documentFingerprint('text 4'), search: 4,
+    rerank: 6, score: 0.4, approved: false, cited: false });
+  // Among the first six of the search but not among the finalists: it never reached the grader.
+  assertEquals(Object.keys(trace.candidates[0]), ['source', 'hash', 'search']);
+  assertEquals(trace.candidates[1], { source: 'cv.md', hash: await documentFingerprint('text 2'), search: 2,
+    rerank: 8, score: 0.2 });
+  assertEquals(JSON.stringify(trace).includes('text '), false);
+});
+
+Deno.test('retrieval trace — without re-ranking there are no scores, and at most 40 candidates', async () => {
+  const retrieved = Array.from({ length: 45 }, (_, i) => found(i + 1, `text ${i + 1}`));
+  const trace = await buildRetrievalTrace({ retrieved, finalists: retrieved.slice(0, 2) });
+  assertEquals([trace.topScore, trace.candidates.length], [undefined, 40]);
+  assertEquals(Object.keys(trace.candidates[0]), ['source', 'hash', 'search', 'approved', 'cited']);
+});
+
+Deno.test('rerank — the score of every candidate comes out without changing order or attempts', async () => {
+  const reranked = await rerankChunks('q', [POOL[0], POOL[1]], {
+    rerankers: [OPENROUTER],
+    ...rerankFetch({ openrouter: () => Response.json(openrouterBody(scores([0, 0.2], [1, 0.4]))) }),
+  });
+  assertEquals(reranked.ranking, [{ index: 1, score: 0.4 }, { index: 0, score: 0.2 }]);
+  assertEquals(reranked.chunks, [POOL[1], POOL[0]]);
+  assertEquals('scores' in reranked.attempts[0], false);
+});
+
+async function observed(chunks: ChunkResult[], replies: Partial<Record<Kind, Reply>>) {
+  const seen: Evidence = {};
+  const { fetchImpl } = { fetchImpl: (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init!.body));
+    const request = { kind: SCHEMAS[body.response_format?.json_schema.name] ?? 'answer' as Kind,
+      system: body.messages[0].content, user: body.messages[1].content, body };
+    const reply = (replies[request.kind as Kind]
+      ?? (request.kind === 'grade' ? graded(undefined, Boolean(replies.judgement)) : unchanged))(request, { time: 0 });
+    return Promise.resolve(reply instanceof Response ? reply : respond(JSON.stringify(reply)));
+  } };
+  const result = await answerQuestion('Synthetic question about 2026?', chunks, 'en', {
+    providers: buildProviders({ openrouter: 'o' }), clock: fakeClock().clock,
+    fetchImpl: fetchImpl as typeof fetch, observe: part => Object.assign(seen, part),
+  });
+  return { seen, result };
+}
+
+Deno.test('evidence — the approved and cited chunks and the deciding stage are observed', async () => {
+  const chunks = [found(1, WORK.content), found(2, NEAR.content, 'near.md')];
+  const answer = () => written('He built a queue.');
+  const ids = (seen: Evidence) => [seen.stage, seen.approved?.map(c => c.id), seen.cited?.map(c => c.id)];
+  assertEquals(ids((await observed(chunks, { answer })).seen), ['check', [1n, 2n], [1n]]);
+  assertEquals(ids((await observed(chunks, { grade: gradedAs([], []) })).seen), ['grader', [], undefined]);
+  assertEquals(ids((await observed(chunks, { grade: () => status(500) })).seen), ['grader', undefined, undefined]);
+  assertEquals(ids((await observed(chunks, { answer: () => nothing })).seen), ['writer', [1n, 2n], undefined]);
+  assertEquals((await observed(chunks, { answer, check: () => status(500) })).seen.stage, 'check');
+});
+
+Deno.test('evidence — the judgement writer reports its citations too', async () => {
+  const chunks = [found(1, CRITERION.content, CRITERIA_SOURCE)];
+  const { seen } = await observed(chunks,
+    { judgement: () => parts([part('position', 'He measures first.', 'chunk-1')]) });
+  assertEquals([seen.stage, seen.cited?.map(c => c.id)], ['check', [1n]]);
+  const empty = await observed(chunks, { judgement: () => parts([]) });
+  assertEquals([empty.seen.stage, empty.seen.cited], ['writer', undefined]);
+});
+
+Deno.test('evidence — an observer that throws changes nothing', async () => {
+  const chunks = [found(1, WORK.content)];
+  const run = (observe?: () => void) => {
+    const { clock } = fakeClock();
+    return answerQuestion('Synthetic question about 2026?', chunks, 'en', {
+      providers: buildProviders({ openrouter: 'o' }), clock, observe,
+      fetchImpl: ((_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init!.body));
+        const system = body.messages[0].content;
+        const kind = SCHEMAS[body.response_format?.json_schema.name];
+        const request = { kind, system, user: body.messages[1].content, body };
+        return Promise.resolve(respond(JSON.stringify(kind === 'grade' ? graded()(request, { time: 0 })
+          : kind === 'check' ? unchanged(request, { time: 0 }) : written('He built a queue.'))));
+      }) as typeof fetch,
+    });
+  };
+  assertEquals(await run(() => { throw new Error('boom'); }), await run());
 });

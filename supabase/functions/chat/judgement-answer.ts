@@ -77,9 +77,10 @@ export async function generateJudgementAnswer(
     clock?: LlmClock;
     observeAttempt?: (event: LlmAttempt) => void;
     remaining: () => number;
+    observe?: (found: { stage?: 'writer' | 'check'; cited?: ChunkResult[] }) => void;
   },
 ): Promise<ChatAnswer & { verified: boolean }> {
-  const { remaining, ...calls } = opts;
+  const { remaining, observe, ...calls } = opts;
 
   async function write() {
     const byId = new Map(chunks.map((chunk, i) => [`chunk-${i + 1}`, chunk]));
@@ -131,6 +132,7 @@ export async function generateJudgementAnswer(
       ? await checkStatements(message, claims.map(claim => claim.text),
         [...new Set(claims.flatMap(claim => claim.chunks))], [...byId.values()], { ...calls, chainMs: remaining() })
       : [];
+    observe?.({ stage: claims.length ? 'check' : 'writer' });
     if (!checked) return uncheckedAnswer(lang);
 
     const kept: Kept[] = [];
@@ -148,6 +150,7 @@ export async function generateJudgementAnswer(
     // What only says that a detail is missing cites nothing and never stands alone.
     if (!kept.some(({ kind }) => kind !== 'missing')) return null;
     const cited = new Set(kept.flatMap(({ kind, quoted }) => kind === 'missing' ? [] : quoted));
+    observe?.({ cited: [...cited] });
     const answer = kept.map(({ text }) => /[.!?…]$/.test(text) ? text : `${text}.`).join(' ');
     return {
       outcome: 'answered' as const,

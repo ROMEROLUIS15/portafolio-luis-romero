@@ -264,6 +264,8 @@ export interface RerankResult<T> {
   outcome:      RerankOutcome;
   /** The relevance of the best chunk; absent when nothing was re-ranked. */
   topScore?:    number;
+  /** Every scored candidate, best first; `index` points into the chunks passed in. */
+  ranking?:     { index: number; score: number }[];
   httpStatus?:  number;
   costUsd?:     number;
   totalTokens?: number;
@@ -280,7 +282,7 @@ export function rerankWarnings(attempts: RerankAttempt[]): RerankAttempt[] {
     a.outcome !== 'reranked' && !(resolved && a.provider === 'voyage' && a.httpStatus === 429));
 }
 
-type Ranking = { order: number[]; topScore: number };
+type Ranking = { order: number[]; scores: number[]; topScore: number };
 type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & Partial<Ranking>;
 
 const nonNegative = (value: unknown) =>
@@ -297,7 +299,7 @@ function rerankOrder(results: unknown, size: number, needed: number): Ranking | 
     scored.set(index, score);
   }
   const best = [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-  return { order: best.map(([index]) => index), topScore: best[0]?.[1] ?? 0 };
+  return { order: best.map(([index]) => index), scores: best.map(([, score]) => score), topScore: best[0]?.[1] ?? 0 };
 }
 
 async function rerankOnce(
@@ -380,12 +382,13 @@ export async function rerankChunks<T extends { content: string; similarity: numb
   const attempts: RerankAttempt[] = [];
   let order: number[] | undefined;
   let topScore: number | undefined;
+  let scores: number[] = [];
 
   for (const [i, reranker] of rerankers.entries()) {
     const start = now();
     const remaining = deadline - start;
     if (remaining <= 0) break;
-    const { order: ranked, topScore: best, ...reply } = await rerankOnce(
+    const { order: ranked, scores: given, topScore: best, ...reply } = await rerankOnce(
       reranker, message, documents, needed, fetchImpl,
       i === rerankers.length - 1 ? remaining : Math.min(attemptTimeoutMs, remaining));
     attempts.push({
@@ -393,6 +396,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
       latencyMs: Math.max(0, Math.round(now() - start)),
     });
     order = ranked;
+    scores = given ?? [];
     topScore = best;
     if (order) break;
   }
@@ -404,6 +408,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
     // With no attempt there was no time or no provider for one.
     outcome: last?.outcome ?? 'timeout',
     topScore,
+    ranking: order?.map((index, i) => ({ index, score: scores[i] })),
     httpStatus: last?.httpStatus,
     costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : undefined,
     totalTokens: last?.totalTokens,

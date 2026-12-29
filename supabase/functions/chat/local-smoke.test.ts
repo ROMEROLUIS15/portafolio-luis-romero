@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { BUSY_MESSAGE, cacheKey, FALLBACK, GROQ_URL, OPENROUTER_URL, RERANK_URL, sha256hex,
   VOYAGE_RERANK_URL } from './lib.ts';
+import { documentFingerprint } from './retrieval-trace.ts';
 
 const PORTFOLIO_ORIGIN = 'https://portfolio.fixture.invalid';
 const SUPABASE_ORIGIN = 'https://supabase.fixture.invalid';
@@ -138,6 +139,8 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         return getterUnavailable ? Response.json({ code: 'PGRST202' }, { status: 404 }) : Response.json(cronixGeneration);
       case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/get_profile_metrics_cache_generation`:
         return Response.json(null);
+      case `POST ${SUPABASE_ORIGIN}/rest/v1/rpc/current_corpus_version`:
+        return Response.json('1f9b3995087b');
       case `POST ${SUPABASE_ORIGIN}/rest/v1/chat_logs`: {
         const { session_token } = await request.json();
         logged.get(session_token)?.resolve();
@@ -552,7 +555,10 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
   const ANSWER = 'synthetic-private-answer about a software engineer.';
   const CONTENT = 'synthetic-private-retrieved content';
   const IP = '192.0.2.55';
-  const env: Record<string, string> = { ...ENV_FIXTURE, OPENROUTER_API_KEY: 'synthetic-openrouter-key' };
+  const env: Record<string, string> = { ...ENV_FIXTURE, OPENROUTER_API_KEY: 'synthetic-openrouter-key',
+    DENO_DEPLOYMENT_ID: 'fixture_deploy_1' };
+  const VERSION = '1f9b3995087b';
+  let version = () => Response.json(VERSION);
   const restore = { serve: Deno.serve, getEnv: Deno.env.get, fetch: globalThis.fetch, info: console.info,
     warn: console.warn, now: Date.now };
   const lines: string[] = [];
@@ -585,6 +591,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     if (request.url === OPENROUTER_URL) { time += 40; return openrouter(); }
     if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
     if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/current_corpus_version')) return version();
     if (path.endsWith('/embed')) { time += 10; return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] }); }
     if (path.endsWith('/match_documents_hybrid')) {
       time += 20;
@@ -631,9 +638,16 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     const answered = await ask();
     assert.deepEqual(answered.body, { answer: ANSWER, sources: ['profile-overview'] });
     assert.deepEqual(Object.keys(answered.row).sort(), ['attempts', 'chunks_retrieved', 'cited_count',
-      'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash', 'model', 'outcome', 'provider',
-      'question', 'response_time_ms', 'retrieval_ms',
-      'session_token', 'traffic']);
+      'code_version', 'corpus_version', 'diagnostic_id', 'embedding_ms', 'generation_ms', 'lang', 'message_hash',
+      'model', 'outcome', 'provider', 'question', 'response_time_ms', 'retrieval', 'retrieval_ms',
+      'session_token', 'stage', 'traffic']);
+    // S16: what the search did, who decided, and with which code and texts.
+    const candidate = { source: 'profile-overview', hash: await documentFingerprint(CONTENT), search: 1 };
+    const trace = (row: Record<string, unknown>) =>
+      [row.stage, row.retrieval, row.code_version, row.corpus_version];
+    const stamped = (stage: string, approved: boolean, cited: boolean) =>
+      [stage, { candidates: [{ ...candidate, approved, cited }] }, 'fixture_deploy_1', VERSION];
+    assert.deepEqual(trace(answered.row), stamped('check', true, true));
     assert.deepEqual(observed(answered.row), { outcome: 'answered', provider: 'openrouter', embedding_ms: 10,
       retrieval_ms: 20, generation_ms: 130, attempts: [
         { provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'answered', httpStatus: 200, step: 'grade' },
@@ -651,6 +665,7 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.equal(busy.row.outcome, 'rate_limited');
     assert.equal((busy.row.attempts as unknown[]).length, 4);
     assert.equal(busy.row.generation_ms, 130);
+    assert.deepEqual(trace(busy.row), stamped('writer', true, false));
 
     groq = () => Response.json({ choices: [{ message: { content: 'synthetic-private-prose' } }] });
     openrouter = groq;
@@ -660,16 +675,39 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
     assert.deepEqual((invalid.row.attempts as Array<{ reason: string }>).slice(1).map(a => a.reason),
       ['invalid_json', 'invalid_json', 'invalid_json']);
 
+    assert.deepEqual(trace(invalid.row), stamped('writer', true, false));
+
     const empty = { provider: null, generation_ms: null, attempts: null };
     evidence = false;
     const noEvidence = await ask();
     assert.deepEqual(observed(noEvidence.row), { ...empty, outcome: 'no_evidence', embedding_ms: 10, retrieval_ms: 20 });
     assert.equal(noEvidence.row.diagnostic_id, null);
+    assert.deepEqual(trace(noEvidence.row), ['similarity', { candidates: [] }, 'fixture_deploy_1', VERSION]);
 
     cached = { answer: ANSWER, sources: ['profile-overview'], created_at: new Date(time).toISOString() };
     const hit = await ask();
     assert.deepEqual(observed(hit.row), { ...empty, outcome: 'cache_hit', embedding_ms: null, retrieval_ms: null });
     assert.equal(hit.row.diagnostic_id, null);
+    // Nothing was searched, so there is neither a trace nor a text version to store.
+    assert.deepEqual([hit.row.stage, hit.row.code_version, 'retrieval' in hit.row, 'corpus_version' in hit.row],
+      ['cache', 'fixture_deploy_1', false, false]);
+
+    // A version that cannot be read is stored as unknown and changes no answer.
+    cached = undefined;
+    evidence = true;
+    groq = () => Response.json({ choices: [{ message: { content: JSON.stringify({ status: 'answered',
+      answer: ANSWER, sourceIds: ['chunk-1'] }) } }] });
+    for (const unreadable of [
+      () => new Response('synthetic-private-body', { status: 404 }),
+      () => Response.json('synthetic-private-not-a-version'),
+    ]) {
+      version = unreadable;
+      const unversioned = await ask();
+      assert.deepEqual(unversioned.body, answered.body);
+      assert.equal(unversioned.row.corpus_version, null);
+    }
+    version = () => Response.json(VERSION);
+    cached = { answer: ANSWER, sources: ['profile-overview'], created_at: new Date(time).toISOString() };
 
     // S5: a rejected, broken or hung write changes neither the answer nor its timing.
     for (const write of [
@@ -801,6 +839,7 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
         ['retrieval_error', result.token, 'en', 0, 10, 20, null, null, 30, 'visitor']);
       assert.match(row.message_hash as string, /^[0-9a-f]{64}$/);
       assert.equal(row.question, QUESTION);
+      assert.deepEqual([row.stage, 'retrieval' in row], ['error', false]);
       assert.equal(background.length, 1, 'the insert outlives the response');
       assertNoContent();
     });
@@ -816,6 +855,8 @@ Deno.test('local failure capture: errors, widget reports and traffic leave chat_
       assert.equal(row.question, QUESTION);
       assert.deepEqual((row.attempts as Array<{ httpStatus: number }>).map(a => a.httpStatus), [200, 503]);
       assert.match(row.diagnostic_id as string, /^[0-9a-f-]{36}$/);
+      assert.equal(row.stage, 'error');
+      assert.equal((row.retrieval as { candidates: unknown[] }).candidates.length, 1);
       assertNoContent();
     });
 
@@ -1087,6 +1128,7 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
         'langfuse.trace.metadata.lang': 'en',
         'langfuse.trace.metadata.diagnostic_id': rows[0].diagnostic_id as string,
         'langfuse.trace.metadata.chunks_retrieved': '1', 'langfuse.trace.metadata.cited_count': '1',
+        'langfuse.trace.metadata.stage': 'check',
       };
       const step = (name: string, from: number, to: number) =>
         ({ name, at: [from, to], attributes: { ...common, 'langfuse.observation.type': 'span' } });
@@ -1268,6 +1310,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     }
     if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
     if (path.endsWith('_cache_generation')) return Response.json(null);
+    if (path.endsWith('/current_corpus_version')) return Response.json('1f9b3995087b');
     if (path.endsWith('/embed')) return Response.json({ embedding: [1, ...Array<number>(383).fill(0)] });
     if (path.endsWith('/match_documents_hybrid')) {
       matchCounts.push((await request.json()).match_count);
@@ -1318,6 +1361,12 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
       assert.deepEqual(reranks, ['voyage']);
       assert.deepEqual(inPrompt(), [7, 6, 5, 4, 3, 2]);
       assert.equal(result.row.chunks_retrieved, 6);
+      const trace = result.row.retrieval as { topScore: number; candidates: Array<Record<string, unknown>> };
+      assert.equal(trace.topScore, 0.7);
+      assert.deepEqual(trace.candidates.map(c => [c.search, c.rerank, c.score, c.approved, c.cited]),
+        [[1, 8, 0, undefined, undefined], [2, 7, 0.1, undefined, undefined], [3, 6, 0.2, true, false],
+          [4, 5, 0.3, true, false], [5, 4, 0.4, true, false], [6, 3, 0.5, true, false], [7, 2, 0.6, true, false],
+          [8, 1, 0.7, true, true]]);
       assert.equal(cacheWrites, 1);
       assert.deepEqual(warnings, []);
     });
@@ -1359,6 +1408,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
       const cut = await ask();
       assert.deepEqual([cut.body, cut.row.outcome, grades, prompt, cacheWrites],
         [{ answer: FALLBACK.en, sources: [] }, 'no_evidence', 0, '', 1]);
+      assert.equal(cut.row.stage, 'rerank_cut');
       voyage = scored(0.33);
       const kept = await ask();
       assert.deepEqual([kept.body.answer, grades], ['A fixture answer.', 1]);
