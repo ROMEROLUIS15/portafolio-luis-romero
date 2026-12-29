@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v18` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v20` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -166,13 +166,12 @@ Visitor clicks bubble
     → In-process gte-small embedding (HTTP fallback to embed Edge Function)
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
-    → If max similarity < 0.75: returns the off-topic message without calling the LLM
-    → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
-    → If the best chunk is a profile-criteria text, the judgement generator writes it as parts that cite their sources
-    → If one is among the chunks and the model marks the question as asking for his judgement, the same generator writes it
-    → If the model abstains, one second look adds the 14 closest chunks by cosine (match_documents); still nothing, the judgement generator tells the closest fact and what is missing
-    → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure the draft is sent, uncached)
-    → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
+    → If max similarity < 0.75, or the best re-rank score is < 0.33: returns the fixed FALLBACK without calling a model
+    → A grader points to the sentences that answer in each chunk; code checks the numbers. No approved chunk: FALLBACK. Grader failing twice: BUSY_MESSAGE
+    → Groq (temperature 0) writes an answer from the approved chunks only, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
+    → If the question asks for his judgement and a profile-criteria chunk was approved, the judgement generator writes it instead, as parts that cite their sources
+    → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure BUSY_MESSAGE is sent, never the unchecked draft)
+    → Caches answers with sources for 7 days and FALLBACK for 1 day (never BUSY_MESSAGE); logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips
 ```

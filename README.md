@@ -14,7 +14,7 @@ repositorio via GitHub Actions.
 Más allá de un portafolio estático, el asistente embebido resuelve un pipeline RAG completo en producción sobre planes gratuitos, con un respaldo opcional de pago por uso:
 
 - **Sin frameworks de orquestación:** sin LangChain ni LlamaIndex; todo el pipeline corre en TypeScript/Deno sobre Supabase Edge Functions (`gte-small` 384 dims en proceso + Groq + respaldo opcional de pago en OpenRouter).
-- **Búsqueda híbrida real en SQL (`pgvector` + FTS + RRF):** combina similitud coseno (HNSW) y búsqueda léxica bilingüe (`tsvector` + GIN) mediante *Reciprocal Rank Fusion* (`k = 60`), preservando siempre el mejor candidato vectorial y un umbral de abstención `0.75`.
+- **Búsqueda híbrida real en SQL (`pgvector` + FTS + RRF):** combina similitud coseno (HNSW) y búsqueda léxica bilingüe (`tsvector` + GIN) mediante *Reciprocal Rank Fusion* (`k = 60`), preservando siempre el mejor candidato vectorial, con cortes previos al modelo (coseno `0.75` y puntaje del reordenador `0.33`).
 - **Grounding estricto:** salida estructurada con allowlist de citas reales, chips verificables en la UI, caché selectiva (`213 ms` promedio en hit vs `1066 ms` en inferencia primaria en telemetría de producción) y registro privado de preguntas, borrado a los 90 días.
 - **Consistencia transaccional en vivo:** sincronización automática por webhook desde el repo de Cronix con RPCs atómicas en Postgres (`READ COMMITTED` + *advisory locks*) y tokens de generación (`012`) que rechazan escrituras tardías en caché.
 - **Verificación multi-capa:** 13 propiedades formales (Spec-Driven Development), *property-based testing* (`fast-check`), pruebas SQL reales en Postgres (`pgTAP`), smoke/carga offline y evaluación E2E desplegada con *LLM-as-judge*.
@@ -111,7 +111,11 @@ flowchart TD
     H --> T{"max similarity >= 0.75?"}
     T -->|"No"| FB["Abstencion limpia sin llamar al LLM"]
     T -->|"Si"| RR["Reordenamiento opcional: Voyage, luego OpenRouter; quedan 6"]
-    RR --> LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
+    RR --> S{"Mejor puntaje >= 0.33?"}
+    S -->|"No"| FB
+    S -->|"Si o sin puntaje"| GR{"Grader: alguna fuente responde, con una oración real?"}
+    GR -->|"No"| FB
+    GR -->|"Si, solo las aprobadas"| LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
     LLM --> W["Cache selectiva con fencing 012 + Registro privado de la pregunta"]
     W --> R2["Respuesta + chips de fuentes verificadas"]
 ```
@@ -138,12 +142,13 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ Hybrid search      ← match_documents_hybrid() RPC (pgvector + FTS + RRF con el mejor candidato vectorial; 18 si hay reordenador, 6 si no)
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ Re-ranking         ← Opcional: Voyage y luego OpenRouter (rerank-3), quedan 6; si fallan, los primeros 6 híbridos
-  ├─ Ruta               ← Si el primer fragmento es un criterio (profile-criteria), o hay uno y la pregunta pide su criterio: respuesta por partes
-  ├─ System prompt      ← Instrucciones anti-alucinación + chunks contexto
-  ├─ LLM                ← Groq, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
-  ├─ Segunda lectura    ← Solo si el modelo se abstiene: suma los 14 fragmentos más cercanos por coseno y vuelve a preguntar, dentro del mismo plazo
+  │   └─ Puntaje 0.33   ← Si el mejor puntaje del reordenador es menor → fallback sin LLM
+  ├─ Grader             ← Una llamada: señala las oraciones que responden en cada fragmento; el código verifica los números. Sin fuentes aprobadas → fallback
+  ├─ Ruta               ← Si la pregunta pide su criterio y hay un criterio (profile-criteria) aprobado: respuesta por partes
+  ├─ System prompt      ← Instrucciones anti-alucinación + solo los chunks aprobados
+  ├─ LLM                ← Groq a temperatura 0, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Control            ← Compara la respuesta con sus fuentes y corrige lo que sobra, dentro del mismo plazo
-  ├─ Cache (async)      ← Solo respuestas contestadas con fuentes (trigger 012 rechaza escrituras tardías de Cronix)
+  ├─ Cache (async)      ← Respuestas con fuentes (7 días) y el fallback fijo (1 día); el trigger 012 rechaza escrituras tardías de Cronix
   ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
 ```
@@ -604,17 +609,30 @@ resultados del chat si RRF lo deja fuera. El umbral sigue siendo `0.75`. El chat
 usa `match_documents` solo si la RPC híbrida no está disponible; los errores
 durante la ejecución de la RPC no activan ese respaldo.
 
-Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 14
-fragmentos más cercanos por coseno (`match_documents`). Si tampoco hay respuesta,
-intenta contar el dato real más cercano y lo que falta; si no queda ninguno,
-`FALLBACK` admite que falta el dato y da el contacto; `OFF_TOPIC_MESSAGE` se envía
-solo cuando la pregunta no es sobre Luis o queda por debajo del umbral.
+Antes de escribir nada, hay dos cortes. Si el mejor puntaje del reordenador es
+menor que `0.33`, se envía `FALLBACK` sin llamar a un modelo (sin reordenador no
+hay puntaje). Después, un grader lee cada fragmento, con sus oraciones numeradas, y
+señala las que responden; el código aprueba un fragmento solo si alguno de esos
+números es de una oración suya. Sin fragmentos aprobados se envía `FALLBACK`; si el grader falla dos veces se
+envía `BUSY_MESSAGE`. El redactor y el control leen solo los fragmentos aprobados, y
+si el redactor se abstiene se envía `FALLBACK`, sin segunda lectura.
 
-Cuando el fragmento mejor ordenado es de `profile-criteria`, o hay uno entre los
-fragmentos y el modelo marca que la pregunta pide su criterio, la respuesta se arma
+`FALLBACK` es el único texto de "no tengo ese dato" y da el contacto. Se guarda en
+caché sin fuentes durante 1 día, y los comandos de carga que limpian la caché lo
+borran. La temperatura 0 no garantiza el mismo texto; el fallback fijo y la caché sí
+dan la misma respuesta a la misma pregunta.
+
+Cuando el grader marca que la pregunta pide su criterio y aprueba un fragmento de
+`profile-criteria`, la respuesta se arma
 por partes (posición, caso real y dato que falta), cada una con sus fuentes. Toda
-respuesta se compara, frase por frase, con sus fuentes antes de enviarse; si ese control falla, se
-envía el borrador y no se guarda en caché.
+respuesta se compara, frase por frase, con sus fuentes antes de enviarse. El modelo
+de control copia las citas textuales que respaldan cada frase y el código decide: una
+afirmación se conserva solo si ayuda a responder, al menos una cita existe en la
+fuente indicada y sus cifras y nombres de proyecto aparecen en las fuentes citadas
+(las cifras también pueden venir de la pregunta). Los avisos de dato faltante y los
+datos de contacto no necesitan cita. Si no queda ninguna afirmación, se envía
+`FALLBACK`; si el control no puede ejecutarse, se envía `BUSY_MESSAGE` y nunca el borrador
+sin revisar.
 
 ### 3. Secrets de la Edge Function
 
@@ -653,7 +671,7 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v18` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v20` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash
@@ -866,7 +884,8 @@ después: cada comando reemplaza limpiamente sus propias filas.
 
 1. **Caché de respuestas (`chat_cache`, TTL de 7 días):**
    - `npm run ingest` limpia automáticamente de `chat_cache` las respuestas que
-     citaban el CV o `cronix-stats.json`.
+     citaban el CV o `cronix-stats.json`, y todos los fallback guardados.
+   - `seed:chat`, `seed:criteria` y `seed:stories` hacen lo mismo con su fuente.
    - Los comandos `seed:availability`, `seed:contact` y `seed:profile` **no
      limpian `chat_cache`**. Si editó alguno de estos tres (por ejemplo,
      empresa, ubicación o enlaces), ejecute en el SQL Editor de Supabase:

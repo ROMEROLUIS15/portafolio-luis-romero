@@ -316,7 +316,8 @@ Deno.test('clearCachedAnswers — filters the jsonb sources with JSON and report
     });
 
   assertEquals(await clearCachedAnswers(clientAnswering(() => new Response(null, { status: 204 })), 'cv.md'), null);
-  assertEquals(requests, [{ method: 'DELETE', filter: 'cs.["cv.md"]' }]);
+  // Also every cached "no": the refreshed text may answer it.
+  assertEquals(requests, [{ method: 'DELETE', filter: 'cs.["cv.md"]' }, { method: 'DELETE', filter: 'eq.[]' }]);
 
   const failing = clientAnswering(() => Response.json({ message: 'invalid input syntax for type json' }, { status: 400 }));
   assertEquals(await clearCachedAnswers(failing, 'cv.md'), 'invalid input syntax for type json');

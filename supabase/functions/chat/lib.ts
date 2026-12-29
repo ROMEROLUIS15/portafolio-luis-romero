@@ -26,9 +26,6 @@ export const MAX_MESSAGE_LENGTH   = 1000;
 export const RATE_LIMIT_MAX       = 10;
 export const RATE_LIMIT_WINDOW_S  = 60;
 export const RAG_MATCH_COUNT      = 6;
-// Closest chunks by meaning added when the model abstains: the hybrid pool loses some that rank low.
-// Six judgement texts per language joined the corpus and pushed a needed source from place 7-8 out of 8.
-export const SECOND_LOOK_COUNT = 14;
 // Widget failure reports are limited apart from questions, so they cost the
 // visitor none of them and still cannot fill the log table.
 export const REPORT_RATE_LIMIT_MAX = 5;
@@ -42,9 +39,9 @@ export const GROQ_MAX_TOKENS = 1024;
 // gpt-oss only. Keeps the hidden chain-of-thought short so the token budget
 // above is spent on the answer rather than on reasoning.
 export const GROQ_REASONING_EFFORT = 'low';
-// Low, because answers restate retrieved facts. Not 0: that does not guarantee
-// identical answers, and it can make reasoning models repeat themselves.
-export const LLM_TEMPERATURE = 0.1;
+// 0, because answers restate retrieved facts. It does not guarantee identical text from a
+// hosted model: the fixed fallback and the answer cache are what give the same reply twice.
+export const LLM_TEMPERATURE = 0;
 
 // Tried in order. Each Groq model has its own rate-limit bucket, so if the
 // primary is throttled we fall back to a second model on the same account.
@@ -69,6 +66,10 @@ export const VOYAGE_RERANK_MODEL = 'rerank-3';
 export const RERANK_URL          = 'https://openrouter.ai/api/v1/rerank';
 export const RERANK_MODEL        = 'mongodb/rerank-3';
 export const RERANK_POOL         = 18;
+// Below this best score nothing is asked of a model. Measured 2026-12-28 on 80 answerable and 30
+// unanswerable questions: answerable ones started at 0.341, so a higher cut silences good
+// questions. The grader decides the rest.
+export const RERANK_MIN_SCORE    = 0.33;
 /** For the whole chain, and the most a provider may take while another waits behind it. */
 export const RERANK_TIMEOUT_MS         = 1800;
 export const RERANK_ATTEMPT_TIMEOUT_MS = 1000;
@@ -105,7 +106,9 @@ export const CHAT_SOURCE = 'profile-chat';
 export const CRITERIA_SOURCE = 'profile-criteria';
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v18';
+/** A cached "no" expires sooner: a text loaded later may answer it. */
+export const FALLBACK_TTL_DAYS = 1;
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v22';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -118,12 +121,6 @@ export const FALLBACK: Record<Lang, string> = {
     'No tengo ese dato sobre Luis y prefiero no inventarlo. ' +
     'Él puede responderte directamente en lueduar15@gmail.com o por WhatsApp al +58 424 709 2980. ' +
     'También puedo contarte sobre sus proyectos, su experiencia o cómo trabaja.',
-};
-
-// Clearly not about Luis. When in doubt, FALLBACK is the one to send.
-export const OFF_TOPIC_MESSAGE: Record<Lang, string> = {
-  en: 'I can only answer questions about Luis: his experience, his projects and how he works. What would you like to know about him?',
-  es: 'Solo puedo responder sobre Luis: su experiencia, sus proyectos y cómo trabaja. ¿Qué te gustaría saber de él?',
 };
 
 // Shown when the upstream LLM is momentarily rate-limited — a soft, retryable
@@ -264,6 +261,8 @@ export interface RerankAttempt {
 export interface RerankResult<T> {
   chunks:       T[];
   outcome:      RerankOutcome;
+  /** The relevance of the best chunk; absent when nothing was re-ranked. */
+  topScore?:    number;
   httpStatus?:  number;
   costUsd?:     number;
   totalTokens?: number;
@@ -280,13 +279,14 @@ export function rerankWarnings(attempts: RerankAttempt[]): RerankAttempt[] {
     a.outcome !== 'reranked' && !(resolved && a.provider === 'voyage' && a.httpStatus === 429));
 }
 
-type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & { order?: number[] };
+type Ranking = { order: number[]; topScore: number };
+type RerankReply = Omit<RerankAttempt, 'provider' | 'model' | 'latencyMs'> & Partial<Ranking>;
 
 const nonNegative = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-/** Indexes best first, or null unless every entry is valid and there are enough. */
-function rerankOrder(results: unknown, size: number, needed: number): number[] | null {
+/** Indexes best first and the best score, or null unless every entry is valid and there are enough. */
+function rerankOrder(results: unknown, size: number, needed: number): Ranking | null {
   if (!Array.isArray(results) || results.length < needed) return null;
   const scored = new Map<number, number>();
   for (const entry of results) {
@@ -295,7 +295,8 @@ function rerankOrder(results: unknown, size: number, needed: number): number[] |
       || scored.has(index) || typeof score !== 'number' || !Number.isFinite(score)) return null;
     scored.set(index, score);
   }
-  return [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([index]) => index);
+  const best = [...scored].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  return { order: best.map(([index]) => index), topScore: best[0]?.[1] ?? 0 };
 }
 
 async function rerankOnce(
@@ -327,13 +328,13 @@ async function rerankOnce(
     ).json() as { data?: unknown; results?: unknown; usage?: Record<string, unknown> | null } | null;
     // Voyage calls the array `data` and reports no cost.
     const voyage = reranker.name === 'voyage';
-    const order = rerankOrder(voyage ? data?.data : data?.results, documents.length, needed);
+    const ranking = rerankOrder(voyage ? data?.data : data?.results, documents.length, needed);
     const usage = {
       httpStatus,
       costUsd: voyage ? 0 : nonNegative(data?.usage?.cost),
       totalTokens: nonNegative(data?.usage?.total_tokens),
     };
-    return order ? { outcome: 'reranked', order, ...usage } : { outcome: 'invalid_response', ...usage };
+    return ranking ? { outcome: 'reranked', ...ranking, ...usage } : { outcome: 'invalid_response', ...usage };
   } catch (err) {
     const outcome = controller.signal.aborted ? 'timeout'
       : err instanceof SyntaxError ? 'invalid_response' : 'network';
@@ -377,12 +378,13 @@ export async function rerankChunks<T extends { content: string; similarity: numb
   const deadline = now() + timeoutMs;
   const attempts: RerankAttempt[] = [];
   let order: number[] | undefined;
+  let topScore: number | undefined;
 
   for (const [i, reranker] of rerankers.entries()) {
     const start = now();
     const remaining = deadline - start;
     if (remaining <= 0) break;
-    const { order: ranked, ...reply } = await rerankOnce(
+    const { order: ranked, topScore: best, ...reply } = await rerankOnce(
       reranker, message, documents, needed, fetchImpl,
       i === rerankers.length - 1 ? remaining : Math.min(attemptTimeoutMs, remaining));
     attempts.push({
@@ -390,6 +392,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
       latencyMs: Math.max(0, Math.round(now() - start)),
     });
     order = ranked;
+    topScore = best;
     if (order) break;
   }
 
@@ -399,6 +402,7 @@ export async function rerankChunks<T extends { content: string; similarity: numb
     chunks: order ? order.slice(0, limit).map(i => chunks[i]) : unrankedChunks(chunks, limit),
     // With no attempt there was no time or no provider for one.
     outcome: last?.outcome ?? 'timeout',
+    topScore,
     httpStatus: last?.httpStatus,
     costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : undefined,
     totalTokens: last?.totalTokens,
@@ -655,7 +659,7 @@ export function buildCorsHeaders(
 // ─── System prompt ────────────────────────────────────────────────────────────
 
 /** The project or company a chunk is about: every CV chunk opens with the heading of exactly one. */
-function projectOf({ content, source }: ChunkResult): string | undefined {
+export function projectOf({ content, source }: ChunkResult): string | undefined {
   if (source.endsWith('cronix-stats.json')) return 'Cronix';
   return content.match(/^### (?:.* \| )?(.+?)(?: - .*)?$/m)?.[1];
 }
@@ -664,9 +668,9 @@ function projectOf({ content, source }: ChunkResult): string | undefined {
 const GENERIC_NAME_WORDS = new Set(['voice', 'call', 'agent', 'advanced', 'product', 'search', 'clone', 'clon',
   'access', 'acceso', 'portal', 'hackathon', 'cmms', 'merida', 'connect']);
 
-function namesProject(question: string, project: string): boolean {
-  const words = (text: string) => normalizeMessage(text).split(/[^a-z0-9]+/).filter(Boolean);
-  const asked = words(question);
+export function namesProject(text: string, project: string): boolean {
+  const words = (value: string) => normalizeMessage(value).split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = words(text);
   return ` ${asked.join(' ')} `.includes(` ${words(project).join(' ')} `)
     || words(project).some(w => w.length > 3 && !GENERIC_NAME_WORDS.has(w) && asked.includes(w));
 }
@@ -685,6 +689,17 @@ function withCurrentDurations(content: string, now: Date): string {
 /** A chunk as the models read it: an answer must be checked against this same text. */
 export function chunkText({ content }: ChunkResult, now = new Date()): string {
   return withCurrentDurations(content.slice(0, MAX_CHUNK_CHARS), now);
+}
+
+/** Splits a text into sentences that joined give the text back. */
+export function splitSentences(text: string, lang: Lang): string[] {
+  const sentences: string[] = [];
+  for (const { segment } of new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)) {
+    // A blank line is a segment of its own: it stays with the sentence before it.
+    if (sentences.length && !segment.trim()) sentences[sentences.length - 1] += segment;
+    else sentences.push(segment);
+  }
+  return sentences;
 }
 
 /** The retrieved facts as every prompt lists them: this chat and the named projects apart. */
@@ -737,7 +752,7 @@ CÓMO RESPONDER:
 - En esas respuestas, y cuando pregunten cómo contactarlo, escribe SIEMPRE los dos datos completos: su correo lueduar15@gmail.com y su WhatsApp +58 424 709 2980. Invitar a escribirle sin dar esos datos deja al visitante sin forma de hacerlo.
 - Muchos visitantes te tutean como si hablaran con Luis en persona: "¿dónde vives?", "¿cuál es tu ubicación?", "¿cuánto tardaste en ese proyecto?", "¿cuál es tu fuerte?". Esas preguntas SIEMPRE son sobre Luis, nunca sobre ti: respóndelas con sus datos y no las trates como ajenas al tema. Habla de él en tercera persona ("Luis vive en...") aunque la pregunta venga en segunda.
 - La excepción son las preguntas sobre este chat o agente (cómo funciona, si es un RAG, con qué está hecho, cómo se evalúa, cómo evita inventar): es uno de los proyectos de Luis, así que respóndelas solo con los datos que hablan de este chat del portafolio. No le atribuyas controles, evaluaciones ni métricas de Cronix u otros proyectos.
-- Muchos visitantes son reclutadores y preguntan qué haría Luis, cómo resolvería un problema o qué aportaría. No piden un dato sino su criterio, y eso sí debes responderlo: cuenta primero lo que ya hizo en el caso más parecido de abajo, nombrando el proyecto o la empresa, y después propón cómo aplicaría ese enfoque a lo que plantean ("En X hizo..., así que aquí empezaría por..."). Lo que hizo lo afirmas solo si está abajo; lo que haría lo dices como propuesta. Si abajo no hay nada parecido, dilo.
+- Muchos visitantes son reclutadores y preguntan qué haría Luis, cómo resolvería un problema o qué aportaría. Cuenta lo que ya hizo en el caso más parecido de abajo, nombrando el proyecto o la empresa, y cuéntalo como lo que es: un caso, en pasado. No agregues qué haría en la situación que plantean ("empezaría por...", "aplicaría...", "revisaría..."): su criterio sobre eso solo cuenta si abajo está dicho como tal. Si el caso no es el mismo que preguntan, dilo en una frase.
 - Cuando cuentes algo que hizo, nombra el proyecto o la empresa donde lo hizo. Si combinas experiencias de varios, di cuál es de cada uno; nunca atribuyas a uno lo que abajo pertenece a otro. No escribas identificadores como "chunk-2" en la respuesta.
 - Si preguntan qué alternativas consideró o descartó, por qué eligió algo, qué opina, qué le cuesta, qué está mejorando o qué planea, responde solo con lo que abajo esté dicho como tal. No lo deduzcas de su stack ni de sus proyectos: si no está, di que no tienes ese dato y cuenta lo más cercano que sí esté. Al contar cómo resolvió algo, da solo los pasos, causas y resultados que figuran abajo, sin completar los que falten. Si preguntan cómo suele actuar, no armes un procedimiento con sus pruebas, especificaciones o herramientas: da el que esté descrito abajo o, si no hay, cuenta un caso real como caso.
 - Sobre su inglés, da el nivel y la descripción tal como figuran abajo. Aunque pregunten cómo se siente o si podría trabajar en inglés, empieza por el nivel ("Luis tiene un nivel...") y no concluyas que está cómodo, que no tendría problemas ni que puede con reuniones o entornos en inglés, tampoco como propuesta ("estaría cómodo", "puede participar en reuniones"). Si preguntan si podría, cuenta cuánto sigue de una reunión y qué está practicando: si alcanza lo juzga el visitante.
@@ -765,7 +780,7 @@ HOW TO RESPOND:
 - In those answers, and when asked how to contact him, ALWAYS write both details in full: his email lueduar15@gmail.com and his WhatsApp +58 424 709 2980. Inviting the visitor to reach out without them leaves no way to do it.
 - Many visitors address you as if you were Luis himself: "where do you live?", "what is your location?", "how long did that project take you?", "what is your strong suit?". Those questions are ALWAYS about Luis, never about you: answer them with his facts and never treat them as off-topic. Speak about him in the third person ("Luis lives in...") even when the question is in the second.
 - The exception is questions about this chat or agent (how it works, whether it is a RAG, what it is built with, how it is evaluated, how it avoids making things up): it is one of Luis's projects, so answer them only from the facts that speak of this portfolio chat. Do not credit it with controls, evaluations or metrics of Cronix or other projects.
-- Many visitors are recruiters who ask what Luis would do, how he would solve a problem or what he would bring. They want his judgement rather than a fact, and you should answer it: first tell what he already did in the most similar case below, naming the project or company, then propose how he would apply that approach to their situation ("At X he..., so here he would start by..."). State what he did only if it is below; phrase what he would do as a proposal. If nothing below is similar, say so.
+- Many visitors are recruiters who ask what Luis would do, how he would solve a problem or what he would bring. Tell what he already did in the most similar case below, naming the project or company, and tell it as what it is: a case, in the past tense. Do not add what he would do in their situation ("he would start by...", "he would apply...", "he would review..."): his judgement on that only counts if it is stated below as such. If the case is not the one they ask about, say so in one sentence.
 - When you tell something he did, name the project or company where he did it. If you combine experiences from several, say which belongs to each; never credit one with what belongs to another below. Do not write identifiers such as "chunk-2" in the answer.
 - If asked which alternatives he considered or rejected, why he chose something, what he thinks, what he finds hard, what he is improving or what he plans, answer only with what is stated as such below. Do not infer it from his stack or his projects: if it is not there, say you do not have that detail and tell the closest thing that is there. When telling how he solved something, give only the steps, causes and results that appear below, without filling in missing ones. If asked how he usually acts, do not build a procedure out of his tests, specifications or tools: give the one described below or, if there is none, tell a real case as a case.
 - About his English, give the level and the description exactly as stated below. Even if asked how he feels about working in English or whether he could, start with the level ("Luis has a ... level") and do not conclude that he is comfortable, that he would have no problems or that he can handle meetings or environments in English, not as a proposal either ("he would be comfortable", "he can take part in meetings"). If asked whether he could, tell how much of a meeting he follows and what he is practicing: whether it is enough is for the visitor to judge.
@@ -1089,7 +1104,7 @@ export interface LlmAttempt {
   retryAfterClass?: RetryAfterClass;
   retryAfterRange?: RetryAfterRange;
   /** Which part of answering the question made the call. */
-  step?: 'answer' | 'judgement' | 'check';
+  step?: 'grade' | 'answer' | 'judgement' | 'check';
 }
 
 interface ClassifiedCompletion {
@@ -1458,18 +1473,6 @@ export async function retrieveClosestChunks(
   return (data ?? []) as ChunkResult[];
 }
 
-/** Adds the closest chunks by meaning that are not there yet. A failed search leaves the chunks as they are. */
-export async function addClosestChunks(
-  chunks: ChunkResult[], closest: () => Promise<ChunkResult[]>,
-): Promise<ChunkResult[]> {
-  try {
-    const known = new Set(chunks.map(chunk => chunk.content));
-    return [...chunks, ...(await closest()).filter(chunk => !known.has(chunk.content))];
-  } catch {
-    return chunks;
-  }
-}
-
 // ─── Embeddings, rate limiting & caching helpers ──────────────────────────────
 
 export interface LocalAiSession {
@@ -1542,14 +1545,19 @@ export async function checkRateLimitWithRpc(
 }
 
 /**
- * Only cache answers grounded in cited sources; never persist abstentions or
- * no-evidence fallbacks for 7 days.
+ * Cache an answer that cites sources, and the fixed "no", which cites none. The caller keeps out
+ * what is transient: a busy reply, or anything weakened by a failed step.
  */
 export function shouldCacheAnswer(
   outcome: 'answered' | 'abstained' | 'no_evidence',
   sources: readonly string[],
 ): boolean {
-  return outcome === 'answered' && sources.length > 0;
+  return (outcome === 'answered') === sources.length > 0;
+}
+
+/** A cached row without sources is a "no", and is kept for less time. */
+export function isCacheFresh(createdAt: string, sources: readonly string[], now = Date.now()): boolean {
+  return now - Date.parse(createdAt) < (sources.length ? CACHE_TTL_DAYS : FALLBACK_TTL_DAYS) * 86_400_000;
 }
 
 // ─── Model answers ────────────────────────────────────────────────────────────

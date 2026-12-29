@@ -177,8 +177,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'guarda los embeddings en caché en Redis durante 24 horas, para no volver a calcular los de una consulta ' +
     'repetida. En el chat de este portafolio el embedding se calcula dentro de la misma función, sin una llamada ' +
     'externa, la búsqueda vectorial usa un índice HNSW, el re-ranking tiene un tiempo máximo y las respuestas se ' +
-    'guardan en caché. En una prueba del 28 de diciembre de 2026 con 80 preguntas, la mitad de las respuestas ' +
-    'completas de este chat llegó en menos de 1,5 segundos.',
+    'guardan en caché. Cada respuesta nueva se compara con sus fuentes antes de enviarse, y eso suma unos segundos; ' +
+    'las repetidas salen de la caché.',
     'Trade-offs de Luis: herramientas, librerías y alternativas que comparó y descartó, proyecto por proyecto. En el ' +
     'chat de este portafolio escribió el pipeline a mano en lugar de usar un framework de orquestación, y descartó ' +
     'query rewrite, multi-query y HyDE para la búsqueda porque casi no respondían más preguntas y sumaban una llamada ' +
@@ -321,8 +321,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'How Luis makes a semantic search or a RAG answer fast (speed, latency). At IBIME Connect he caches embeddings in ' +
     'Redis for 24 hours, so that those of a repeated query are not computed again. In this portfolio chat the ' +
     'embedding is computed inside the same function, without an external call, the vector search uses an HNSW index, ' +
-    're-ranking has a time limit and the answers are cached. In a test on December 28, 2026 with 80 questions, half ' +
-    'of this chat\'s complete answers arrived in under 1.5 seconds.',
+    're-ranking has a time limit and the answers are cached. Each new answer is compared with its sources before it ' +
+    'is sent, which adds a few seconds; repeated ones come from the cache.',
     'Luis\'s trade-offs: tools, libraries and alternatives he compared and rejected, project by project. In this ' +
     'portfolio chat he wrote the pipeline by hand instead of using an orchestration framework, and rejected query ' +
     'rewriting, multi-query and HyDE for the search because they answered hardly any more questions and added a model ' +
