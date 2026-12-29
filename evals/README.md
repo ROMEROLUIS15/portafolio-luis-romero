@@ -153,3 +153,17 @@ reordenamiento se compara su orden híbrido con el reordenado, sin complete@6.
 | 0 | Sin aciertos perdidos (o sin línea base) |
 | 1 | `reranked` perdió al menos un hit@6 o un complete@6 de la línea base |
 | 2 | No se pudo medir: falta la clave, una etiqueta sin fragmento, una solicitud o el reordenador fallaron, una línea base ilegible u otro error |
+
+# Cargas protegidas
+
+Toda carga de textos (`npm run ingest` y `seed:*`) ejecuta esta misma medición antes y
+después. Si un caso que estaba entre los 6 primeros (o completo) se pierde, o la segunda
+medición falla dos veces, restaura las filas anteriores. El respaldo queda en
+`evals/reports/backups/` y el resumen de la medición, en la tabla `corpus_versions`.
+Por eso cada carga es paga.
+
+`npm run release:chat` compara la búsqueda con `evals/retrieval-baseline.json` antes de
+desplegar y registra cada despliegue en `evals/releases.jsonl`.
+
+La línea base de respuestas (`evals/baseline.json`) requiere una corrida paga para
+renovarse; no se renovó con estos cambios.

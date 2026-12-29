@@ -88,6 +88,9 @@ async function main(): Promise<void> {
     },
     (name, args) => supabase.rpc(name, args),
   );
+  // Unmeasured automated figures: only the text version is recorded.
+  const { error } = await supabase.rpc('record_corpus_version', { p_source: SOURCE });
+  if (error) throw new Error(`[ingest] Recording the text version failed: ${error.message}`);
 }
 
 if (import.meta.main) {

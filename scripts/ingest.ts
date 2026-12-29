@@ -7,14 +7,15 @@
  * categorized, no duplicates), NOT the PDF — PDF text extraction produced noisy,
  * duplicated chunks and was out of date (it still said 150 appointments).
  *
+ * The CV files are one guarded load and the Cronix figures another (load-source.ts). The figures
+ * accept --no-eval, which the automation uses; --source=<file> limits the run to one file.
+ *
  * Usage:
- *   deno run --allow-read --allow-net --allow-env scripts/ingest.ts
+ *   npm run ingest
  *
  * Requirements: 2.1, 2.2, 2.3, 2.4
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { clearCachedAnswers } from './cached-answers.ts';
 import { ingestCronixStats } from './cronix-ingest.ts';
 import {
   chunkCronixStats,
@@ -23,6 +24,8 @@ import {
   estimateTokens,
   parseIngestSourceFilter,
 } from './ingest-content.ts';
+import { loadRuntime } from './load-runtime.ts';
+import { guardedLoad, type SourceLoad } from './load-source.ts';
 
 export { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens, parseIngestSourceFilter };
 
@@ -30,54 +33,11 @@ export { chunkCronixStats, chunkMarkdown, chunkText, estimateTokens, parseIngest
 
 type Lang = 'en' | 'es';
 
-interface DocumentRow {
-  content:   string;
-  embedding: number[];
-  metadata:  {
-    source:      string;
-    lang:        string;
-    chunk_index: number;
-    created_at:  string;
-  };
-}
-
-interface IngestResult {
-  ingested: number;
-  errors:   number;
-}
-
 interface SourceConfig {
   path: string;
   lang: Lang;
   type: 'markdown' | 'json';
 }
-
-// ─── Environment (read once, validated at startup) ────────────────────────────
-
-const ENV = {
-  supabaseUrl:        Deno.env.get('SUPABASE_URL')              ?? '',
-  supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-  supabaseAnonKey:    Deno.env.get('SUPABASE_ANON_KEY')         ?? '',
-} as const;
-
-const MISSING_VARS = Object.entries(ENV)
-  .filter(([, v]) => !v)
-  .map(([k]) => k);
-
-if (MISSING_VARS.length > 0) {
-  console.error(`[ingest] Missing required env vars: ${MISSING_VARS.join(', ')}`);
-  Deno.exit(1);
-}
-
-// ─── Supabase client (created once) ──────────────────────────────────────────
-
-const supabase = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const BATCH_SIZE         = 20;
-const EMBED_MAX_RETRIES  = 3;
-const INSERT_MAX_RETRIES = 2;
 
 const SOURCES: SourceConfig[] = [
   { path: './LuisRomero_CV_ATS_EN.md', lang: 'en', type: 'markdown' },
@@ -85,131 +45,12 @@ const SOURCES: SourceConfig[] = [
   { path: './cronix-stats.json',       lang: 'en', type: 'json'     },
 ];
 
-// ─── Embeddings — Supabase gte-small (free, 384 dims) ────────────────────────
-
-async function fetchEmbedding(text: string, attempt = 1): Promise<number[]> {
-  const response = await fetch(`${ENV.supabaseUrl}/functions/v1/embed`, {
-    method:  'POST',
-    headers: {
-      Authorization:  `Bearer ${ENV.supabaseAnonKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ input: text }),
-  });
-
-  if (!response.ok) {
-    const message = `HTTP ${response.status}: ${await response.text()}`;
-
-    if (attempt < EMBED_MAX_RETRIES) {
-      const waitMs = Math.pow(2, attempt) * 500;
-      console.warn(`[ingest] Embed attempt ${attempt} failed, retrying in ${waitMs}ms — ${message}`);
-      await sleep(waitMs);
-      return fetchEmbedding(text, attempt + 1);
-    }
-
-    throw new Error(`Embedding failed after ${EMBED_MAX_RETRIES} attempts: ${message}`);
-  }
-
-  const data = await response.json();
-  return data.embedding as number[];
-}
-
-async function generateEmbeddingBatch(texts: string[]): Promise<number[][]> {
-  // Supabase embed processes one text at a time — run sequentially
-  const results: number[][] = [];
-  for (const text of texts) {
-    results.push(await fetchEmbedding(text));
-  }
-  return results;
-}
-
-// ─── Persistence ──────────────────────────────────────────────────────────────
-
-async function insertRows(rows: DocumentRow[], attempt = 1): Promise<void> {
-  const { error } = await supabase.from('documents').insert(rows);
-
-  if (!error) return;
-
-  if (attempt <= INSERT_MAX_RETRIES) {
-    console.warn(`[ingest] Insert attempt ${attempt} failed, retrying...`, error.message);
-    await sleep(1000 * attempt);
-    return insertRows(rows, attempt + 1);
-  }
-
-  throw new Error(`Insert failed after ${INSERT_MAX_RETRIES} retries: ${error.message}`);
-}
-
-// ─── Pipeline: chunks → embeddings → DB ──────────────────────────────────────
-
-async function ingestChunks(
-  chunks: string[],
-  source: string,
-  lang:   Lang
-): Promise<IngestResult> {
-  const now      = new Date().toISOString();
-  let   ingested = 0;
-  let   errors   = 0;
-
-  // Idempotency: clear any previously-ingested rows for this source before
-  // re-inserting, so re-running the ingest never duplicates content.
-  const { error: delError } = await supabase
-    .from('documents')
-    .delete()
-    .eq('metadata->>source', source);
-  if (delError) {
-    throw new Error(`[ingest] Failed to clear existing rows for "${source}": ${delError.message}`);
-  }
-  console.log(`[ingest] Cleared existing rows for "${source}" (idempotent re-ingest)`);
-
-  for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
-    const batch        = chunks.slice(i, i + BATCH_SIZE);
-    const batchIndices = batch.map((_, k) => i + k);
-
-    let embeddings: number[][];
-    try {
-      embeddings = await generateEmbeddingBatch(batch);
-    } catch (err) {
-      console.warn(
-        `[ingest] Skipping batch starting at chunk ${i} for "${source}":`,
-        (err as Error).message
-      );
-      errors += batch.length;
-      continue;
-    }
-
-    const rows: DocumentRow[] = batch.map((content, k) => ({
-      content,
-      embedding: embeddings[k],
-      metadata:  { source, lang, chunk_index: batchIndices[k], created_at: now },
-    }));
-
-    // insertRows throws on exhausted retries — let it propagate to abort the run
-    await insertRows(rows);
-    ingested += rows.length;
-    console.log(`[ingest] ✓ ${source}: ${ingested}/${chunks.length} chunks ingested`);
-  }
-
-  if (ingested > 0 && errors === 0) {
-    await invalidateCacheForSource(source);
-  }
-
-  return { ingested, errors };
-}
-
-async function invalidateCacheForSource(source: string): Promise<void> {
-  const failure = await clearCachedAnswers(supabase, source);
-  if (failure) {
-    // The chunks are in, but visitors would keep getting the old answers.
-    console.error(`[ingest] ✗ Failed to clear chat_cache entries for "${source}": ${failure}`);
-    Deno.exitCode = 1;
-    return;
-  }
-  console.log(`[ingest] Cleared cached answers citing "${source}"`);
-}
+const baseName = (path: string) => path.split('/').pop() ?? path;
 
 // ─── Source processors ────────────────────────────────────────────────────────
 
-async function processMarkdown(filePath: string, lang: Lang): Promise<void> {
+/** Null when there is nothing to load from the file. */
+async function markdownLoad(filePath: string, lang: Lang): Promise<SourceLoad | null> {
   console.log(`\n[ingest] Processing markdown: ${filePath} (lang=${lang})`);
 
   let text: string;
@@ -218,34 +59,31 @@ async function processMarkdown(filePath: string, lang: Lang): Promise<void> {
   } catch {
     // Requirement 2.4: log and continue — do not abort the whole run
     console.error(`[ingest] ✗ File not found: ${filePath} — skipping`);
-    return;
+    return null;
   }
 
   if (!text?.trim()) {
     console.warn(`[ingest] ⚠ Empty file: ${filePath}`);
-    return;
+    return null;
   }
 
-  const source = filePath.split('/').pop() ?? filePath;
+  const source = baseName(filePath);
   const chunks = chunkMarkdown(text, lang);
   console.log(`[ingest] Created ${chunks.length} chunks from "${source}"`);
-
-  const { ingested, errors } = await ingestChunks(chunks, source, lang);
-  console.log(`[ingest] "${source}" done — ingested=${ingested}, errors=${errors}`);
-}
-
-// ─── Utility ──────────────────────────────────────────────────────────────────
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  const created_at = new Date().toISOString();
+  return {
+    source,
+    rows: chunks.map((content, chunk_index) => ({ content, metadata: { source, lang, chunk_index, created_at } })),
+  };
 }
 
 // ─── Main (only runs when executed directly, not when imported) ───────────────
 
 async function main(): Promise<void> {
   const sourceFilter = parseIngestSourceFilter(Deno.args);
+  const noEval = Deno.args.includes('--no-eval');
   const selected = sourceFilter
-    ? SOURCES.filter((src) => (src.path.split('/').pop() ?? src.path) === sourceFilter || src.path === sourceFilter)
+    ? SOURCES.filter((src) => baseName(src.path) === sourceFilter || src.path === sourceFilter)
     : SOURCES;
 
   if (selected.length === 0) {
@@ -258,13 +96,38 @@ async function main(): Promise<void> {
       ? `[ingest] Starting filtered ingestion for "${sourceFilter}"...\n`
       : '[ingest] Starting portfolio knowledge base ingestion...\n',
   );
+  const { deps, supabase } = loadRuntime();
 
-  for (const src of selected) {
-    if (src.type === 'markdown') {
-      await processMarkdown(src.path, src.lang);
-    } else {
-      await ingestCronixStats(src.path, fetchEmbedding, (name, args) => supabase.rpc(name, args));
-    }
+  // Both languages of the CV change together, so they are measured and restored together.
+  const cv = [];
+  for (const src of selected.filter((src) => src.type === 'markdown')) {
+    const load = await markdownLoad(src.path, src.lang);
+    if (load) cv.push(load);
+  }
+  if (cv.length) {
+    const code = await guardedLoad(cv, deps, { noEval });
+    if (code) Deno.exit(code);
+  }
+
+  for (const src of selected.filter((src) => src.type === 'json')) {
+    await ingestCronixStats(src.path, deps.embed, async (name, { chunks }) => {
+      const source = baseName(src.path);
+      const created_at = new Date().toISOString();
+      const code = await guardedLoad([{
+        source,
+        rows: chunks.map((chunk, chunk_index) => ({
+          ...chunk, metadata: { source, lang: src.lang, chunk_index, created_at },
+        })),
+        // Its own RPC moves the cache generation in the same transaction.
+        write: async (rows) => {
+          const { error } = await supabase.rpc(name, {
+            chunks: rows.map(({ content, embedding }) => ({ content, embedding })),
+          });
+          if (error) throw new Error(error.message);
+        },
+      }], deps, { noEval });
+      return { error: code ? { message: 'the guarded load did not finish, see above' } : null };
+    });
   }
 
   console.log('\n[ingest] ✓ Ingestion complete.');

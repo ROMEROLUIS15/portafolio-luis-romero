@@ -14,31 +14,18 @@
  * agent answered that it did not have the detail. This chunk does rank on every
  * phrasing of that question, so the fact is reachable from here.
  *
- * Idempotent: deletes any prior rows for this source before inserting, so it is
- * safe to re-run and never duplicates rows.
+ * Idempotent: replaces the rows of this source, so it is safe to re-run and never
+ * duplicates rows.
  *
  * Usage:
- *   deno run --allow-net --allow-env scripts/seed-availability.ts
+ *   npm run seed:availability
  *
- * Requires: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY
+ * Requires: what seed-source.ts requires.
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { clearCachedAnswers } from './cached-answers.ts';
+import { seedSource } from './seed-source.ts';
 
 const SOURCE = 'profile-availability';
-
-const ENV = {
-  supabaseUrl:        Deno.env.get('SUPABASE_URL')              ?? '',
-  supabaseServiceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-  supabaseAnonKey:    Deno.env.get('SUPABASE_ANON_KEY')         ?? '',
-} as const;
-
-const missing = Object.entries(ENV).filter(([, v]) => !v).map(([k]) => k);
-if (missing.length > 0) {
-  console.error(`[seed] Missing env vars: ${missing.join(', ')}`);
-  Deno.exit(1);
-}
 
 const CONTENT: Record<'es' | 'en', string> = {
   es:
@@ -59,41 +46,6 @@ const CONTENT: Record<'es' | 'en', string> = {
     'To write to him: lueduar15@gmail.com or WhatsApp +58 424 709 2980.',
 };
 
-async function embed(text: string): Promise<number[]> {
-  const res = await fetch(`${ENV.supabaseUrl}/functions/v1/embed`, {
-    method:  'POST',
-    headers: { Authorization: `Bearer ${ENV.supabaseAnonKey}`, 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ input: text }),
-  });
-  if (!res.ok) throw new Error(`embed HTTP ${res.status}: ${await res.text()}`);
-  return (await res.json()).embedding as number[];
-}
-
-async function main(): Promise<void> {
-  const supabase = createClient(ENV.supabaseUrl, ENV.supabaseServiceKey);
-
-  // Idempotency: clear previous availability rows before re-inserting
-  const del = await supabase.from('documents').delete().eq('metadata->>source', SOURCE);
-  if (del.error) throw new Error(`delete failed: ${del.error.message}`);
-  console.log(`[seed] Cleared previous "${SOURCE}" rows`);
-
-  const now = new Date().toISOString();
-  const rows = [];
-  for (const lang of ['es', 'en'] as const) {
-    const content = CONTENT[lang];
-    const embedding = await embed(content);
-    rows.push({ content, embedding, metadata: { source: SOURCE, lang, chunk_index: 0, created_at: now } });
-    console.log(`[seed] Embedded ${lang} (${embedding.length} dims)`);
-  }
-
-  const { error } = await supabase.from('documents').insert(rows);
-  if (error) throw new Error(`insert failed: ${error.message}`);
-  const cacheError = await clearCachedAnswers(supabase, SOURCE);
-  if (cacheError) throw new Error(`rows inserted, but clearing cached answers failed: ${cacheError}`);
-
-  console.log(`[seed] ✓ Inserted ${rows.length} availability rows.`);
-}
-
 if (import.meta.main) {
-  await main();
+  await seedSource(SOURCE, { es: [CONTENT.es], en: [CONTENT.en] });
 }

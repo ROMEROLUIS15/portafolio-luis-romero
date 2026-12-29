@@ -113,7 +113,7 @@ function unmeasured({ fail = 'evidence', ...options }) {
   assert.equal(run.result.status, 1, run.log);
   assert.match(run.log, /^::error::The Cronix tests could not be measured/m, fail);
   assert.match(run.calls, /^git push$/m);
-  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json/);
+  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json --no-eval$/m);
   return run;
 }
 
@@ -192,7 +192,7 @@ test('verified evidence sets tests_total in agreement with the published metrics
   assert.equal(run.metrics, candidate);
   assert.match(run.calls, /^node scripts\/profile-metrics-preview\.mjs \S+ profile-metrics\.json --candidate-output \S+$/m);
   assert.match(run.calls, /^git add cronix-stats\.json profile-metrics\.json\ngit diff [^\n]*\ngit commit [^\n]*\ngit push$/m);
-  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json\ndeno run [^\n]*scripts\/profile-metrics-ingest\.ts$/m);
+  assert.match(run.calls, /scripts\/ingest\.ts --source=cronix-stats\.json --no-eval\ndeno run [^\n]*scripts\/profile-metrics-ingest\.ts$/m);
 });
 
 test('a failed evidence step publishes the appointments, keeps both stored values and ends red', () => {
