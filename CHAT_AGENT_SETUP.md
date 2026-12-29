@@ -65,7 +65,7 @@ outside the schema or with invalid citations.
 ## Step 3 — Deploy the Edge Functions
 
 `chat` calls `embed` to generate query embeddings. Apply migration `008` before deploying
-`chat`. This version uses the `chat-answer-v18` cache namespace so old retrieval decisions are
+`chat`. This version uses the `chat-answer-v19` cache namespace so old retrieval decisions are
 not reused.
 
 Apply migrations `014` and `015` before deploying this `chat` version. Without them the
@@ -170,8 +170,8 @@ Visitor clicks bubble
     → Groq generates an answer from context chunks, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
     → If the best chunk is a profile-criteria text, the judgement generator writes it as parts that cite their sources
     → If one is among the chunks and the model marks the question as asking for his judgement, the same generator writes it
-    → If the model abstains, one second look adds the 14 closest chunks by cosine (match_documents); still nothing, the judgement generator tells the closest fact and what is missing
-    → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure the draft is sent, uncached)
+    → If the model abstains, one second look adds the 14 closest chunks by cosine (match_documents); still nothing, the judgement generator reads every chunk, and may abstain too
+    → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure BUSY_MESSAGE is sent, never the unchecked draft)
     → Caches only answered responses with sources; logs the question, its SHA-256 hash and outcome/provider/model/cited_count to chat_logs (never the answer)
     → Returns { answer, sources } to widget
   → Widget renders response with source chips

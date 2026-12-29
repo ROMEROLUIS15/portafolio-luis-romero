@@ -35,10 +35,16 @@ type Sample = { status: number; clientMs: number; serverMs: number; cache: 'hit'
   provider: string | null; model: string | null };
 
 const completion = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
-const isCheck = (body: { response_format?: { json_schema?: { name?: string } } }) =>
-  body.response_format?.json_schema?.name === 'answer_check';
-/** A check that finds nothing to correct. */
-const checked = () => completion({ sentences: [] });
+type ModelBody = { messages: Array<{ content: string }>; response_format?: { json_schema?: { name?: string } } };
+const isCheck = (body: ModelBody) => body.response_format?.json_schema?.name === 'claim_check';
+/** A check that finds nothing to correct: every statement, supported by the whole first source. */
+const checked = ({ messages: [system, user] }: ModelBody) => {
+  const quote = system.content.split('\nSOURCES\n[1]\n')[1].split('\n\n---\n\n')[0];
+  return completion({ results: [...user.content.matchAll(/^STATEMENT /gm)].map((_, statement) => ({
+    statement, quotes: [{ source: 1, quote, owner: 'Luis' }], about: 'Luis', kind: 'claim', helps: true,
+    added: '', text: '', comparedWith: '',
+  })) });
+};
 
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -154,7 +160,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         const body = await request.json();
         if (isCheck(body)) {
           calls.checks++;
-          return checkFails ? new Response('synthetic-private-provider-body', { status: 500 }) : checked();
+          return checkFails ? new Response('synthetic-private-provider-body', { status: 500 }) : checked(body);
         }
         if (body.response_format?.json_schema?.name === 'answer_parts') {
           calls.judgements++;
@@ -445,7 +451,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
       modelAbstains = false;
     });
 
-    await t.step('an answer whose check failed is sent as written and not cached', async () => {
+    await t.step('an answer whose check failed is not sent nor cached', async () => {
       cache.clear();
       checkFails = true;
       fixture = FIXTURES[1];
@@ -458,7 +464,7 @@ Deno.test('local smoke and serial baseline through the actual Chat Edge handler'
         headers: { origin: PORTFOLIO_ORIGIN, 'content-type': 'application/json', 'x-session-token': token },
         body: JSON.stringify({ message: activeMessage, lang: 'en' }),
       }));
-      assert.deepEqual(await response.json(), { answer: fixture.answer, sources: [fixture.source] });
+      assert.deepEqual(await response.json(), { answer: BUSY_MESSAGE.en, sources: [] });
       await completed.promise;
       logged.delete(token);
       assert.equal(cache.size, 0);
@@ -545,7 +551,11 @@ Deno.test('local observability: chat_logs rows carry attempts and phase times, a
   globalThis.fetch = (async (input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
-    if (request.url === GROQ_URL) { time += 30; return isCheck(await request.json()) ? checked() : groq(); }
+    if (request.url === GROQ_URL) {
+      time += 30;
+      const body = await request.json();
+      return isCheck(body) ? checked(body) : groq();
+    }
     if (request.url === OPENROUTER_URL) { time += 40; return openrouter(); }
     if (path.endsWith('/check_rate_limit')) return Response.json({ allowed: true });
     if (path.endsWith('_cache_generation')) return Response.json(null);
@@ -935,7 +945,7 @@ Deno.test('local langfuse: one trace per chat_logs row, without text, that chang
       .replace(/"created_at":"[^"]*"|created_at=gt\.[^& ]*/g, 'created_at'));
     if (request.url === GROQ_URL) {
       time += 30;
-      return isCheck(JSON.parse(body)) ? checked() : new Response('synthetic-private-body', { status: 429 });
+      return isCheck(JSON.parse(body)) ? checked(JSON.parse(body)) : new Response('synthetic-private-body', { status: 429 });
     }
     if (request.url === OPENROUTER_URL) {
       time += 40;
@@ -1210,7 +1220,7 @@ Deno.test('local re-ranking: the model reads the re-ranked pool, and a failing c
     if (request.url === RERANK_URL) { reranks.push('openrouter'); return openrouter(); }
     if (request.url === GROQ_URL) {
       const body = await request.json();
-      if (isCheck(body)) return checked();
+      if (isCheck(body)) return checked(body);
       prompt = body.messages[0].content;
       return Response.json({ choices: [{ message: { content: JSON.stringify({
         status: 'answered', answer: 'A fixture answer.', sourceIds: ['chunk-1'],
@@ -1362,7 +1372,7 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
       assert.equal(JSON.stringify(body).includes('synthetic-private-earlier'), false, 'the models see no history');
       if (isCheck(body)) {
         note('check', body.messages.at(-1).content);
-        return checked();
+        return checked(body);
       }
       note('generation', body.messages.at(-1).content);
       return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -1382,7 +1392,7 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
     if (path.endsWith('/match_documents_hybrid')) {
       note('retrieval', (await request.json()).query_text);
       return Response.json([1, 2].map(id =>
-        ({ id, content: 'fixture', source: 'profile-overview', lang: 'en', similarity: 0.99 })));
+        ({ id, content: 'A fixture fact to quote.', source: 'profile-overview', lang: 'en', similarity: 0.99 })));
     }
     if (path.endsWith('/chat_cache')) {
       if (request.method === 'GET') {
@@ -1414,7 +1424,7 @@ Deno.test('local conversation memory: a follow-up runs the pipeline on the stand
   }
   const everyStep = async (question: string) => ({
     embedding: [question], retrieval: [question], rerank: [question], generation: [question],
-    check: [`QUESTION\n${question}\n\nANSWER\nA fixture answer.`],
+    check: [`QUESTION\n${question}\n\nSTATEMENT 0: A fixture answer.`],
     cacheRead: [await cacheKey(question, 'en')], cacheWrite: [await cacheKey(question, 'en')],
   });
   const assertNoText = () => {

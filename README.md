@@ -606,15 +606,22 @@ durante la ejecución de la RPC no activan ese respaldo.
 
 Si el modelo se abstiene, el chat hace una sola segunda lectura sumando los 14
 fragmentos más cercanos por coseno (`match_documents`). Si tampoco hay respuesta,
-intenta contar el dato real más cercano y lo que falta; si no queda ninguno,
+un último redactor lee todos los fragmentos y solo cuenta un dato relacionado si de
+verdad ayuda a quien pregunta; si no queda ninguno,
 `FALLBACK` admite que falta el dato y da el contacto; `OFF_TOPIC_MESSAGE` se envía
 solo cuando la pregunta no es sobre Luis o queda por debajo del umbral.
 
 Cuando el fragmento mejor ordenado es de `profile-criteria`, o hay uno entre los
 fragmentos y el modelo marca que la pregunta pide su criterio, la respuesta se arma
 por partes (posición, caso real y dato que falta), cada una con sus fuentes. Toda
-respuesta se compara, frase por frase, con sus fuentes antes de enviarse; si ese control falla, se
-envía el borrador y no se guarda en caché.
+respuesta se compara, frase por frase, con sus fuentes antes de enviarse. El modelo
+de control copia las citas textuales que respaldan cada frase y el código decide: una
+afirmación se conserva solo si ayuda a responder, al menos una cita existe en la
+fuente indicada y sus cifras y nombres de proyecto aparecen en las fuentes citadas
+(las cifras también pueden venir de la pregunta). Los avisos de dato faltante y los
+datos de contacto no necesitan cita. Si no queda ninguna afirmación, se envía
+`FALLBACK`; si el control no puede ejecutarse, se envía `BUSY_MESSAGE` y nunca el borrador
+sin revisar.
 
 ### 3. Secrets de la Edge Function
 
@@ -653,7 +660,7 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v18` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v19` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 ```bash

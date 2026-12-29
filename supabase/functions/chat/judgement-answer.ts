@@ -4,7 +4,6 @@
 import {
   addClosestChunks,
   callLlmWithFallback,
-  chunkText,
   cleanAnswerText,
   factSections,
   FALLBACK,
@@ -21,7 +20,7 @@ import {
   type LlmClock,
   type LlmProvider,
 } from './lib.ts';
-import { checkParts } from './claim-check.ts';
+import { checkStatements, type Kept, uncheckedAnswer } from './claim-check.ts';
 
 const PROMPT = `You are the assistant on the portfolio of Luis Romero, an AI and backend engineer. Visitors, often recruiters or technical leads, speak to you as if you were him: "you" and "your" mean Luis. You speak about him in the third person, like someone who knows his work well.
 
@@ -37,13 +36,13 @@ Build the answer from an opening and the parts that follow it, each of one or tw
 Positions and facts cite in sourceIds the exact chunks that state them. No part repeats another.
 
 First decide kind:
-- "judgement": asks what he would do, decide, choose, change or expect. If FACTS states his criterion on that topic, open with that position as a direct answer, then the real case behind it: what he did or what happened, in which project. When FACTS holds no such case, the position stands alone; stating the criterion again is not a case. If it does not, open with the closest real case, told as a case, and leave his view as the gap. When it asks why him or what he would bring, his strongest concrete results in FACTS are the answer.
+- "judgement": asks what he would do, decide, choose, change or expect. If FACTS states his criterion on that topic, open with that position as a direct answer, then the real case behind it: what he did or what happened, in which project. When FACTS holds no such case, the position stands alone; stating the criterion again is not a case. If it does not, open with a real case only if it helps the visitor who asked this, told as a case, and leave his view as the gap. When it asks why him or what he would bring, his strongest concrete results in FACTS are the answer.
 - "fact": asks what he did, knows, has or is, or how this chat works. Open with the fact that answers it, and give the details that matter to the question. When it asks for several things (techniques, tools, projects, results), cover all that FACTS states on that subject, each with what it does and its project, one part each.
-- "unrelated": general knowledge, other people or a task for a general assistant. Leave the opening text empty and add no parts. A question about Luis is never unrelated, even when FACTS has no answer.
+- "unrelated": general knowledge, other people or a task for a general assistant. Leave the opening text empty and add no parts. A question about Luis is never unrelated, even when FACTS has no answer: one resting on something FACTS does not state is about him, and it goes unanswered instead.
 
 Then set answered: true when FACTS states what was asked, or a real part of it; false when it only holds something near the subject. Be strict: false makes a wider search possible.
 
-The opening is always a position or a fact. Choose its sourceIds first: the chunks that answer the question or, when none does, the ones closest to its subject or project. Then write what those chunks state, named as what it is. What is missing goes after it, as the gap, never in the opening.
+The opening is always a position or a fact, never what is missing. Choose its sourceIds first: the chunks that bear on the question. Then write what those chunks state, named as what it is. A related real fact is welcome only if it really helps the visitor who asked this. Only when no fact, however it is worded, answers the question or a real part of it, or really helps with it, leave the opening text empty, add no parts and set answered to false: the visitor is then told that the detail is not available. Different wording is never a reason to leave it empty. What is missing goes after the opening, as the gap.
 
 Set needsContact to true when the visitor asks whether Luis is available, is looking for work or can be hired, or how to contact him. To the first three the answer is yes: Luis is available for work and open to new projects and offers. Do not mention his current job there unless they ask where he works, and add no schedule, contract type or salary.
 
@@ -75,12 +74,6 @@ function parseDraft(raw: string): Draft {
     throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
   }
   return value;
-}
-
-/** The figures of a text, written one way: without thousands separators and with a decimal point. */
-function figures(text: string): string[] {
-  const plain = text.replace(/(?<=\d)[.,\u00a0\u202f ](?=\d{3}(?!\d))/g, '');
-  return (plain.match(/\d+(?:[.,]\d+)?/g) ?? []).map(figure => figure.replace(',', '.'));
 }
 
 /**
@@ -150,41 +143,45 @@ export async function generateJudgementAnswer(
       ids: part.type === 'gap' ? [] : [...new Set(part.sourceIds.filter((id): id is string => byId.has(id as string)))],
     }));
     const claims = parts.filter(part => part.text && part.ids.length)
-      .map(part => ({ ...part, sources: part.ids.map(id => chunkText(byId.get(id)!)) }));
-    const checked = claims.length ? await checkParts(claims, { ...calls, chainMs: remaining() }) : [];
+      .map(part => ({ ...part, chunks: part.ids.map(id => byId.get(id)!) }));
+    // Every cited chunk once: a part may turn out to be stated by the source of another.
+    const checked = claims.length
+      ? await checkStatements(message, claims.map(claim => claim.text),
+        [...new Set(claims.flatMap(claim => claim.chunks))], [...byId.values()], { ...calls, chainMs: remaining() })
+      : [];
+    if (!checked) return uncheckedAnswer(lang);
 
-    const kept: Array<{ text: string; ids: string[] }> = [];
+    const kept: Kept[] = [];
     let claim = 0;
     for (const part of parts) {
       if (part.type === 'gap') {
-        if (part.text) kept.push(part);
+        if (part.text) kept.push({ kind: 'missing', text: part.text, quoted: [] });
         continue;
       }
       if (!part.text || !part.ids.length) continue;
-      const { sources } = claims[claim];
-      const text = checked ? checked[claim] : part.text;
-      claim++;
-      const known = new Set(figures([...sources, message].join('\n')));
-      if (text && figures(text).every(figure => known.has(figure))) kept.push({ text, ids: part.ids });
+      const result = checked[claim++];
+      if (result) kept.push(result);
     }
 
-    const cited = new Set(kept.flatMap(part => part.ids));
-    if (!cited.size) return null;
+    // What only says that a detail is missing cites nothing and never stands alone.
+    if (!kept.some(({ kind }) => kind !== 'missing')) return null;
+    const cited = new Set(kept.flatMap(({ kind, quoted }) => kind === 'missing' ? [] : quoted));
     const answer = kept.map(({ text }) => /[.!?…]$/.test(text) ? text : `${text}.`).join(' ');
     return {
       outcome: 'answered' as const,
       answer: draft.needsContact === true ? withContact(answer, lang) : answer,
-      sources: [...new Set([...cited].map(id => byId.get(id)!.source))],
+      sources: [...new Set([...cited].map(chunk => chunk.source))],
       citedCount: cited.size,
-      verified: checked !== null,
+      verified: true,
     };
   }
 
   const first = await write(chunks, !closest);
-  if (first.draft.kind === 'unrelated') return abstention(OFF_TOPIC_MESSAGE[lang]);
+  // Without `closest`, the live generator already said that the question is about Luis.
   if (!closest) return await verify(first) ?? abstention(FALLBACK[lang]);
 
-  if (first.draft.answered) {
+  // One reading is not enough to turn a visitor away: an unrelated question goes to the second round.
+  if (first.draft.kind !== 'unrelated' && first.draft.answered) {
     const result = await verify(first);
     if (result) return result;
   }

@@ -105,7 +105,7 @@ export const CHAT_SOURCE = 'profile-chat';
 export const CRITERIA_SOURCE = 'profile-criteria';
 
 export const CACHE_TTL_DAYS = 7;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v18';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v19';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -655,7 +655,7 @@ export function buildCorsHeaders(
 // ─── System prompt ────────────────────────────────────────────────────────────
 
 /** The project or company a chunk is about: every CV chunk opens with the heading of exactly one. */
-function projectOf({ content, source }: ChunkResult): string | undefined {
+export function projectOf({ content, source }: ChunkResult): string | undefined {
   if (source.endsWith('cronix-stats.json')) return 'Cronix';
   return content.match(/^### (?:.* \| )?(.+?)(?: - .*)?$/m)?.[1];
 }
@@ -664,9 +664,9 @@ function projectOf({ content, source }: ChunkResult): string | undefined {
 const GENERIC_NAME_WORDS = new Set(['voice', 'call', 'agent', 'advanced', 'product', 'search', 'clone', 'clon',
   'access', 'acceso', 'portal', 'hackathon', 'cmms', 'merida', 'connect']);
 
-function namesProject(question: string, project: string): boolean {
-  const words = (text: string) => normalizeMessage(text).split(/[^a-z0-9]+/).filter(Boolean);
-  const asked = words(question);
+export function namesProject(text: string, project: string): boolean {
+  const words = (value: string) => normalizeMessage(value).split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = words(text);
   return ` ${asked.join(' ')} `.includes(` ${words(project).join(' ')} `)
     || words(project).some(w => w.length > 3 && !GENERIC_NAME_WORDS.has(w) && asked.includes(w));
 }

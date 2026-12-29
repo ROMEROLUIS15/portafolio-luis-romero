@@ -23,23 +23,22 @@ import {
   STRUCTURED_MIN_ATTEMPT_MS,
   SYSTEM_CLOCK,
 } from './lib.ts';
-import { checkAnswer } from './claim-check.ts';
+import { checkStatements, joinStatements, uncheckedAnswer } from './claim-check.ts';
 import { generateJudgementAnswer } from './judgement-answer.ts';
 
 const RULES: Record<Lang, string> = {
   en: `For project metrics, prefer an explicit total when the data provides one. Never add counts unless the evidence establishes that they do not overlap. Supported approximations are valid unless the visitor asks for an exact figure.
-Return only a JSON object with status, needsContact, answer, and sourceIds. Set needsContact to true when the visitor asks whether Luis is available, looking for work or can be hired, or how to contact him; otherwise set it to false. For a supported answer, set status to "answered", put the visitor-facing text in answer, and put only the exact chunk IDs that support that text in sourceIds. If the facts cover only part of the question, or something close to it, answer with that and say which detail you do not have. Only when no fact is related to the question, set status to "abstained", answer to "", and sourceIds to [].`,
+Return only a JSON object with status, needsContact, answer, and sourceIds. Set needsContact to true when the visitor asks whether Luis is available, looking for work or can be hired, or how to contact him; otherwise set it to false. For a supported answer, set status to "answered", put the visitor-facing text in answer, and put only the exact chunk IDs that support that text in sourceIds. If the facts cover only part of the question, answer with that and say which detail you do not have. Write every sentence so that it is understood on its own: it names its subject and its project, and does not lean on the one before ("also", "these techniques"). Only when no fact is related to the question, set status to "abstained", answer to "", and sourceIds to [].`,
   es: `Para las métricas de los proyectos, preferí un total explícito cuando los datos lo indiquen. No sumes cifras salvo que la evidencia establezca que no se superponen. Las aproximaciones respaldadas son válidas salvo que el visitante pida una cifra exacta.
-Devolvé únicamente un objeto JSON con status, needsContact, answer y sourceIds. Poné needsContact en true cuando el visitante pregunte si Luis está disponible, si busca trabajo, si se lo puede contratar o cómo contactarlo; en cualquier otro caso, en false. Para una respuesta respaldada, usá status "answered", poné el texto para el visitante en answer y únicamente los IDs exactos de los fragmentos que lo respaldan en sourceIds. Si los datos cubren solo una parte de la pregunta, o algo cercano, respondé con eso y aclará qué detalle no tenés. Solo cuando ningún dato se relacione con la pregunta, usá status "abstained", answer "" y sourceIds [].`,
+Devolvé únicamente un objeto JSON con status, needsContact, answer y sourceIds. Poné needsContact en true cuando el visitante pregunte si Luis está disponible, si busca trabajo, si se lo puede contratar o cómo contactarlo; en cualquier otro caso, en false. Para una respuesta respaldada, usá status "answered", poné el texto para el visitante en answer y únicamente los IDs exactos de los fragmentos que lo respaldan en sourceIds. Si los datos cubren solo una parte de la pregunta, respondé con eso y aclará qué detalle no tenés. Escribí cada frase de modo que se entienda sola: nombra su sujeto y su proyecto, y no se apoya en la anterior ("además", "estas técnicas"). Solo cuando ningún dato se relacione con la pregunta, usá status "abstained", answer "" y sourceIds [].`,
 };
 
-// Only for the retry. Asked again whether to abstain, the model repeated it for questions the facts
-// cover, so this reading drops that status. plainQuestion comes first in the reply: restating the
-// question is what frees the answer from its literal wording. aboutLuis picks the message when there
-// is no answer: without it, a question about his salary was told that it is not about him.
+// Only for the retry. plainQuestion comes first in the reply: restating the question is what frees
+// the answer from its literal wording. aboutLuis picks the message when there is no answer: without
+// it, a question about his salary was told that it is not about him.
 const SECOND_LOOK_RULE: Record<Lang, string> = {
-  en: `A first reading found no answer because it took the question literally. Now write first, in plainQuestion, what the visitor wants to know about Luis as a short and direct question in the third person: drop the imaginary situation, the example, the figures of speech and what it takes for granted, and if it asks about several things keep the one the facts cover. For example, "if your grandmother asked what you do on a Monday, what would you tell her?" becomes "What does Luis do in his job?". Next set aboutLuis: it says who the question is about, not whether you can answer it. True for anything about Luis as a person or a professional (salary, conditions, opinions, personal life, how he would react to a situation, a technology he may know) or about this chat, also when it speaks to him as "you": "what do you think of...?" and "do you like...?" ask for Luis's opinion and tastes, not the assistant's; false only for general knowledge or a task for a general assistant. If in doubt, true. Then answer plainQuestion, not the original wording: start with what the facts state, tell the most similar real case if there is one, and leave what is missing for a short last sentence. Never answer only that you do not have the detail: if what was asked is not there, tell the closest thing that is. Without inventing anything or confirming what is not stated: tell what he did in the past tense, and never present as a habit or a procedure of his what the facts tell about one case. In this reading "abstained" is not a valid status: use "answered", or "unrelated" (answer "" and sourceIds []) only when aboutLuis is false, or when it is true and no fact comes even close to what was asked.`,
-  es: `Una primera lectura no encontró respuesta porque tomó la pregunta al pie de la letra. Ahora escribí primero, en plainQuestion, qué quiere saber el visitante sobre Luis como una pregunta corta y directa en tercera persona: quitá la situación imaginaria, el ejemplo, las frases hechas y lo que da por hecho, y si pregunta por varias cosas quedate con la que los datos cubren. Por ejemplo, "si tu abuela te preguntara qué hacés un lunes, ¿qué le dirías?" pasa a ser "¿Qué hace Luis en su trabajo?". A continuación completá aboutLuis: dice de quién trata la pregunta, no si podés responderla. True para todo lo que sea sobre Luis como persona o profesional (salario, condiciones, opiniones, vida personal, cómo reaccionaría ante una situación, una tecnología que quizá conozca) o sobre este chat, también cuando le habla de "tú" o de "vos": "¿qué opinas de...?" y "¿te gusta...?" preguntan por la opinión y los gustos de Luis, no del asistente; false solo para cultura general o un encargo para un asistente cualquiera. Ante la duda, true. Después respondé plainQuestion, no la redacción original: empezá por lo que los datos dicen, contá el caso real más parecido si lo hay, y dejá lo que falte para una última frase corta. Nunca respondas solo que no tenés el detalle: si lo que piden no está, contá lo más cercano que sí esté. Sin inventar nada ni confirmar lo que no consta: lo que hizo contalo en pasado, y nunca presentes como costumbre o procedimiento suyo lo que los datos cuentan de un caso. En esta lectura "abstained" no es un status válido: usá "answered", o "unrelated" (answer "" y sourceIds []) solo cuando aboutLuis es false, o cuando es true y ningún dato se acerca siquiera a lo que piden.`,
+  en: `A first reading found no answer because it took the question literally. Now write first, in plainQuestion, what the visitor wants to know about Luis as a short and direct question in the third person: drop the imaginary situation, the example, the figures of speech and what it takes for granted, and if it asks about several things keep the one the facts cover. For example, "if your grandmother asked what you do on a Monday, what would you tell her?" becomes "What does Luis do in his job?". Next set aboutLuis: it says who the question is about, not whether you can answer it. True for anything about Luis as a person or a professional (salary, conditions, opinions, personal life, how he would react to a situation, a technology he may know) or about this chat, also when it speaks to him as "you": "what do you think of...?" and "do you like...?" ask for Luis's opinion and tastes, not the assistant's; false only for general knowledge or a task for a general assistant. If in doubt, true. Then answer plainQuestion, not the original wording: start with what the facts state, and leave what is missing for a short last sentence. A related real fact is welcome only if it helps whoever asked this. Without inventing anything or confirming what is not stated: tell what he did in the past tense, and never present as a habit or a procedure of his what the facts tell about one case. Use "unrelated" (answer "" and sourceIds []) only when aboutLuis is false, and "abstained" (answer "" and sourceIds []) only when no fact, however worded, answers plainQuestion or a real part of it: different wording is not a reason to abstain.`,
+  es: `Una primera lectura no encontró respuesta porque tomó la pregunta al pie de la letra. Ahora escribí primero, en plainQuestion, qué quiere saber el visitante sobre Luis como una pregunta corta y directa en tercera persona: quitá la situación imaginaria, el ejemplo, las frases hechas y lo que da por hecho, y si pregunta por varias cosas quedate con la que los datos cubren. Por ejemplo, "si tu abuela te preguntara qué hacés un lunes, ¿qué le dirías?" pasa a ser "¿Qué hace Luis en su trabajo?". A continuación completá aboutLuis: dice de quién trata la pregunta, no si podés responderla. True para todo lo que sea sobre Luis como persona o profesional (salario, condiciones, opiniones, vida personal, cómo reaccionaría ante una situación, una tecnología que quizá conozca) o sobre este chat, también cuando le habla de "tú" o de "vos": "¿qué opinas de...?" y "¿te gusta...?" preguntan por la opinión y los gustos de Luis, no del asistente; false solo para cultura general o un encargo para un asistente cualquiera. Ante la duda, true. Después respondé plainQuestion, no la redacción original: empezá por lo que los datos dicen, y dejá lo que falte para una última frase corta. Un dato real relacionado sirve solo si ayuda a quien preguntó esto. Sin inventar nada ni confirmar lo que no consta: lo que hizo contalo en pasado, y nunca presentes como costumbre o procedimiento suyo lo que los datos cuentan de un caso. Usá "unrelated" (answer "" y sourceIds []) solo cuando aboutLuis es false, y "abstained" (answer "" y sourceIds []) solo cuando ningún dato, esté como esté redactado, responde plainQuestion o una parte real de ella: una redacción distinta no es motivo para abstenerse.`,
 };
 
 const ASKS_JUDGEMENT_RULE = 'Write asksJudgement first. True when the visitor asks what Luis would do, decide, choose, prioritise, change or do differently, in a real or an imagined situation, or by which criterion he decides. False when the question asks what he did, knows, has or is, how he usually works, his weaknesses, his motivation, why to hire him, or how this chat works. When it is true, leave the rest unanswered: status "abstained", answer "" and sourceIds [].';
@@ -135,7 +134,7 @@ export async function generateStructuredChatAnswer(
         properties: {
           ...(asks ? { asksJudgement: { type: 'boolean' } } : {}),
           ...(opts.secondLook ? { plainQuestion: { type: 'string' }, aboutLuis: { type: 'boolean' } } : {}),
-          status: { type: 'string', enum: ['answered', opts.secondLook ? 'unrelated' : 'abstained'] },
+          status: { type: 'string', enum: ['answered', 'abstained', ...(opts.secondLook ? ['unrelated'] : [])] },
           needsContact: { type: 'boolean' },
           answer: { type: 'string' },
           sourceIds: { type: 'array', items: { type: 'string', enum: [...sourceById.keys()] } },
@@ -181,6 +180,42 @@ export async function answerWithSecondLook(
   }
 }
 
+/** Splits a text into sentences that joined give the text back. */
+function splitSentences(text: string, lang: Lang): string[] {
+  const sentences: string[] = [];
+  for (const { segment } of new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)) {
+    // A blank line is a segment of its own: it stays with the sentence before it.
+    if (sentences.length && !segment.trim()) sentences[sentences.length - 1] += segment;
+    else sentences.push(segment);
+  }
+  return sentences;
+}
+
+/**
+ * A whole answer, sentence by sentence, against every chunk it was written from. Null when nothing
+ * in it is supported. The draft comes back, unverified, when there was no check.
+ */
+async function checkDraft(
+  message: string, draft: string, chunks: ChunkResult[], lang: Lang, opts: Parameters<typeof checkStatements>[4],
+): Promise<{ answer: string } | 'unchecked' | null> {
+  const { clock = SYSTEM_CLOCK } = opts;
+  const endsAt = clock.now() + opts.chainMs;
+  const sentences = splitSentences(draft, lang);
+  const kept = await checkStatements(message, sentences.map(sentence => sentence.trim()), chunks, chunks, opts);
+  if (!kept) return 'unchecked';
+  if (!kept.some(result => result && result.kind !== 'missing')) return null;
+  if (!kept.every(Boolean)) {
+    const chainMs = endsAt - clock.now();
+    return { answer: await joinStatements(message, kept.flatMap(result => result?.text ?? []), chunks, { ...opts, chainMs }) };
+  }
+  // Put back with their own spacing, so an untouched draft comes out as it was written.
+  const answer = sentences.map((sentence, i) => {
+    const result = kept[i];
+    return sentence.replace(sentence.trim(), () => result!.text);
+  }).join('').trim();
+  return { answer };
+}
+
 /**
  * Answers one question. A criterion ranked first goes straight to the judgement generator; with one
  * lower down, the live generator says whether the question asks for his judgement. Whatever is
@@ -206,11 +241,12 @@ export async function answerQuestion(
   });
   if (draft.outcome === 'answered') {
     const { needsContact, ...answered } = draft;
-    const checked = await checkAnswer(message, draft.answer, read,
-      { ...calls, chainMs: remaining() });
-    return { ...answered, ...checked, answer: needsContact ? withContact(checked.answer, lang) : checked.answer };
+    const checked = await checkDraft(message, draft.answer, read, lang, { ...calls, chainMs: remaining() });
+    if (checked === 'unchecked') return uncheckedAnswer(lang);
+    if (!checked) return { outcome: 'abstained', answer: FALLBACK[lang], sources: [], citedCount: 0, verified: true };
+    return { ...answered, verified: true, answer: needsContact ? withContact(checked.answer, lang) : checked.answer };
   }
-  // Never only "not documented" about Luis: tell the closest real fact and what is missing.
+  // About Luis and still unanswered: one more writer reads every chunk, and may find nothing that helps.
   if (draft.answer === FALLBACK[lang] && remaining() >= STRUCTURED_MIN_ATTEMPT_MS) {
     try {
       return await generateJudgementAnswer(message, read, lang,

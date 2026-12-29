@@ -1,15 +1,24 @@
 // Compares what a model wrote about Luis with the sources it was given, and rewrites the smallest
 // piece that says more than they do. Rewriting keeps an answer that rejecting it would lose.
+// Nothing is sent without this check.
+// The model shows its evidence as quotes, and the code decides what that evidence lets through.
 
 import {
+  BUSY_MESSAGE,
   callLlmWithFallback,
   CHAT_SOURCE,
   chunkText,
   cleanAnswerText,
   InvalidLlmResponseError,
   largeModelProviders,
+  namesProject,
+  normalizeMessage,
   parseJsonObject,
+  STRUCTURED_MIN_ATTEMPT_MS,
+  SYSTEM_CLOCK,
+  projectOf,
   type ChunkResult,
+  type Lang,
   type LlmAttempt,
   type LlmClock,
   type LlmProvider,
@@ -18,21 +27,143 @@ import {
 // Low effort judged 21 of 24 labelled claims right, medium all 24.
 const REASONING = { effort: 'medium', maxTokens: 3000 };
 
-// Both checks compare the same way; they differ only in what they are given and return.
-const COMPARE = 'who, project or company, cause and its strength ("helped to" is not "caused"), reason or benefit given, scope (one case is not a habit, "each turn" is not "each request"), whether it happened or is only what he would do or expects ("would be" is not "was"), level, result and figures. Equivalent wording, summaries and saying that a detail is not available are fine. So is applying a criterion of Luis to the situation asked, as long as no technique, tool, reason or guarantee is added.';
+const COMPARE = 'who, project or company, cause and its strength ("helped to" is not "caused"), reason or benefit given, comparison ("better than", "compared with" something that the sources do not compare it with), scope (one case is not a habit, "each turn" is not "each request"), whether it happened or is only what he would do or expects ("would be" is not "was"), level, result and figures. Equivalent wording, summaries and saying that a detail is not available are fine. So is applying a criterion of Luis to the situation asked, as long as no technique, tool, reason or guarantee is added.';
 
-const CHECK_PARTS = `You correct statements about Luis so that each one says only what its own sources state. The visitor reads them joined, as one answer.
-For each statement, write first in evidence what its sources state about it, close to their words and with who did what to what. Then compare every detail of the statement with that evidence: ${COMPARE}
-In added, name the details its sources do not state, or leave it empty.
-In text, copy the statement unchanged when added is empty. Otherwise write it again with the smallest change that removes those details or restores what the source says: same language, natural, nothing new. Leave text empty when nothing in it is supported, or when it only repeats an earlier statement.
+// What the model shows about each statement before correcting it.
+const EVIDENCE = 'first copy in quotes the words of the sources that state it: one quote for each detail or item of a list it tells, each of 3 to 12 words in a row. source is the number of the source, quote is copied from it word for word, never translated or rephrased, and owner is whose fact those words are: the name of the project or company, "this chat" for this portfolio chat, or "Luis" when they speak of him or his criterion in general. A source may name several projects: each line belongs to the one it names. Leave quotes empty when nothing states it. In about, write whose fact the statement tells it as, with the same names. Set kind to "missing" only when it says that a detail is not available and tells nothing else: if it also describes something, it is a "claim". Set it to "contact" when it is about his availability or contact details, and "claim" otherwise. Set helps to true when whoever asked this QUESTION would accept it as an answer to it, or to a real part of it, even if the QUESTION is worded in another way. Set it to false when it only shares the subject or the project, when it answers a different question, or when it repeats an earlier statement.';
+
+// Nothing is copied back when nothing changes: the reply has to fit in the token budget.
+const CHECK = `You correct statements about Luis so that each one says only what the SOURCES state. The visitor reads them joined, as one answer to the QUESTION. Return a result for every statement.
+For each statement, ${EVIDENCE} A source without a project speaks about Luis in general, and one marked as this chat speaks only about this portfolio chat. A detail of one project told as part of another is not supported. Then compare every detail of the statement with what you quoted and its source: ${COMPARE}
+In added, name the details those sources do not state, or leave it empty. That he is available for work, and his contact details, stay as they are.
+Leave text empty when added is empty. Otherwise write the statement again in text with the smallest change that removes those details, or restores what the source says with the project it belongs to: same language, natural, nothing new; empty when nothing of it is left. In comparedWith, name what the statement, as it stays, says that his work is better, faster or more precise than, when that is something outside his work (a product, a company, the usual way of doing it). Leave it empty otherwise, also for a before and after of his own work.
+The visitor cannot see the sources: never mention them.
 Return only JSON.`;
 
-const CHECK_ANSWER = `You correct an answer about Luis Romero so that it says only what the SOURCES state. The visitor reads the result.
-Go sentence by sentence, in order, and return every sentence.
-For each sentence, write first in evidence the ids of the sources that state it and the project or company each one speaks about. A source without a project speaks about Luis in general, and one marked as this chat speaks only about this portfolio chat. A detail of one project told as part of another is not supported. Then compare every detail of the sentence with those sources only: ${COMPARE}
-In added, name the details those sources do not state, or leave it empty. If the answer says that he is available for work or gives contact details, leave that as it is.
-In text, copy the sentence unchanged when added is empty. Otherwise write it again with the smallest change that removes those details, or restores what the source says with the project it belongs to: same language, natural, nothing new. Leave text empty when nothing in it is supported or it repeats another sentence. The visitor cannot see the sources: never mention them.
-Return only JSON.`;
+const KINDS = ['claim', 'missing', 'contact'] as const;
+
+interface Verdict {
+  quotes: Array<{ source: number; quote: string; owner: string }>;
+  about: string;
+  kind: (typeof KINDS)[number];
+  helps: boolean;
+  added: string;
+  text: string;
+  comparedWith: string;
+}
+
+/** What survives of a statement. A "missing" one is never an answer by itself. */
+export interface Kept {
+  kind: Verdict['kind'];
+  text: string;
+  /** The chunks where its quotes were found. */
+  quoted: ChunkResult[];
+}
+
+const STRING = { type: 'string' };
+// In this order: the model writes the evidence before it judges the text.
+const VERDICT = {
+  quotes: { type: 'array', items: { type: 'object', additionalProperties: false,
+    required: ['source', 'quote', 'owner'], properties: { source: { type: 'integer' }, quote: STRING, owner: STRING } } },
+  about: STRING,
+  kind: { type: 'string', enum: KINDS },
+  helps: { type: 'boolean' },
+  added: STRING,
+  text: STRING,
+  comparedWith: STRING,
+};
+
+function isVerdict(value: unknown): boolean {
+  const verdict = value as Verdict | null;
+  return Array.isArray(verdict?.quotes)
+    && verdict.quotes.every(entry => Number.isInteger(entry?.source) && typeof entry.quote === 'string'
+      && typeof entry.owner === 'string') && typeof verdict.about === 'string'
+    && KINDS.includes(verdict.kind) && typeof verdict.helps === 'boolean'
+    && typeof verdict.added === 'string' && typeof verdict.text === 'string'
+    && typeof verdict.comparedWith === 'string';
+}
+
+/** The figures of a text, written one way: without thousands separators and with a decimal point. */
+export function figures(text: string): string[] {
+  const plain = text.replace(/(?<=\d)[.,\u00a0\u202f ](?=\d{3}(?!\d))/g, '');
+  return (plain.match(/\d+(?:[.,]\d+)?/g) ?? []).map(figure => figure.replace(',', '.'));
+}
+
+/** A chunk as the check reads it, with the same text its quotes are looked up in. */
+function asSource(chunk: ChunkResult) {
+  return { chunk, text: chunkText(chunk), project: projectOf(chunk), chat: chunk.source.endsWith(CHAT_SOURCE) };
+}
+type Source = ReturnType<typeof asSource>;
+
+const listed = (sources: Source[]) =>
+  sources.map(({ text, chat }, i) => `[${i + 1}]${chat ? ' (this chat)' : ''}\n${text}`).join('\n\n---\n\n');
+
+/** The projects any of these chunks is about: the names an answer could move a detail to. */
+const projectsOf = (chunks: ChunkResult[]) => [...new Set(chunks.flatMap(chunk => projectOf(chunk) ?? []))];
+
+/** True when the quote is in the source: word for word or, if long, nearly so. */
+function isQuoted(quote: string, source: string, projects: string[]): boolean {
+  const words = normalizeMessage(quote).split(' ').filter(Boolean);
+  const all = normalizeMessage(source).split(' ');
+  // One or two words are in almost any source, unless they are the figure or the name at stake.
+  if (words.length < 3 && !/^[\d.,% ]+$/.test(quote.trim())
+    && !projects.some(project => normalizeMessage(project) === words.join(' '))) return false;
+  if (!words.length) return false;
+  if (` ${all.join(' ')} `.includes(` ${words.join(' ')} `)) return true;
+  // The model joins the two ends of a passage ("critical path ... (Cronix)"), so words may be skipped
+  // inside it. An invented quote still lacks its words there.
+  if (words.length < 4) return false;
+  const span = words.length * 4;
+  return all.some((word, start) => {
+    if (word !== words[0] && word !== words[1]) return false;
+    const passage = all.slice(start, start + span);
+    const found = words.filter(word => {
+      const at = passage.indexOf(word);
+      if (at >= 0) passage.splice(at, 1);
+      return at >= 0;
+    });
+    return found.length >= words.length * 0.85;
+  });
+}
+
+/** What is true of Luis in general holds anywhere; what belongs to one project holds only there. */
+function sameOwner(owner: string, about: string): boolean {
+  const [a, b] = [owner, about].map(name => normalizeMessage(name));
+  return a === 'luis' || b === 'luis' || a.includes(b) || b.includes(a);
+}
+
+/**
+ * Decides what to show of a statement. A claim needs a quote that exists and belongs to whom it
+ * speaks of, and every figure and project name of its text in the quoted sources. The question may
+ * give a figure, never a project: that is how a detail of one project gets told as part of the one
+ * asked about.
+ */
+function keep(
+  verdict: Verdict, original: string, sources: Source[], question: string, projects: string[],
+): Kept | undefined {
+  const { kind, helps, added } = verdict;
+  // The chunks need not hold his contact details, so there is nothing to correct in that one.
+  const text = added && kind !== 'contact' ? cleanAnswerText(verdict.text) : original;
+  if (!text) return undefined;
+  // The chat is one more project: what is said of it needs a quote about it.
+  const ofChat = /\b(?:chat|chatbot)\b/i.test(text);
+  const found = verdict.quotes.flatMap(({ source, quote, owner }) => {
+    const listed = sources[source - 1];
+    return listed && sameOwner(owner, verdict.about) && (!ofChat || sameOwner(owner, 'this chat')) && isQuoted(quote, listed.text, projects) ? [listed] : [];
+  });
+  const kept = { kind, text, quoted: found.map(({ chunk }) => chunk) };
+  if (kind !== 'claim') return kept;
+  if (!helps || !found.length) return undefined;
+  const evidence = found.map(source => `${source.text}\n${source.project ?? ''}`).join('\n');
+  const known = new Set(figures(`${evidence}\n${question}`));
+  // A comparison needs a source that speaks of the other side: real figures of his do not prove it.
+  const spoken = new Set(normalizeMessage(evidence).split(' '));
+  const compared = normalizeMessage(verdict.comparedWith).split(' ').filter(word => word.length > 3);
+  return figures(text).every(figure => known.has(figure))
+      && compared.every(word => spoken.has(word))
+      && projects.every(project => !namesProject(text, project) || namesProject(evidence, project))
+    ? kept : undefined;
+}
 
 interface CheckOptions {
   providers: LlmProvider[];
@@ -43,82 +174,113 @@ interface CheckOptions {
   chainMs: number;
 }
 
-/** Rejects when no model gave a readable reply in time. */
-async function check<T>(
-  prompt: string, input: string, name: string, properties: Record<string, unknown>,
-  read: (reply: Record<string, unknown>) => T | undefined, opts: CheckOptions,
-): Promise<T> {
-  const { value } = await callLlmWithFallback(prompt, input, {
-    ...opts,
-    providers: largeModelProviders(opts.providers),
-    reasoning: REASONING,
-    protocol: {
-      responseFormat: { type: 'json_schema', json_schema: { name, strict: true, schema: {
-        type: 'object', additionalProperties: false, required: Object.keys(properties), properties } } },
-      observeAttempt: attempt => opts.observeAttempt?.({ ...attempt, step: 'check' }),
-      decode: raw => {
-        const value = read(parseJsonObject(raw));
-        if (value === undefined) throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
-        return { outcome: 'answered' as const, value };
-      },
-    },
-  });
-  return value;
-}
+/** For an answer that could not be checked: sent as written, one of them invented a comparison. */
+export const uncheckedAnswer = (lang: Lang) =>
+  ({ outcome: 'abstained' as const, answer: BUSY_MESSAGE[lang], sources: [], citedCount: 0, verified: false });
+
+/** "Also, he ..." as first words, once what it was added to is gone. */
+const withoutOpener = (text: string) => text.replace(
+  /^(?:además|también|asimismo|also|additionally|furthermore|moreover|in addition),?\s+(\p{L})/iu,
+  (_, letter: string) => letter.toUpperCase());
+
+const JOIN = `You join statements about Luis that are already verified into one natural answer to the QUESTION. Use all of them, in the same language, and nothing else: no new detail, reason, link between facts or conclusion. Keep whose fact each one is. Remove words that point to something no longer there ("also", "these techniques").
+Return only JSON.`;
 
 /**
- * Each statement goes with its own sources only. Returns the text to show for each one, empty or
- * undefined when the check kept nothing of it, or null when there was no check.
+ * Statements that lost others around them, as one text again. The plain join comes back if there is
+ * no time or reply, or if the new text brings a figure or a project that they do not have.
  */
-export async function checkParts(
-  parts: Array<{ type: string; text: string; sources: string[] }>,
-  opts: CheckOptions,
-): Promise<Array<string | undefined> | null> {
-  const input = parts
-    .map((part, i) => `STATEMENT ${i} (${part.type}): ${part.text}\nITS SOURCES:\n${part.sources.join('\n---\n')}`)
-    .join('\n\n=====\n\n');
-  const text = { type: 'string' };
+export async function joinStatements(
+  question: string, statements: string[], read: ChunkResult[], opts: CheckOptions,
+): Promise<string> {
+  const plain = withoutOpener(statements.join(' '));
+  if (opts.chainMs < STRUCTURED_MIN_ATTEMPT_MS) return plain;
   try {
-    const results = await check(CHECK_PARTS, input, 'parts_check', {
-      results: { type: 'array', items: { type: 'object', additionalProperties: false,
-        required: ['statement', 'evidence', 'added', 'text'],
-        properties: { statement: { type: 'integer' }, evidence: text, added: text, text } } },
-    }, reply => Array.isArray(reply.results) && reply.results.every(result =>
-      typeof result?.added === 'string' && typeof result.text === 'string')
-      ? reply.results as Array<{ statement: number; added: string; text: string }> : undefined, opts);
-    return parts.map((part, i) => {
-      const result = results.find(entry => entry.statement === i);
-      return result && (result.added || !result.text.trim() ? cleanAnswerText(result.text) : part.text);
+    const { text } = await callLlmWithFallback(JOIN, `QUESTION\n${question}\n\nSTATEMENTS\n${statements.join('\n')}`, {
+      ...opts,
+      providers: largeModelProviders(opts.providers),
+      protocol: {
+        responseFormat: { type: 'json_schema', json_schema: { name: 'joined_answer', strict: true, schema: {
+          type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: STRING } } } },
+        observeAttempt: attempt => opts.observeAttempt?.({ ...attempt, step: 'check' }),
+        decode: raw => ({ outcome: 'answered' as const, text: withoutOpener(cleanAnswerText(String(parseJsonObject(raw).answer ?? ''))) }),
+      },
     });
+    const known = new Set(figures(plain));
+    return text && figures(text).every(figure => known.has(figure))
+      && projectsOf(read).every(project => !namesProject(text, project) || namesProject(plain, project)) ? text : plain;
   } catch {
-    return null;
+    return plain;
   }
 }
 
+// More at once spent the whole token limit on reasoning, and the answer went out unchecked.
+const STATEMENTS_PER_CALL = 3;
+
 /**
- * A whole answer, sentence by sentence, against every chunk it was written from. Naming the project
- * of each source is what catches a detail told as part of another one. The draft comes back,
- * unverified, when it cannot be corrected.
+ * Each statement against the numbered chunks. Returns what to show of each one, undefined when
+ * nothing of it is kept, or null when there was no check. `read` is every chunk of the question.
  */
-export async function checkAnswer(
-  question: string, answer: string, chunks: ChunkResult[], opts: CheckOptions,
-): Promise<{ answer: string; verified: boolean }> {
-  const sources = chunks
-    .map((chunk, i) => `[${i + 1}]${chunk.source.endsWith(CHAT_SOURCE) ? ' (this chat)' : ''}\n${chunkText(chunk)}`)
-    .join('\n\n---\n\n');
-  const text = { type: 'string' };
+export async function checkStatements(
+  question: string, statements: string[], chunks: ChunkResult[], read: ChunkResult[], opts: CheckOptions,
+): Promise<Array<Kept | undefined> | null> {
+  const { clock = SYSTEM_CLOCK } = opts;
+  const endsAt = clock.now() + opts.chainMs;
+  const sources = chunks.map(asSource);
+  const numbered = statements.map((text, i) => `STATEMENT ${i}: ${text}`);
+  const answer = numbered.join('\n\n');
+  const properties = { statement: { type: 'integer' }, ...VERDICT };
+  const schema = { type: 'object', additionalProperties: false, required: ['results'], properties: {
+    results: { type: 'array', items: { type: 'object', additionalProperties: false,
+      required: Object.keys(properties), properties } } } };
+  /** Reads the whole answer, and returns the results of its own statements only. */
+  async function review(first: number): Promise<Array<Verdict & { statement: number }>> {
+    const own = numbered.slice(first, first + STATEMENTS_PER_CALL);
+    const scope = own.length < numbered.length
+      ? `\n\nReturn results only for ${own.map((_, i) => `STATEMENT ${first + i}`).join(', ')}.` : '';
+    const { results } = await callLlmWithFallback(
+      `${CHECK}\n\nSOURCES\n${listed(sources)}`, `QUESTION\n${question}\n\n${answer}${scope}`, {
+        ...opts,
+        chainMs: endsAt - clock.now(),
+        providers: largeModelProviders(opts.providers),
+        reasoning: REASONING,
+        protocol: {
+          responseFormat: { type: 'json_schema', json_schema: { name: 'claim_check', strict: true, schema } },
+          observeAttempt: attempt => opts.observeAttempt?.({ ...attempt, step: 'check' }),
+          decode: raw => {
+            const { results } = parseJsonObject(raw);
+            if (!Array.isArray(results) || !results.every(isVerdict)) {
+              throw new InvalidLlmResponseError('invalid_output', 'wrong_shape');
+            }
+            return { outcome: 'answered' as const, results: results as Array<Verdict & { statement: number }> };
+          },
+        },
+      });
+    return results.filter(({ statement }) => statement >= first && statement < first + own.length);
+  }
+  const projects = projectsOf(read);
+  async function reviewAll() {
+    const firsts = statements.flatMap((_, i) => i % STATEMENTS_PER_CALL ? [] : [i]);
+    return (await Promise.all(firsts.map(first =>
+      review(first).catch(error => {
+        // Any failure: a rate limit at one provider hides that another gave an unreadable reply.
+        if (endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) throw error;
+        return review(first);
+      })))).flat();
+  }
+  const keepAll = (results: Array<Verdict & { statement: number }>) => statements.map((original, i) => {
+    const verdict = results.find(entry => entry.statement === i);
+    return verdict && keep(verdict, original, sources, question, projects);
+  });
   try {
-    const sentences = await check(
-      `${CHECK_ANSWER}\n\nSOURCES\n${sources}`, `QUESTION\n${question}\n\nANSWER\n${answer}`, 'answer_check', {
-        sentences: { type: 'array', items: { type: 'object', additionalProperties: false,
-          required: ['evidence', 'added', 'text'], properties: { evidence: text, added: text, text } } },
-      }, reply => Array.isArray(reply.sentences) && reply.sentences.every(sentence =>
-        typeof sentence?.added === 'string' && typeof sentence.text === 'string')
-        ? reply.sentences as Array<{ added: string; text: string }> : undefined, opts);
-    if (sentences.every(({ added, text }) => !added && text)) return { answer, verified: true };
-    const corrected = cleanAnswerText(sentences.map(({ text }) => text.trim()).filter(Boolean).join(' '));
-    return corrected ? { answer: corrected, verified: true } : { answer, verified: false };
+    const results = await reviewAll();
+    const kept = keepAll(results);
+    if (kept.some(result => result && result.kind !== 'missing')) return kept;
+    // One reading is not enough to silence an answer that its sources do state.
+    const stated = keepAll(results.map(verdict => ({ ...verdict, helps: true }))).some(result => result?.kind === 'claim');
+    if (!stated || endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) return kept;
+    return keepAll(await reviewAll().catch(() => results));
   } catch {
-    return { answer, verified: false };
+    return null;
   }
 }
