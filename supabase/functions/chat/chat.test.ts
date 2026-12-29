@@ -1447,7 +1447,7 @@ function rerankFetch(replies: { voyage?: () => Response; openrouter?: () => Resp
 }
 
 Deno.test('rerank — constants and chain: Voyage first, a provider without a key is left out', () => {
-  assertEquals([RERANK_POOL, RERANK_TIMEOUT_MS, RERANK_ATTEMPT_TIMEOUT_MS], [18, 1800, 1000]);
+  assertEquals([RERANK_POOL, RERANK_TIMEOUT_MS, RERANK_ATTEMPT_TIMEOUT_MS], [40, 1800, 1000]);
   assertEquals(BOTH.map((r) => [r.name, r.url, r.model, r.apiKey]), [
     ['voyage', 'https://api.voyageai.com/v1/rerank', 'rerank-3', 'voyage-key'],
     ['openrouter', 'https://openrouter.ai/api/v1/rerank', 'mongodb/rerank-3', 'openrouter-key'],

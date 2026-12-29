@@ -87,7 +87,7 @@ function harness(options: Options = {}) {
           usage: { total_tokens: 100, cost: 0.0002 },
         });
       }
-      const rows = body.match_count === 6 ? options.hybrid : body.match_count === 18 ? options.rows18 : undefined;
+      const rows = body.match_count === 6 ? options.hybrid : body.match_count === 40 ? options.rows18 : undefined;
       return Response.json((rows ?? pool)(lang));
     }) as typeof fetch,
     openrouterKey: RERANK_KEY,
@@ -109,7 +109,7 @@ Deno.test('run — one embedding and three searches per case, with the public ke
   const h = harness();
   assertEquals(await run([], h.deps, TWO, NONE), 0);
   assertEquals(h.paths('/functions/v1/embed').map((c) => c.body.input).sort(), ['alpha?', 'beta?']);
-  assertEquals(h.paths('/rest/v1/rpc/match_documents_hybrid').map((c) => c.body.match_count).sort(), [100, 100, 18, 18, 6, 6]);
+  assertEquals(h.paths('/rest/v1/rpc/match_documents_hybrid').map((c) => c.body.match_count).sort(), [100, 100, 40, 40, 6, 6]);
   for (const { headers } of h.calls.filter((c) => c.path !== RERANK_PATH)) {
     assertEquals(headers.get('apikey'), KEY);
     assertEquals(headers.get('authorization'), `Bearer ${KEY}`);

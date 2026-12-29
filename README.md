@@ -647,7 +647,7 @@ Las solicitudes a OpenRouter excluyen el host Google (`google-vertex`), que devo
 respuestas fuera del esquema o con citas inválidas.
 
 El reordenamiento de los fragmentos es opcional y usa el modelo `rerank-3`: el chat
-recupera 18 fragmentos y entrega al modelo los 6 más relevantes. Prueba primero
+recupera 40 fragmentos y entrega al modelo los 6 más relevantes. Prueba primero
 Voyage (`VOYAGE_API_KEY`, cuota gratuita de 3 solicitudes y 10.000 tokens por
 minuto) y, si falla, OpenRouter (`OPENROUTER_API_KEY`, **de pago** por uso, unos
 0,0002 USD por pregunta). La cadena tiene 1,8 s como máximo (1 s para Voyage; el resto queda para OpenRouter); si

@@ -25,7 +25,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     '(Retrieval-Augmented Generation) real que Luis Romero diseñó y construyó, no respuestas fijas: cada respuesta se ' +
     'genera a partir de lo que encuentra en su base de conocimiento. Flujo: 1) la pregunta se convierte en un vector ' +
     'con el modelo gte-small (384 dimensiones); 2) una búsqueda híbrida en PostgreSQL combina similitud semántica ' +
-    '(pgvector, índice HNSW) y búsqueda de texto con Reciprocal Rank Fusion y trae 18 fragmentos; 3) un modelo de ' +
+    '(pgvector, índice HNSW) y búsqueda de texto con Reciprocal Rank Fusion y trae 40 fragmentos; 3) un modelo de ' +
     're-ranqueo (rerank-3) los ordena por relevancia y pasan los 6 mejores; 4) un LLM (gpt-oss-120b en Groq, con ' +
     'OpenRouter como respaldo, temperatura 0,1) redacta la respuesta y cita sus fuentes. Stack de este chat: ' +
     'TypeScript y Deno en Supabase Edge Functions, PostgreSQL con pgvector y un widget en JavaScript sin frameworks. ' +
@@ -53,7 +53,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     '(Retrieval-Augmented Generation) system that Luis Romero designed and built, not canned answers: every answer is ' +
     'generated from what it finds in its knowledge base. Flow: 1) the question becomes a vector with the gte-small ' +
     'model (384 dimensions); 2) a hybrid search in PostgreSQL combines semantic similarity (pgvector, HNSW index) and ' +
-    'full-text search with Reciprocal Rank Fusion and returns 18 chunks; 3) a re-ranking model (rerank-3) sorts them ' +
+    'full-text search with Reciprocal Rank Fusion and returns 40 chunks; 3) a re-ranking model (rerank-3) sorts them ' +
     'by relevance and the best 6 go on; 4) an LLM (gpt-oss-120b on Groq, with OpenRouter as fallback, temperature ' +
     '0.1) writes the answer and cites its sources. Stack of this chat: TypeScript and Deno on Supabase Edge ' +
     'Functions, PostgreSQL with pgvector, and a framework-free JavaScript widget. The pipeline is hand-written, ' +
