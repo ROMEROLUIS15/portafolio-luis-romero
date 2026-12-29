@@ -39,8 +39,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'Si un proveedor falla o llega a su límite, pasa al siguiente. ' +
     'Observabilidad: cada pregunta queda registrada con su resultado, modelo, citas y tiempos, y las trazas van a Langfuse. ' +
     'Evaluación: preguntas etiquetadas en español e inglés miden la búsqueda y las respuestas, y cada cambio se compara ' +
-    'con una línea base. En la medición del 26 de diciembre de 2026, el re-ranqueo subió del 67,5 % al 97,5 % las veces ' +
-    'en que el fragmento correcto queda primero (40 preguntas). ' +
+    'con una línea base. El re-ranking mejoró la búsqueda de este chat: el fragmento correcto pasó de quedar primero ' +
+    'el 67,5 % de las veces al 97,5 % (medición del 26 de diciembre de 2026, 40 preguntas). ' +
     'El código es público en github.com/ROMEROLUIS15/portafolio-luis-romero.',
     'Decisiones de diseño de este chat del portafolio y las alternativas que Luis descartó (trade-offs). ' +
     'Comparó query rewrite, multi-query y HyDE con las mismas preguntas y no los adoptó para buscar: casi no ' +
@@ -67,8 +67,8 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'If a provider fails or reaches its limit, the next one takes over. ' +
     'Observability: every question is logged with its outcome, model, citations and timings, and traces go to Langfuse. ' +
     'Evaluation: labelled questions in Spanish and English measure the search and the answers, and every change is compared ' +
-    'with a baseline. In the measurement of December 26, 2026, re-ranking raised how often the right chunk comes first ' +
-    'from 67.5% to 97.5% (40 questions). ' +
+    'with a baseline. Re-ranking improved this chat\'s search: the right chunk went from coming first 67.5% of the ' +
+    'time to 97.5% (measured on December 26, 2026, 40 questions). ' +
     'The code is public at github.com/ROMEROLUIS15/portafolio-luis-romero.',
     'Design decisions of this portfolio chat and the alternatives Luis rejected (trade-offs). ' +
     'He compared query rewriting, multi-query and HyDE on the same questions and did not adopt them for the search: ' +
