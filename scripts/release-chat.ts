@@ -1,6 +1,6 @@
 /**
  * The one way the chat function reaches production: the commit on origin/main, after the free suites
- * and a retrieval measurement, followed by four questions against what was deployed.
+ * and a retrieval measurement, followed by five questions against what was deployed.
  *
  * Migrations go first (npm run db:migrate): this command does not apply them.
  *
@@ -13,7 +13,7 @@
 import { FALLBACK } from '../supabase/functions/chat/lib.ts';
 import { CASES, COMPLETE_CASES } from '../evals/retrieval-cases.ts';
 import { losses, measureRetrieval, parseBaseline, type Report } from './eval-retrieval.ts';
-import { summary } from './load-source.ts';
+import { incomplete, summary } from './load-source.ts';
 
 export interface ReleaseDeps {
   env:        (name: string) => string | undefined;
@@ -40,6 +40,9 @@ const SUITES = [['npm', 'test'], ['npm', 'run', '-s', 'test:edge'], ['npm', 'run
 const QUESTIONS: { name: string; lang: 'es' | 'en'; message: string; ok: (answer: string) => boolean }[] = [
   { name: 'fact ES', lang: 'es', message: '¿Dónde trabajas actualmente?', ok: (a) => /Complexity/i.test(a) },
   { name: 'fact EN', lang: 'en', message: 'Where are you based?', ok: (a) => /M[ée]rida/i.test(a) },
+  // Names Luis, and is answered by a CV chunk that does not.
+  { name: 'legacy', lang: 'es', message: '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?',
+    ok: (a) => /HTML/.test(a) && a !== FALLBACK.es },
   { name: 'contact', lang: 'es', message: '¿Cuál es tu LinkedIn?', ok: (a) => a.includes('hernandezrs955') },
   { name: 'unanswerable', lang: 'es', message: '¿Cuál es tu color favorito?', ok: (a) => a === FALLBACK.es },
 ];
@@ -72,6 +75,7 @@ async function measureAgainstBaseline(deps: ReleaseDeps): Promise<Report> {
   const stored = await deps.readText(BASELINE);
   if (stored === null) throw new Stop(`${BASELINE} is missing`);
   const report = await deps.measure();
+  for (const line of incomplete(report)) deps.log(`[release] ${line}`);
   const lost = losses(parseBaseline(stored), report);
   if (lost.length) {
     throw new Stop(`Retrieval against the baseline: ${lost.map((l) => `lost ${l.metric}: ${l.name}`).join('; ')}`);
@@ -79,32 +83,52 @@ async function measureAgainstBaseline(deps: ReleaseDeps): Promise<Report> {
   return report;
 }
 
-async function askQuestions(deps: ReleaseDeps, session: string): Promise<void> {
+interface Answer {
+  name:   string;
+  status: number;
+  answer: string | null;
+}
+
+/** Fills `answers` as they come, so a failed release keeps them too. */
+async function askQuestions(deps: ReleaseDeps, session: string, answers: Answer[]): Promise<void> {
   const html = await deps.readText('index.html') ?? '';
   const endpoint = html.match(/window\.__CHAT_ENDPOINT__\s*=\s*'([^']+)'/)?.[1];
   const anonKey = html.match(/window\.__CHAT_ANON_KEY__\s*=\s*'([^']+)'/)?.[1];
   if (!endpoint || !anonKey) throw new Stop('index.html has no chat endpoint or public key');
 
+  const failed: string[] = [];
   for (const { name, lang, message, ok } of QUESTIONS) {
-    const res = await deps.fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type':    'application/json',
-        Authorization:     `Bearer ${anonKey}`,
-        Origin:            ORIGIN,
-        'x-session-token': session,
-        'x-chat-traffic':  'eval',
-        'x-chat-cache':    'skip',
-      },
-      body: JSON.stringify({ message, lang }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const answer = res.ok ? (await res.json()).answer : null;
+    let status = 0;
+    let answer: unknown = null;
+    let problem = '';
+    try {
+      const res = await deps.fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type':    'application/json',
+          Authorization:     `Bearer ${anonKey}`,
+          Origin:            ORIGIN,
+          'x-session-token': session,
+          'x-chat-traffic':  'eval',
+          'x-chat-cache':    'skip',
+        },
+        body: JSON.stringify({ message, lang }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      status = res.status;
+      if (res.ok) answer = (await res.json()).answer;
+    } catch (error) {
+      // No reply, or one that is not JSON: the other questions are still asked.
+      problem = ` ${(error as Error).message}`;
+    }
+    answers.push({ name, status, answer: typeof answer === 'string' ? answer : null });
     if (typeof answer !== 'string' || !ok(answer)) {
-      throw new Stop(`Question "${name}" failed: HTTP ${res.status} ${JSON.stringify(answer)}`);
+      failed.push(`Question "${name}" failed: HTTP ${status} ${JSON.stringify(answer)}${problem}`);
+      continue;
     }
     deps.log(`[release] ${name}: ok`);
   }
+  if (failed.length) throw new Stop(failed.join('; '));
 }
 
 function serviceRequest(deps: ReleaseDeps, path: string, init: RequestInit = {}): Promise<Response> {
@@ -116,7 +140,7 @@ function serviceRequest(deps: ReleaseDeps, path: string, init: RequestInit = {})
   });
 }
 
-/** The code version of the four rows, proof that the log works and that it names what answered. */
+/** The code version of every question's row, proof that the log works and that it names what answered. */
 async function loggedVersion(deps: ReleaseDeps, session: string): Promise<string> {
   let rows: { code_version: string | null }[] = [];
   for (let attempt = 0; attempt < LOG_ATTEMPTS; attempt++) {
@@ -141,29 +165,42 @@ async function corpusVersion(deps: ReleaseDeps): Promise<string> {
   return await res.json();
 }
 
+/** The commit of the last record that reached production. */
 async function releasedBefore(deps: ReleaseDeps): Promise<string> {
-  const last = (await deps.readText(RELEASES))?.trim().split('\n').at(-1);
-  try {
-    return JSON.parse(last!).commit;
-  } catch {
-    return `not recorded in ${RELEASES}`;
+  for (const line of (await deps.readText(RELEASES))?.trim().split('\n').reverse() ?? []) {
+    try {
+      const { commit, deployed } = JSON.parse(line);
+      if (deployed !== false) return commit;
+    } catch {
+      // A broken line says nothing.
+    }
   }
+  return `not recorded in ${RELEASES}`;
 }
 
 export async function release(deps: ReleaseDeps): Promise<number> {
   const stop = (error: unknown) => `[release] STOPPED: ${(error as Error).message}`;
   let commit: string;
-  let report: Report;
-  let before: string;
   try {
     const missing = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_CLI', 'OPENROUTER_API_KEY']
       .filter((name) => !deps.env(name));
     if (missing.length) throw new Stop(`Missing env var: ${missing.join(', ')}`);
     commit = await checkTree(deps);
-    await runSuites(deps);
-    report = await measureAgainstBaseline(deps);
-    before = await releasedBefore(deps);
+  } catch (error) {
+    deps.log(stop(error));
+    return 1;
+  }
 
+  // From here on every outcome is recorded, good or bad.
+  const answers: Answer[] = [];
+  const line: Record<string, unknown> = {
+    date: new Date(deps.now()).toISOString(), commit, deployed: false, codeVersion: null, corpusVersion: null,
+    retrieval: null, answers, result: 'ok',
+  };
+  const before = await releasedBefore(deps);
+  try {
+    await runSuites(deps);
+    line.retrieval = summary(await measureAgainstBaseline(deps));
     const deploy = await deps.run(['npm', 'run', 'deploy:chat', '--', '--yes'], {
       SUPABASE_ACCESS_TOKEN: deps.env('SUPABASE_SECRET_CLI')!,
     });
@@ -173,24 +210,15 @@ export async function release(deps: ReleaseDeps): Promise<number> {
           `Run it by hand to see why: npm run deploy:chat`,
       );
     }
-  } catch (error) {
-    deps.log(stop(error));
-    return 1;
-  }
-
-  const line: Record<string, unknown> = {
-    date: new Date(deps.now()).toISOString(), commit, codeVersion: null, corpusVersion: null,
-    retrieval: summary(report), result: 'ok',
-  };
-  try {
+    line.deployed = true;
     const session = deps.uuid();
-    await askQuestions(deps, session);
+    await askQuestions(deps, session, answers);
     line.codeVersion = await loggedVersion(deps, session);
     line.corpusVersion = await corpusVersion(deps);
   } catch (error) {
     line.result = (error as Error).message;
     deps.log(stop(error));
-    deps.log(`[release] ${commit} is ALREADY DEPLOYED. Released before: ${before}`);
+    if (line.deployed) deps.log(`[release] ${commit} is ALREADY DEPLOYED. Released before: ${before}`);
   }
   await deps.appendText(RELEASES, JSON.stringify(line) + '\n');
   deps.log(`[release] Recorded in ${RELEASES}: commit it.`);

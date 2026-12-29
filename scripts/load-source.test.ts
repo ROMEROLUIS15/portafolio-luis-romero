@@ -67,20 +67,30 @@ Deno.test('load — embeds everything, backs up, measures, replaces, measures ag
   assertEquals(path, 'evals/reports/backups/profile-chat-2026-12-29T10-20-30.json');
   assertEquals(JSON.parse(text).map((r: StoredRow) => r.content), ['old es', 'old en']);
   assertEquals(h.records.length, 1);
-  const [source, evaluation] = h.records[0] as [string, { hit6: number; complete6: number }];
+  const [source, evaluation] = h.records[0] as [string, Record<string, unknown>];
   assertEquals([source, evaluation.hit6, evaluation.complete6], ['profile-chat', 1, 1]);
+  // Every question keeps its own result, not only the averages.
+  assertEquals(evaluation.cases, [{ name: 'alpha', lang: 'es', rank: 1 }]);
+  assertEquals(evaluation.completeCases, [{ name: 'both', lang: 'es', missing: [] }]);
   assertStringIncludes(h.text(), 'hit@6');
   assertStringIncludes(h.text(), '0123456789ab');
 });
 
 for (const [what, after] of [['hit@6', report(null)], ['complete@6', report(1, false)]] as const) {
-  Deno.test(`load — a lost ${what} restores exactly the old rows and records nothing`, async () => {
+  Deno.test(`load — a lost ${what} restores exactly the old rows and records what was lost`, async () => {
     const h = harness({ measures: [report(1), after] });
     const before = structuredClone(h.documents.get('profile-chat'));
     assertEquals(await guardedLoad([h.load], h.deps), 1);
     assertEquals(h.documents.get('profile-chat'), before);
     assertEquals(h.events.slice(-2), ['replace profile-chat old es,old en', 'clear profile-chat']);
-    assertEquals(h.records, []);
+    assertEquals(h.records.length, 1);
+    const [source, row] = h.records[0] as [string, Record<string, unknown>];
+    assertEquals([source, row.restored, row.lost], ['profile-chat', true,
+      [{ metric: what, name: what === 'hit@6' ? 'alpha (es)' : 'both (es)' }]]);
+    assertEquals([row.cases, row.completeCases], [
+      [{ name: 'alpha', lang: 'es', rank: what === 'hit@6' ? null : 1 }],
+      [{ name: 'both', lang: 'es', missing: what === 'hit@6' ? [] : ['/x/'] }],
+    ]);
     assertStringIncludes(h.text(), `lost ${what}`);
   });
 }
@@ -143,6 +153,13 @@ Deno.test('load — an empty store has nothing to compare, so the first load is 
   assertStringIncludes(h.text(), 'no texts yet');
 });
 
+Deno.test('load — a failed automatic load leaves a row saying so', async () => {
+  const h = harness({ replace: () => Promise.reject(new Error('synthetic write')) });
+  const source = 'cronix-stats.json';
+  assertEquals(await guardedLoad([{ source, rows: [row('n', source)] }], h.deps, { noEval: true }), 1);
+  assertEquals(h.records, [[source, { restored: false, failed: 'synthetic write' }]]);
+});
+
 Deno.test('load — a failed restore prints the backup path and exits non-zero', async () => {
   let replaced = 0;
   const h = harness({
@@ -197,4 +214,31 @@ Deno.test('load — a cache or version failure after the load is reported', asyn
   assertEquals(await guardedLoad([version.load], version.deps), 1);
   assertStringIncludes(version.text(), 'missing function');
   assertEquals(version.contents(), ['new es', 'new en']);
+});
+
+Deno.test('load — a restore that cannot be recorded is still a restore, with its exit code', async () => {
+  const h = harness({ measures: [report(1), report(null)] });
+  h.deps.record = () => Promise.reject(new Error('missing function'));
+  assertEquals(await guardedLoad([h.load], h.deps), 1);
+  assertEquals(h.contents(), ['old es', 'old en']);
+  assertStringIncludes(h.text(), 'Restored the previous 2 rows');
+  assertStringIncludes(h.text(), 'missing function');
+  assertStringIncludes(h.text(), 'not kept');
+});
+
+Deno.test('load — a restore after a failed write or measurement is recorded, also an incomplete one', async () => {
+  const unmeasured = harness({ measures: [report(1), new Error('rerank: timeout'), new Error('rerank: timeout')] });
+  await guardedLoad([unmeasured.load], unmeasured.deps);
+  assertEquals(unmeasured.records, [['profile-chat', { restored: true, failed: 'rerank: timeout' }]]);
+
+  const broken = harness({ replace: () => Promise.reject(new Error('rejected')) });
+  await guardedLoad([broken.load], broken.deps);
+  assertEquals(broken.records, [['profile-chat', { restored: false, failed: 'rejected' }]]);
+});
+
+Deno.test('load — the incomplete questions are named on screen', async () => {
+  const h = harness({ measures: [report(null, false), report(null, false)] });
+  await guardedLoad([h.load], h.deps);
+  assertStringIncludes(h.text(), 'Not among the first 6: alpha (es)');
+  assertStringIncludes(h.text(), 'Missing facts: both (es) /x/');
 });

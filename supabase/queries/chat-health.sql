@@ -213,3 +213,12 @@ FROM before AS b
 FULL JOIN after AS a ON a.entry = b.entry
 WHERE a.entry IS NULL OR b.entry IS NULL
 ORDER BY source, lang, change;
+
+-- The query below needs migration 018.
+
+-- The whole decision of one question (replace the zero with its id, or filter by diagnostic_id as
+-- above): the reply, what the grader said, what was written and, per statement of each check, the
+-- quotes and the rule that dropped it. Texts are erased after 90 days with the question.
+SELECT id, created_at, outcome, stage, question, jsonb_pretty(decision) AS decision
+FROM public.chat_logs
+WHERE id = 0;

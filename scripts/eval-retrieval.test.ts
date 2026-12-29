@@ -239,10 +239,10 @@ const betaLast = (documents: string[]) =>
   documents.map((_, i) => i).sort((a, b) => Number(documents[a].includes('BETA')) - Number(documents[b].includes('BETA')));
 const filler = Array.from({ length: 6 }, (_, i) => ({ ...OTHER, id: 10 + i }));
 
-Deno.test('cases — 20 multi-fact questions in two languages with unique names', () => {
-  assertEquals(COMPLETE_CASES.length, 20);
-  assertEquals(new Set(COMPLETE_CASES.map((c) => `${c.name} ${c.lang}`)).size, 20);
-  assertEquals(COMPLETE_CASES.filter((c) => c.lang === 'es').length, 10);
+Deno.test('cases — 24 multi-fact questions in two languages with unique names', () => {
+  assertEquals(COMPLETE_CASES.length, 24);
+  assertEquals(new Set(COMPLETE_CASES.map((c) => `${c.name} ${c.lang}`)).size, 24);
+  assertEquals(COMPLETE_CASES.filter((c) => c.lang === 'es').length, 12);
   assert(COMPLETE_CASES.every((c) => c.needs.length > 1));
 });
 

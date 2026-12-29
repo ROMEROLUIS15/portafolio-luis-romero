@@ -109,7 +109,7 @@ export const CRITERIA_SOURCE = 'profile-criteria';
 export const CACHE_TTL_DAYS = 7;
 /** A cached "no" expires sooner: a text loaded later may answer it. */
 export const FALLBACK_TTL_DAYS = 1;
-const CHAT_CACHE_NAMESPACE = 'chat-answer-v22';
+const CHAT_CACHE_NAMESPACE = 'chat-answer-v23';
 
 // Asked about Luis, or possibly so, without a stored fact that answers it. The
 // widget renders the contact buttons off the email and the number.
@@ -1062,6 +1062,7 @@ export interface GroqOptions {
   structured?: { responseFormat?: JsonSchemaResponseFormat; signal?: AbortSignal };
   /** Shared by the structured chain; `at` is in `clock.now()` time. */
   deadline?: { at: number; clock: LlmClock };
+  observeDiscarded?: (reply: DiscardedReply) => void;
 }
 
 export interface JsonSchemaResponseFormat {
@@ -1111,6 +1112,16 @@ export interface LlmAttempt {
   retryAfterRange?: RetryAfterRange;
   /** Which part of answering the question made the call. */
   step?: 'grade' | 'answer' | 'judgement' | 'check';
+}
+
+/** A reply of a model that did not become an answer, as it came. It is a text: for the log's own column only. */
+export interface DiscardedReply {
+  /** The name of the schema that was asked for. */
+  step: string;
+  provider: string;
+  model: string;
+  outcome: LlmAttemptOutcome;
+  raw: string;
 }
 
 interface ClassifiedCompletion {
@@ -1231,7 +1242,7 @@ export async function callGroqWithFallback(
   return await tryModels(systemPrompt, userMessage, opts);
 }
 
-function observeAttempt(observer: ((event: LlmAttempt) => void) | undefined, event: LlmAttempt): void {
+function observeAttempt<E>(observer: ((event: E) => void) | undefined, event: E): void {
   try {
     observer?.(event);
   } catch {
@@ -1261,6 +1272,7 @@ async function tryModels<T extends ClassifiedCompletion>(
     let meta: AttemptMeta = {};
     let startedAt: number | undefined;
     let timeout: ReturnType<LlmClock['timeout']> | undefined;
+    let reply: string | undefined;
     if (opts.deadline) {
       const remaining = opts.deadline.at - opts.deadline.clock.now();
       if (remaining < STRUCTURED_MIN_ATTEMPT_MS) {
@@ -1274,6 +1286,10 @@ async function tryModels<T extends ClassifiedCompletion>(
       const latencyMs = startedAt === undefined ? undefined
         : Math.max(0, Math.round(opts.deadline!.clock.now() - startedAt));
       observeAttempt(protocol?.observeAttempt, { provider, model, outcome, latencyMs, ...meta, ...extra });
+      if (protocol && reply && outcome !== 'answered') {
+        const step = protocol.responseFormat.json_schema.name;
+        observeAttempt(opts.observeDiscarded, { step, provider, model, outcome, raw: reply });
+      }
     };
     try {
       startedAt = opts.deadline?.clock.now();
@@ -1285,6 +1301,7 @@ async function tryModels<T extends ClassifiedCompletion>(
         },
       } : opts, protocol ? update => { meta = { ...meta, ...update }; } : undefined);
       if (!protocol) return raw;
+      reply = raw;
       const result = protocol.decode(raw);
       record(result.outcome);
       return result;
@@ -1351,6 +1368,7 @@ interface LlmFallbackOptions {
   chainMs?: number;
   /** For a call that needs more reasoning than an answer: replaces each provider's effort and tokens. */
   reasoning?: { effort: string; maxTokens: number };
+  observeDiscarded?: (reply: DiscardedReply) => void;
 }
 
 /** Each provider spells the two settings its own way, and keeps its other fields. */
@@ -1399,6 +1417,7 @@ export async function callLlmWithFallback<T extends ClassifiedCompletion>(
         fetchImpl:    opts.fetchImpl,
         requestFields: opts.reasoning ? withReasoning(provider, opts.reasoning) : provider.requestFields,
         deadline,
+        observeDiscarded: opts.observeDiscarded,
       };
       return opts.protocol
         ? await tryModels(systemPrompt, userMessage, options, opts.protocol)

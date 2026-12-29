@@ -94,6 +94,7 @@ import { UNSEEN_MESSAGES } from './language-cases.ts';
 import { resolveMessageLang } from './language.ts';
 import { buildRetrievalTrace, codeVersion, corpusVersion, documentFingerprint } from './retrieval-trace.ts';
 import { answerQuestion, emitChatModelAttempt, type Evidence, generateStructuredChatAnswer } from './structured-answer.ts';
+import { buildDecision } from './decision.ts';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -893,7 +894,7 @@ Deno.test('cacheKey — language is part of the key', async () => {
 
 Deno.test('cacheKey — retrieval changes invalidate answers from the previous namespace', async () => {
   const now = new Date('2026-12-27T00:00:00Z');
-  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v22:2026-12:es:esta disponible'));
+  assertEquals(await cacheKey('¿Está disponible?', 'es', now), await sha256hex('chat-answer-v23:2026-12:es:esta disponible'));
   // Durations change with the month, so an answer does not outlive it.
   assertNotEquals(await cacheKey('x', 'es', now), await cacheKey('x', 'es', new Date('2027-01-01T00:00:00Z')));
 });
@@ -1911,7 +1912,10 @@ const unsupported = verdict([], { added: 'the best' });
 async function question(
   chunks: ChunkResult[],
   replies: Partial<Record<Kind, Reply>>,
-  opts: { lang?: 'en' | 'es'; keys?: { groq?: string; openrouter?: string }; message?: string } = {},
+  opts: {
+    lang?: 'en' | 'es'; keys?: { groq?: string; openrouter?: string }; message?: string;
+    observe?: (found: Evidence) => void;
+  } = {},
 ) {
   const { state, clock } = fakeClock();
   const sent: Sent[] = [];
@@ -1920,6 +1924,7 @@ async function question(
     providers: buildProviders(opts.keys ?? { openrouter: 'o' }),
     clock,
     observeAttempt: attempt => { attempts.push(attempt); },
+    observe: opts.observe,
     fetchImpl: (_url, init) => {
       const body = JSON.parse(String(init!.body));
       const request = { kind: SCHEMAS[body.response_format?.json_schema.name] ?? 'answer',
@@ -2205,6 +2210,16 @@ Deno.test('claim check — an answer that lost its first sentence does not open 
     check: () => results(verdict([]), verdict([quote(1, WORK.content)])),
   });
   assertEquals(result.answer, 'He built a queue.');
+});
+
+Deno.test('claim check — a name only the visitor brought is not told, but Luis is whom every source is about', async () => {
+  const say = async (message: string, text: string) => (await question([WORK], {
+    answer: () => written(text), check: () => results(verdict([quote(1, WORK.content)])),
+  }, { message })).result.answer;
+  assertEquals([await say('What did Luis build?', 'Luis built a queue.'),
+    await say('What did Luis Romero build?', 'Luis Romero built a queue.'),
+    await say('Would Luis build it for Google?', 'Luis built a queue for Google.')],
+  ['Luis built a queue.', 'Luis Romero built a queue.', FALLBACK.en]);
 });
 
 Deno.test('claim check — a comparison needs a source that speaks of the other side', async () => {
@@ -2607,4 +2622,138 @@ Deno.test('evidence — an observer that throws changes nothing', async () => {
     });
   };
   assertEquals(await run(() => { throw new Error('boom'); }), await run());
+});
+
+Deno.test('claim check — a capitalised word of any graded source is not only the visitor\'s own', async () => {
+  const other = chunk(0.8, { content: 'Other notes about Legacy systems, Backend work and Postgres.', source: 'other.md' });
+  const message = 'Did Luis do Legacy, Backend or Postgres work, as Carlos at Google says?';
+  const check = () => results(verdict([quote(1, WORK.content)]));
+  const facts = async (text: string) => (await question([WORK, other],
+    { grade: graded(source => source === 1), answer: () => written(text), check }, { message })).result.answer;
+  // The criterion and the work are approved; the notes are only graded.
+  const judged = async (text: string) => (await question([CRITERION, WORK, other], {
+    grade: graded(source => source !== 3, true), check,
+    judgement: () => parts([part('fact', text, 'chunk-2')]),
+  }, { message })).result.answer;
+  for (const say of [facts, judged]) {
+    for (const word of ['Legacy', 'Backend', 'Postgres']) {
+      assertEquals(await say(`He built a ${word} queue.`), `He built a ${word} queue.`);
+    }
+    for (const name of ['Google', 'Carlos']) assertEquals(await say(`He built a queue for ${name}.`), FALLBACK.en);
+  }
+});
+
+// ─── The decision of every question (chat-observability S22) ─────────────────
+
+/** Everything answerQuestion reports about one question. */
+async function reported(
+  chunks: ChunkResult[], replies: Partial<Record<Kind, Reply>>, message?: string,
+) {
+  const found: Evidence[] = [];
+  const { result } = await question(chunks, replies, { message, observe: part => { found.push(part); } });
+  const readings = found.flatMap(({ reading }) => reading ?? []);
+  const all = (key: 'grade' | 'draft' | 'judgement' | 'failed') => found.flatMap(part => part[key] ?? []);
+  return { result, found, readings, all };
+}
+
+Deno.test('decision — every statement is reported with the rule that dropped it', async () => {
+  const beta = chunk(0.8, { id: 2n, content: '### Dev | Beta\nHe ran it.', source: 'beta.md' });
+  const draft = ['He built a queue.', 'He invented it.', 'He likes queues.', 'He wrote a kernel.',
+    'Acme has a queue.', 'He cut 40 percent.', 'He built it for Google.', 'He is faster than a search.',
+    'Beta has a queue.', 'He also left.'];
+  const fine = [quote(1, WORK.content)];
+  const verdicts = [
+    verdict(fine), verdict(fine, { added: 'all of it', text: '' }), verdict(fine, { helps: false }),
+    verdict([quote(1, 'He wrote a kernel in assembly')]),
+    verdict([quote(1, WORK.content, 'Beta')], { about: 'Acme' }), verdict(fine), verdict(fine),
+    verdict(fine, { comparedWith: 'a web search' }), verdict(fine),
+  ];
+  const { result, readings } = await reported([WORK, beta],
+    { answer: () => written(draft.join(' ')), check: checkedAs(...verdicts) }, 'Did Luis build it for Google?');
+  assertEquals(result.answer, 'He built a queue.');
+  assertEquals(readings.length, 1);
+  assertEquals(readings[0].sources.map(c => c.source), ['cv.md', 'beta.md']);
+  assertEquals(readings[0].statements.map(s => [s.statement, s.kept, s.rule]), draft.map((text, i) => [text, i === 0,
+    [undefined, 'no_text', 'not_helpful', 'no_quote', 'wrong_owner', 'figure', 'name', 'comparison', 'project',
+      'no_verdict'][i]]));
+  assertEquals<unknown>(readings[0].statements[1], { statement: 'He invented it.', ...verdicts[1], kept: false,
+    rule: 'no_text' });
+  // A corrected statement keeps both texts.
+  assertEquals(readings[0].statements[0].text, 'He built a queue.');
+});
+
+Deno.test('decision — the grade and what was written are reported, on both paths', async () => {
+  const facts = await reported([WORK, NEAR],
+    { grade: gradedAs([1], []), answer: () => written('He built a queue.') });
+  assertEquals(facts.all('grade'), [{ asks: 'Synthetic', asksJudgement: false, aboutThisChat: false, sources: [
+    { chunk: WORK, closest: '', evidence: [1] }, { chunk: NEAR, closest: '', evidence: [] }] }]);
+  assertEquals(facts.all('draft'), ['He built a queue.']);
+  const drafted = parts([part('position', 'He **measures** first.', 'chunk-1'), part('gap', 'No cost.')]);
+  const judged = await reported([CRITERION], { judgement: () => drafted });
+  assertEquals(judged.all('judgement'), [{ kind: 'judgement', needsContact: false, parts: [
+    { type: 'fact', text: 'He **measures** first.', sourceIds: ['chunk-1'] },
+    { type: 'gap', text: 'No cost.', sourceIds: [] }] }]);
+});
+
+Deno.test('decision — both readings of the check are reported, and a step that failed', async () => {
+  let calls = 0;
+  const twice = await reported([WORK], { answer: () => written('He built a queue.'),
+    check: () => results(verdict([quote(1, WORK.content)], { helps: ++calls > 1 })) });
+  assertEquals(twice.readings.map(r => r.statements.map(s => s.rule)), [['not_helpful'], [undefined]]);
+  calls = 0;
+  const second = await reported([WORK], { answer: () => written('He built a queue.'),
+    check: () => ++calls > 1 ? status(500) : results(verdict([quote(1, WORK.content)], { helps: false })) });
+  assertEquals([second.readings.length, second.all('failed')], [1, ['second_check']]);
+  const unchecked = await reported([WORK], { answer: () => written('He built a queue.'), check: () => status(500) });
+  assertEquals([unchecked.readings, unchecked.all('failed')], [[], ['check']]);
+  assertEquals((await reported([WORK], { grade: () => status(500) })).all('failed'), ['grader']);
+  const limited: Evidence[] = [];
+  await assertRejects(() => question([WORK], { grade: () => status(429) },
+    { observe: part => { limited.push(part); } }), GroqRateLimitError);
+  assertEquals(limited.flatMap(part => part.failed ?? []), ['grader']);
+});
+
+Deno.test('decision — a reply of a model that was not used is kept as it came', async () => {
+  let calls = 0;
+  const { found, result } = await reported([WORK], {
+    grade: (sent, state) => ++calls === 1 ? respond('He built a queue, but not as JSON.') : gradedAs([1])(sent, state),
+    answer: () => written('He built a queue.'),
+  });
+  assertEquals(result.answer, 'He built a queue.');
+  assertEquals(found.flatMap(({ discarded }) => discarded ?? []).map(({ step, outcome, raw }) => [step, outcome, raw]),
+    [['source_grades', 'invalid_output', 'He built a queue, but not as JSON.']]);
+  const silent = await reported([WORK], { grade: gradedAs([]) });
+  assertEquals(silent.found.flatMap(({ discarded }) => discarded ?? []).map(({ step, outcome }) => [step, outcome]),
+    [['source_grades', 'abstained']]);
+});
+
+Deno.test('decision — what was read of a check that failed halfway is kept', async () => {
+  const { found } = await reported([WORK], {
+    answer: () => written('He built a queue. He built it. He made it. He left.'),
+    check: ({ user }) => user.includes('only for STATEMENT 3') ? status(500)
+      : results(...[0, 1, 2].map(() => verdict([quote(1, WORK.content)]))),
+  });
+  const last = found.filter(part => part.failed).at(-1)!;
+  assertEquals([last.failed, last.reading?.statements.map(s => s.rule)],
+    ['check', [undefined, undefined, undefined, 'no_verdict']]);
+});
+
+Deno.test('decision — stored with fingerprints for chunks, without characters jsonb refuses', async () => {
+  const source = found(1, 'private chunk text');
+  const attempt = { provider: 'voyage', model: 'rerank-3', outcome: 'http_error' as const, latencyMs: 5 };
+  const decision = await buildDecision({
+    reply: 'A\0 reply \ud800.',
+    grade: { asks: 'a\0sk', asksJudgement: false, aboutThisChat: false,
+      sources: [{ chunk: source, closest: 'x', evidence: [1] }] },
+    checks: [{ sources: [source], statements: [{ statement: 's\0', kept: false, rule: 'no_verdict' }] }],
+    rerank: [attempt],
+  });
+  const chunkRef = { source: 'cv.md', hash: await documentFingerprint('private chunk text') };
+  assertEquals(decision, {
+    reply: 'A reply \ufffd.',
+    grade: { asks: 'ask', asksJudgement: false, aboutThisChat: false,
+      sources: [{ ...chunkRef, closest: 'x', evidence: [1] }] },
+    checks: [{ sources: [chunkRef], statements: [{ statement: 's', kept: false, rule: 'no_verdict' }] }],
+    rerank: [attempt],
+  });
 });

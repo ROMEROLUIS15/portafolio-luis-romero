@@ -35,7 +35,15 @@ Return only JSON.`;
 // The effort of any answer, with room for every source: the usual limit cut some replies.
 const REASONING = { effort: GROQ_REASONING_EFFORT, maxTokens: 2048 };
 
-interface Grade {
+/** What the grader said, per chunk in the order it read them. For the log only. */
+export interface Grade {
+  asks: string;
+  asksJudgement: boolean;
+  aboutThisChat: boolean;
+  sources: Array<{ chunk: ChunkResult; closest: string; evidence: number[] }>;
+}
+
+interface SourceGrade {
   closest: string;
   evidence: number[];
 }
@@ -73,7 +81,7 @@ function numberSentences(chunks: ChunkResult[]): Sentence[][] {
 function decode(raw: string, sources: Sentence[][]) {
   const reply = parseJsonObject(raw);
   const { asks, asksJudgement, aboutThisChat } = reply;
-  const grades = sources.map((_, i) => reply[`s${i + 1}`] as Grade | undefined);
+  const grades = sources.map((_, i) => reply[`s${i + 1}`] as SourceGrade | undefined);
   if (typeof asks !== 'string' || typeof asksJudgement !== 'boolean' || typeof aboutThisChat !== 'boolean'
     || !grades.every(grade => typeof grade?.closest === 'string' && Array.isArray(grade.evidence)
       && grade.evidence.every(number => Number.isInteger(number)))) {
@@ -81,7 +89,8 @@ function decode(raw: string, sources: Sentence[][]) {
   }
   const cited = sources.map((sentences, i) => sentences.filter(({ number }) => grades[i]!.evidence.includes(number)));
   return { outcome: cited.some(sentences => sentences.length) ? 'answered' as const : 'abstained' as const,
-    asksJudgement, aboutThisChat, cited };
+    asks, asksJudgement, aboutThisChat, cited,
+    said: grades.map(grade => ({ closest: grade!.closest, evidence: grade!.evidence })) };
 }
 
 /**
@@ -100,7 +109,7 @@ export async function gradeSources(
     /** What is left of the question's deadline. */
     chainMs: number;
   },
-): Promise<{ approved: ChunkResult[]; evidence: string[]; asksJudgement: boolean }> {
+): Promise<{ approved: ChunkResult[]; evidence: string[]; asksJudgement: boolean; grade: Grade }> {
   const { clock = SYSTEM_CLOCK } = opts;
   const endsAt = clock.now() + opts.chainMs;
   const sources = numberSentences(chunks);
@@ -108,7 +117,7 @@ export async function gradeSources(
     `SOURCE s${i + 1}\n${sentences.map(({ number, text }) => `[${number}] ${text}`).join('\n')}`);
   const system = `${PROMPT}\n\nSOURCES\n${listed.join('\n\n')}`;
   const schema = schemaFor(sources.map((_, i) => `s${i + 1}`));
-  const grade = () => callLlmWithFallback(system, `QUESTION\n${question}`, {
+  const ask = () => callLlmWithFallback(system, `QUESTION\n${question}`, {
     ...opts,
     chainMs: endsAt - clock.now(),
     providers: largeModelProviders(opts.providers),
@@ -119,9 +128,9 @@ export async function gradeSources(
       decode: raw => decode(raw, sources),
     },
   });
-  const { cited, asksJudgement, aboutThisChat } = await grade().catch(error => {
+  const { cited, asks, asksJudgement, aboutThisChat, said } = await ask().catch(error => {
     if (endsAt - clock.now() < STRUCTURED_MIN_ATTEMPT_MS) throw error;
-    return grade();
+    return ask();
   });
   const evidence: string[] = [];
   const approved = chunks.flatMap((chunk, i) => {
@@ -140,5 +149,7 @@ export async function gradeSources(
   const [best] = chunks;
   if (approved.length && !cited[0].length && best.source !== CRITERIA_SOURCE
     && (!aboutThisChat || best.source.endsWith(CHAT_SOURCE))) approved.unshift(best);
-  return { approved, evidence, asksJudgement };
+  const grade = { asks, asksJudgement, aboutThisChat,
+    sources: chunks.map((chunk, i) => ({ chunk, ...said[i] })) };
+  return { approved, evidence, asksJudgement, grade };
 }

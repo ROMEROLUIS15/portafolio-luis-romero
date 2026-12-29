@@ -149,7 +149,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     // Approved by Luis on 2026-12-28; from the CV, the pull requests and the code of each project
     'Cómo protege Luis los datos y la privacidad de los usuarios y cómo evita hackeos y accesos indebidos ' +
     '(seguridad), proyecto por proyecto. En Complexity llevó la seguridad a nivel de fila (RLS) de PostgreSQL de 0 a ' +
-    '63 tablas, con pruebas pgTAP que bloquean el merge, y añadió rate limiting con Redis. En Cronix descubrió que 13 ' +
+    '63 tablas, con pruebas pgTAP que bloquean el merge, y añadió rate limiting con Redis. En Cronix auditó su propia seguridad y descubrió que 13 ' +
     'funciones de base de datos permitían que un negocio leyera los datos de otro: reprodujo el ataque, lo cerró con ' +
     'una verificación de propiedad y lo cubrió con 206 pruebas de seguridad. En IBIME Connect bloqueó las escrituras ' +
     'anónimas en tablas sensibles y definió cuánto tiempo se conserva cada dato personal y cómo se borra. En Motosmax ' +
@@ -165,11 +165,13 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'pull request, cada cambio pasa por reglas de arquitectura y calidad, un control que pide evidencia de lo que ' +
     'afirma el agente y una validación independiente. Lo hace en Herdr, su entorno de desarrollo, con Gentle AI como ' +
     'capa de workflow y Engram como memoria de los agentes.',
-    'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, refactorización). En Complexity ' +
+    'Qué ha hecho Luis con código heredado, desordenado o sin documentación (legacy, auditoría, refactorización). En Complexity ' +
     'heredó un backend con módulos muy acoplados: lo auditó al llegar, presentó los hallazgos y dirigió el plan de ' +
     'remediación aprobado sin frenar el roadmap. En Complexity también refactorizó de forma incremental: bajó las ' +
     'dependencias circulares de 31 a 0 y llevó la lógica de negocio a casos de uso sobre arquitectura hexagonal. Como ' +
-    'allí ningún pull request ejecutaba pruebas, construyó el pipeline que hoy valida cada cambio. En el hackathon ' +
+    'allí ningún pull request ejecutaba pruebas, construyó el pipeline que hoy valida cada cambio. En IBIME Connect ' +
+    'reemplazó el sistema legacy (HTML/CSS) de una red pública de bibliotecas por una plataforma digital completa, ' +
+    'que la institución adoptó como su plataforma oficial. En el hackathon ' +
     'Frontier BOG26 hizo ingeniería inversa de un servicio HTTP sin documentar: registró 84 experimentos, los ' +
     'convirtió en pruebas de equivalencia y comparó su réplica con el original, lo que destapó una regla de negocio ' +
     'oculta.',
@@ -295,7 +297,7 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'evidence, it does not answer (this portfolio chat).',
     'How Luis protects users\' data and privacy and prevents hacking and improper access (security), project by ' +
     'project. At Complexity he took PostgreSQL row-level security (RLS) from 0 to 63 tables, with pgTAP tests that ' +
-    'block the merge, and added rate limiting with Redis. In Cronix he discovered that 13 database functions let one ' +
+    'block the merge, and added rate limiting with Redis. In Cronix he audited his own security and discovered that 13 database functions let one ' +
     'business read another\'s data: he reproduced the attack, closed it with an ownership check and covered it with ' +
     '206 security tests. At IBIME Connect he blocked anonymous writes to sensitive tables and defined how long each ' +
     'piece of personal data is kept and how it is deleted. In Motosmax Cordialidad a read-only role could change the ' +
@@ -311,11 +313,13 @@ export const CONTENT: Record<'es' | 'en', string[]> = {
     'change goes through architecture and quality rules, a check that asks for evidence of what the agent claims and ' +
     'an independent validation. He does it in Herdr, his development environment, with Gentle AI as the workflow ' +
     'layer and Engram as the agents\' memory.',
-    'What Luis has done with inherited, messy or undocumented code (legacy, refactoring). At Complexity he inherited ' +
+    'What Luis has done with inherited, messy or undocumented code (legacy, auditing, refactoring). At Complexity he inherited ' +
     'a backend with tightly coupled modules: he audited it on arrival, presented the findings and led the approved ' +
     'remediation plan without stopping the roadmap. Also at Complexity he refactored incrementally: he took circular ' +
     'dependencies from 31 to 0 and moved the business logic to use cases on a hexagonal architecture. As no pull ' +
-    'request was running tests there, he built the pipeline that validates every change today. At the Frontier BOG26 ' +
+    'request was running tests there, he built the pipeline that validates every change today. At IBIME Connect he replaced a ' +
+    'public library network\'s legacy HTML/CSS system with a complete digital platform, which the institution ' +
+    'adopted as its official platform. At the Frontier BOG26 ' +
     'hackathon he reverse-engineered an undocumented HTTP service: he recorded 84 experiments, turned them into ' +
     'equivalence tests and compared his replica with the original, which uncovered a hidden business rule.',
     'How Luis makes a semantic search or a RAG answer fast (speed, latency). At IBIME Connect he caches embeddings in ' +

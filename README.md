@@ -149,7 +149,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   ├─ LLM                ← Groq a temperatura 0, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
   ├─ Control            ← Compara la respuesta con sus fuentes y corrige lo que sobra, dentro del mismo plazo
   ├─ Cache (async)      ← Respuestas con fuentes (7 días) y el fallback fijo (1 día); el trigger 012 rechaza escrituras tardías de Cronix
-  ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count en chat_logs
+  ├─ Log (async)        ← pregunta (y la reescrita) + SHA-256 + outcome/provider/model/cited_count + decisión completa en chat_logs
   └─ Response           ← { answer: string, sources: string[] }
 ```
 
@@ -266,10 +266,12 @@ portafolio_lerh/
 │   │   ├── 014_chat_attempt_observability.sql # Intentos por modelo y tiempos por fase en chat_logs
 │   │   ├── 015_chat_failure_capture.sql      # Pregunta, origen del tráfico, fallas del widget y borrado a 90 días
 │   │   ├── 016_chat_standalone_question.sql  # Pregunta reescrita de un seguimiento, con el mismo borrado
-│   │   └── 017_chat_retrieval_trace.sql      # Traza de la búsqueda, versiones de textos y salud del chat
+│   │   ├── 017_chat_retrieval_trace.sql      # Traza de la búsqueda, versiones de textos y salud del chat
+│   │   └── 018_chat_decision.sql             # Decisión completa de cada pregunta, con el mismo borrado
 │   ├── queries/
 │   │   └── chat-health.sql                   # Consultas de solo lectura sobre la salud del chat
 │   └── tests/
+│       ├── chat_decision.test.sql            # pgTAP — decisión: privacidad y borrado a 90 días
 │       ├── chat_retrieval_trace.test.sql     # pgTAP — traza, versiones de textos y reemplazo atómico
 │       ├── cronix_cache_freshness.test.sql   # pgTAP — rechazo de escrituras tardías en chat_cache
 │       ├── hardening_and_observability.test.sql # pgTAP — rate limit atómico, limpieza y chat_logs
@@ -679,19 +681,22 @@ limit atómico `010`, fencing de caché `012`, observabilidad `014` y captura de
 fallas `015` y pregunta reescrita `016`) antes de desplegar `chat`. Si despliega
 la función sin la `015`, el chat responde igual, pero no se guarda ninguna fila en
 `chat_logs`; sin la `016`, se pierden las filas de las preguntas reescritas. El
-despliegue actual usa el espacio de caché `chat-answer-v20` para no reutilizar
+despliegue actual usa el espacio de caché `chat-answer-v23` para no reutilizar
 respuestas calculadas con el comportamiento anterior.
 
 Aplique también la `017` antes de desplegar `chat`, antes de cualquier carga de datos
-y antes de que el workflow de Cronix corra desde `main`: sin ella no se guarda ninguna
-fila en `chat_logs` y las cargas fallan.
+y antes de que el workflow de Cronix corra desde `main`: sin ella las cargas fallan.
+
+Aplique la `018` antes de desplegar `chat`. Si falta una columna de la `017` o la `018`,
+la fila se guarda igual, sin las columnas opcionales, y la consola lo avisa.
 
 En el proyecto de este repositorio, `chat` se despliega solo con
 `npm run release:chat`: rechaza un árbol sucio o un commit distinto de `origin/main`,
 corre las pruebas gratuitas, compara la búsqueda con la línea base, despliega, hace
-cuatro preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
+cinco preguntas reales y verifica sus filas en `chat_logs`. Requiere `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_CLI` y `OPENROUTER_API_KEY`. Cada
-despliegue agrega una línea a `evals/releases.jsonl`: confírmela en git
+intento de despliegue, bueno o malo, agrega una línea a `evals/releases.jsonl` con las
+respuestas a esas preguntas: confírmela en git
 después; mientras tanto no bloquea el siguiente despliegue. Los comandos manuales de abajo quedan para un proyecto nuevo.
 
 La línea base de respuestas (`evals/baseline.json`) no se renovó: hacerlo requiere una
@@ -741,7 +746,8 @@ También quedan registradas las fallas:
 y la fila se conserva. El borrado es oportunista (se ejecuta junto con la limpieza
 del rate limit), así que con poco tráfico puede demorarse. Para forzarlo, ejecute
 `SELECT * FROM public.cleanup_expired_chat_state();`. El widget lo avisa junto al
-campo de texto. En `chat_logs` no se guardan las respuestas, el contenido recuperado, los
+campo de texto. Fuera de `decision` (ver abajo), en `chat_logs` no se guardan las
+respuestas ni el contenido recuperado, y en ninguna columna los
 prompts, los cuerpos de los proveedores, los mensajes de error, las claves ni las
 direcciones IP, y la pregunta nunca se imprime en la consola.
 
@@ -751,6 +757,14 @@ la fuente, una huella del texto (nunca el texto), sus posiciones, el puntaje y s
 aprobó y citó. El workflow `chat-health.yml` revisa cada día las últimas 24 horas y
 falla ante cualquier error o respuesta de saturación, 3 informes del navegador o más
 de un 30 % de preguntas sin respuesta (con al menos 10 preguntas).
+
+Con la migración `018`, `decision` guarda la decisión completa de cada pregunta: la
+respuesta enviada (también desde caché, `internal_error` si falló), lo que dijo el
+grader, el borrador o las partes escritas, y por cada frase del control sus citas, si
+quedó y la regla que la descartó (`no_text`, `not_helpful`, `no_quote`, `wrong_owner`,
+`figure`, `name`, `comparison`, `project`, `no_verdict`), además de los intentos de
+reescritura y reordenamiento. Contiene textos: solo vive en la base, los visitantes no
+pueden leerla, se borra a los 90 días con la pregunta y nunca va a Langfuse ni a la consola.
 
 En [`supabase/queries/chat-health.sql`](supabase/queries/chat-health.sql) hay
 consultas de solo lectura: intentos rechazados, proporción respondida por cada

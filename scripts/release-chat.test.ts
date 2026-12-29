@@ -15,6 +15,7 @@ const report = (rank: number | null) => ({
 const ANSWERS: Record<string, string> = {
   '¿Dónde trabajas actualmente?': 'Luis trabaja en Complexity.',
   'Where are you based?': 'Luis lives in Mérida, Venezuela.',
+  '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?': 'Reemplazó el sistema HTML/CSS de una red de bibliotecas.',
   '¿Cuál es tu LinkedIn?': 'Su LinkedIn es linkedin.com/in/hernandezrs955.',
   '¿Cuál es tu color favorito?': FALLBACK.es,
 };
@@ -58,7 +59,7 @@ function harness(options: Options = {}) {
       const request = new Request(input, init);
       requests.push({ url: request.url, headers: request.headers });
       if (request.url.includes('/chat_logs')) {
-        return Response.json(options.rows ?? Array(4).fill({ code_version: 'deploy_9' }));
+        return Response.json(options.rows ?? Array(5).fill({ code_version: 'deploy_9' }));
       }
       if (request.url.includes('/current_corpus_version')) return Response.json('0123456789ab');
       const { message } = await request.json();
@@ -84,7 +85,7 @@ function harness(options: Options = {}) {
     parallel: () => parallel, text: () => output.join('\n') };
 }
 
-Deno.test('release — suites in parallel, measurement, deploy, four questions, rows and one line', async () => {
+Deno.test('release — suites in parallel, measurement, deploy, five questions, rows and one line', async () => {
   const h = harness();
   assertEquals(await release(h.deps), 0);
   assertEquals(h.parallel(), 3);
@@ -93,7 +94,7 @@ Deno.test('release — suites in parallel, measurement, deploy, four questions, 
   ]);
   assertEquals(h.commands.at(-1)!.env, { SUPABASE_ACCESS_TOKEN: 'synthetic-cli-token' });
   const chat = h.requests.filter((r) => r.url.endsWith('/functions/v1/chat'));
-  assertEquals(chat.length, 4);
+  assertEquals(chat.length, 5);
   assertEquals(['origin', 'x-chat-traffic', 'x-chat-cache', 'x-session-token'].map((n) => chat[0].headers.get(n)),
     ['https://portafolio-luis-romero.vercel.app', 'eval', 'skip', '11111111-1111-4111-8111-111111111111']);
   assertEquals(h.appended.length, 1);
@@ -101,22 +102,30 @@ Deno.test('release — suites in parallel, measurement, deploy, four questions, 
   assert(h.appended[0].endsWith('\n'));
   assertEquals([line.date, line.commit, line.codeVersion, line.corpusVersion, line.retrieval.hit6, line.result],
     ['2026-12-29T10:00:00.000Z', HEAD, 'deploy_9', '0123456789ab', 1, 'ok']);
+  assertEquals(line.deployed, true);
+  assertEquals(line.answers.length, 5);
+  assertEquals(line.answers[0], { name: 'fact ES', status: 200, answer: 'Luis trabaja en Complexity.' });
   for (const secret of ['synthetic-cli-token', 'synthetic-service']) {
     assert(!(h.text() + h.appended[0]).includes(secret), 'no secret is printed or stored');
   }
 });
 
-for (const [name, options, expected] of [
-  ['a dirty tree', { dirty: ' M index.html' }, 'not clean'],
-  ['a commit that is not origin/main', { origin: 'b'.repeat(40) }, 'origin/main'],
-  ['a failing suite', { failing: 'test:edge' }, 'test:edge'],
-  ['a retrieval loss', { measured: report(null) }, 'lost hit@6: alpha (es)'],
+for (const [name, options, expected, recorded] of [
+  ['a dirty tree', { dirty: ' M index.html' }, 'not clean', 0],
+  ['a commit that is not origin/main', { origin: 'b'.repeat(40) }, 'origin/main', 0],
+  ['a failing suite', { failing: 'test:edge' }, 'test:edge', 1],
+  // What stopped a known commit is recorded, though nothing was deployed.
+  ['a retrieval loss', { measured: report(null) }, 'lost hit@6: alpha (es)', 1],
 ] as const) {
   Deno.test(`release — ${name} stops before the deploy`, async () => {
     const h = harness(options);
     assertEquals(await release(h.deps), 1);
     assert(!h.deployed());
-    assertEquals([h.appended, h.requests], [[], []]);
+    assertEquals([h.appended.length, h.requests], [recorded, []]);
+    for (const line of h.appended) {
+      assertEquals(JSON.parse(line).deployed, false);
+      assertStringIncludes(JSON.parse(line).result, expected);
+    }
     assertStringIncludes(h.text(), expected);
   });
 }
@@ -129,11 +138,21 @@ Deno.test('release — a missing variable stops before anything runs', async () 
   assertStringIncludes(h.text(), 'SUPABASE_SECRET_CLI');
 });
 
-Deno.test('release — a failed deploy records nothing and asks no question', async () => {
+Deno.test('release — a failed deploy is recorded as not deployed and asks no question', async () => {
   const h = harness({ failing: 'deploy:chat' });
   assertEquals(await release(h.deps), 1);
-  assertEquals([h.appended, h.requests], [[], []]);
-  assert(!h.text().includes('synthetic-cli-token'));
+  assertEquals(h.requests, []);
+  const line = JSON.parse(h.appended[0]);
+  assertEquals([line.commit, line.deployed, line.answers], [HEAD, false, []]);
+  assertStringIncludes(line.result, 'deploy command failed');
+  assert(!(h.text() + h.appended[0]).includes('synthetic-cli-token'));
+});
+
+Deno.test('release — after a failed line, what was released before is the last one that was deployed', async () => {
+  const lines = [{ commit: 'c'.repeat(40), result: 'ok' }, { commit: 'd'.repeat(40), deployed: false }];
+  const h = harness({ failing: 'deploy:chat', released: lines.map((l) => JSON.stringify(l)).join('\n') + '\n' });
+  assertEquals(await release(h.deps), 1);
+  assertStringIncludes(h.text(), `Released before: ${'c'.repeat(40)}`);
 });
 
 const released = JSON.stringify({ commit: 'c'.repeat(40) }) + '\n';
@@ -142,7 +161,7 @@ const AFTER_DEPLOY: [string, Options, string][] = [
   ['a missing contact', { answers: { '¿Cuál es tu LinkedIn?': 'No.' } }, 'contact'],
   ['an invented answer', { answers: { '¿Cuál es tu color favorito?': 'El azul.' } }, 'unanswerable'],
   ['missing rows', { rows: [] }, 'chat_logs'],
-  ['rows without a code version', { rows: Array(4).fill({ code_version: null }) }, 'chat_logs'],
+  ['rows without a code version', { rows: Array(5).fill({ code_version: null }) }, 'chat_logs'],
 ];
 for (const [name, options, expected] of AFTER_DEPLOY) {
   Deno.test(`release — ${name} after the deploy says it is deployed and what was before`, async () => {
@@ -154,3 +173,32 @@ for (const [name, options, expected] of AFTER_DEPLOY) {
     assertStringIncludes(JSON.parse(h.appended[0]).result, expected);
   });
 }
+
+for (const [name, reply] of [
+  ['that never answers', () => Promise.reject(new DOMException('synthetic timeout', 'TimeoutError'))],
+  ['answered with a page', () => Promise.resolve(new Response('<html>', { status: 200 }))],
+] as const) {
+  Deno.test(`release — a question ${name} is recorded and the others are still asked`, async () => {
+    const h = harness();
+    const { fetch } = h.deps;
+    h.deps.fetch = ((url, init) => String(init?.body).includes('Where are you based?')
+      ? reply() : fetch(url, init)) as typeof globalThis.fetch;
+    assertEquals(await release(h.deps), 1);
+    const line = JSON.parse(h.appended[0]);
+    assertEquals(line.answers.map((a: { name: string }) => a.name), ['fact ES', 'fact EN', 'legacy', 'contact', 'unanswerable']);
+    assertEquals([line.answers[1].answer, line.deployed], [null, true]);
+    assertStringIncludes(line.result, 'Question "fact EN" failed');
+  });
+}
+
+Deno.test('release — the legacy question answered with the fallback fails the release, and keeps it', async () => {
+  const legacy = '¿Qué experiencia tiene Luis con sistemas legados que usan HTML y CSS?';
+  const h = harness({ answers: { [legacy]: FALLBACK.es } });
+  assertEquals(await release(h.deps), 1);
+  assertStringIncludes(h.text(), 'Question "legacy" failed');
+  const line = JSON.parse(h.appended[0]);
+  assertEquals(line.answers.find((a: { name: string }) => a.name === 'legacy'),
+    { name: 'legacy', status: 200, answer: FALLBACK.es });
+  // The questions after it are asked all the same.
+  assertEquals(line.answers.length, 5);
+});

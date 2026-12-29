@@ -92,7 +92,7 @@ falta para responder. Usa dos grupos de preguntas etiquetadas de
 `evals/retrieval-cases.ts`, en español e inglés:
 
 - 40 preguntas (20 temas) a las que alcanza con un fragmento (`CASES`).
-- 20 preguntas (10 temas) que necesitan varios datos (`COMPLETE_CASES`).
+- 24 preguntas (12 temas) que necesitan varios datos (`COMPLETE_CASES`).
 
 ```bash
 npm run eval:retrieval
@@ -130,8 +130,8 @@ Línea base del 2026-12-29 (142 fragmentos, 40 candidatos):
 
 | Método | hit@1 | hit@3 | hit@6 | complete@6 | coverage@6 |
 |---|---|---|---|---|---|
-| `hybrid` | 55 % | 75 % | 92,5 % | 55 % | 65,8 % |
-| `reranked` | 95 % | 100 % | 100 % | 80 % | 91,7 % |
+| `hybrid` | 55 % | 75 % | 90 % | 58,3 % | 71,5 % |
+| `reranked` | 95 % | 100 % | 100 % | 91,7 % | 97,2 % |
 
 No se compara con la del 2026-12-26 (70 fragmentos): sus etiquetas buscaban frases y no
 reconocían el mismo dato escrito de otra forma.
@@ -159,11 +159,13 @@ reordenamiento se compara su orden híbrido con el reordenado, sin complete@6.
 Toda carga de textos (`npm run ingest` y `seed:*`) ejecuta esta misma medición antes y
 después. Si un caso que estaba entre los 6 primeros (o completo) se pierde, o la segunda
 medición falla dos veces, restaura las filas anteriores. El respaldo queda en
-`evals/reports/backups/` y el resumen de la medición, en la tabla `corpus_versions`.
+`evals/reports/backups/` y la medición, con el resultado de cada pregunta, en la tabla
+`corpus_versions`; una carga restaurada también deja su fila, con lo que se perdió.
 Por eso cada carga es paga.
 
 `npm run release:chat` compara la búsqueda con `evals/retrieval-baseline.json` antes de
-desplegar y registra cada despliegue en `evals/releases.jsonl`.
+desplegar y registra en `evals/releases.jsonl` cada intento de despliegue, fallido o no,
+con las respuestas a sus preguntas de control.
 
 La línea base de respuestas (`evals/baseline.json`) requiere una corrida paga para
 renovarse; no se renovó con estos cambios.
