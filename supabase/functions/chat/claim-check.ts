@@ -25,9 +25,9 @@ import {
 } from './lib.ts';
 
 // Low effort judged 21 of 24 labelled claims right, medium all 24.
-const REASONING = { effort: 'medium', maxTokens: 3000 };
+const REASONING = { effort: 'medium', maxTokens: 4000 };
 
-const COMPARE = 'who, project or company, cause and its strength ("helped to" is not "caused"), reason or benefit given, comparison ("better than", "compared with" something that the sources do not compare it with), scope (one case is not a habit, "each turn" is not "each request"), whether it happened or is only what he would do or expects ("would be" is not "was"), level, result and figures. Equivalent wording, summaries and saying that a detail is not available are fine. So is applying a criterion of Luis to the situation asked, as long as no technique, tool, reason or guarantee is added.';
+const COMPARE = 'who, project or company, cause and its strength ("helped to" is not "caused"), reason or benefit given, comparison ("better than", "compared with" something that the sources do not compare it with), scope (one case is not a habit, "each turn" is not "each request"), whether it happened or is only what he would do or expects ("would be" is not "was"), level, result and figures. Equivalent wording, summaries and saying that a detail is not available are fine. So is applying a criterion of Luis to the situation asked, as long as no technique, tool, reason or guarantee is added. But a thing he built or did once does not state what he would do: "he would use it", "he would then fix it" need a source that tells it as his criterion or his way of acting.';
 
 // What the model shows about each statement before correcting it.
 const EVIDENCE = 'first copy in quotes the words of the sources that state it: one quote for each detail or item of a list it tells, each of 3 to 12 words in a row. source is the number of the source, quote is copied from it word for word, never translated or rephrased, and owner is whose fact those words are: the name of the project or company, "this chat" for this portfolio chat, or "Luis" when they speak of him or his criterion in general. A source may name several projects: each line belongs to the one it names. Leave quotes empty when nothing states it. In about, write whose fact the statement tells it as, with the same names. Set kind to "missing" only when it says that a detail is not available and tells nothing else: if it also describes something, it is a "claim". Set it to "contact" when it is about his availability or contact details, and "claim" otherwise. Set helps to true when whoever asked this QUESTION would accept it as an answer to it, or to a real part of it, even if the QUESTION is worded in another way. Set it to false when it only shares the subject or the project, when it answers a different question, or when it repeats an earlier statement.';
@@ -102,7 +102,7 @@ const listed = (sources: Source[]) =>
 const projectsOf = (chunks: ChunkResult[]) => [...new Set(chunks.flatMap(chunk => projectOf(chunk) ?? []))];
 
 /** True when the quote is in the source: word for word or, if long, nearly so. */
-export function isQuoted(quote: string, source: string, projects: string[]): boolean {
+function isQuoted(quote: string, source: string, projects: string[]): boolean {
   const words = normalizeMessage(quote).split(' ').filter(Boolean);
   const all = normalizeMessage(source).split(' ');
   // One or two words are in almost any source, unless they are the figure or the name at stake.

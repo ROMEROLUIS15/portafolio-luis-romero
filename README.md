@@ -113,7 +113,7 @@ flowchart TD
     T -->|"Si"| RR["Reordenamiento opcional: Voyage, luego OpenRouter; quedan 6"]
     RR --> S{"Mejor puntaje >= 0.33?"}
     S -->|"No"| FB
-    S -->|"Si o sin puntaje"| GR{"Grader: alguna fuente responde, con cita real?"}
+    S -->|"Si o sin puntaje"| GR{"Grader: alguna fuente responde, con una oración real?"}
     GR -->|"No"| FB
     GR -->|"Si, solo las aprobadas"| LLM["Groq (120b/20b) u OpenRouter fallback + allowlist citas"]
     LLM --> W["Cache selectiva con fencing 012 + Registro privado de la pregunta"]
@@ -143,7 +143,7 @@ Edge Function (Deno)    ← Supabase, serverless, runs on Deno
   │   └─ Threshold 0.75 ← Si max(similarity) < 0.75 → fallback sin LLM
   ├─ Re-ranking         ← Opcional: Voyage y luego OpenRouter (rerank-3), quedan 6; si fallan, los primeros 6 híbridos
   │   └─ Puntaje 0.33   ← Si el mejor puntaje del reordenador es menor → fallback sin LLM
-  ├─ Grader             ← Una llamada: cita cada fragmento y dice si responde; el código verifica la cita. Sin fuentes aprobadas → fallback
+  ├─ Grader             ← Una llamada: señala las oraciones que responden en cada fragmento; el código verifica los números. Sin fuentes aprobadas → fallback
   ├─ Ruta               ← Si la pregunta pide su criterio y hay un criterio (profile-criteria) aprobado: respuesta por partes
   ├─ System prompt      ← Instrucciones anti-alucinación + solo los chunks aprobados
   ├─ LLM                ← Groq a temperatura 0, con OpenRouter como respaldo opcional (limpieza de fences JSON y falsas abstenciones)
@@ -611,9 +611,9 @@ durante la ejecución de la RPC no activan ese respaldo.
 
 Antes de escribir nada, hay dos cortes. Si el mejor puntaje del reordenador es
 menor que `0.33`, se envía `FALLBACK` sin llamar a un modelo (sin reordenador no
-hay puntaje). Después, un grader lee cada fragmento, copia la cita más cercana a lo
-preguntado y dice si responde; el código aprueba un fragmento solo si la cita está
-en él. Sin fragmentos aprobados se envía `FALLBACK`; si el grader falla dos veces se
+hay puntaje). Después, un grader lee cada fragmento, con sus oraciones numeradas, y
+señala las que responden; el código aprueba un fragmento solo si alguno de esos
+números es de una oración suya. Sin fragmentos aprobados se envía `FALLBACK`; si el grader falla dos veces se
 envía `BUSY_MESSAGE`. El redactor y el control leen solo los fragmentos aprobados, y
 si el redactor se abstiene se envía `FALLBACK`, sin segunda lectura.
 

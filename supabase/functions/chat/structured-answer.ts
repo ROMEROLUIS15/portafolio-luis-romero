@@ -20,6 +20,7 @@ import {
   STRUCTURED_CHAIN_DEADLINE_MS,
   STRUCTURED_MIN_ATTEMPT_MS,
   SYSTEM_CLOCK,
+  splitSentences,
 } from './lib.ts';
 import { checkStatements, uncheckedAnswer, withoutOpener } from './claim-check.ts';
 import { gradeSources } from './grader.ts';
@@ -126,17 +127,6 @@ export async function generateStructuredChatAnswer(
   });
 }
 
-/** Splits a text into sentences that joined give the text back. */
-function splitSentences(text: string, lang: Lang): string[] {
-  const sentences: string[] = [];
-  for (const { segment } of new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)) {
-    // A blank line is a segment of its own: it stays with the sentence before it.
-    if (sentences.length && !segment.trim()) sentences[sentences.length - 1] += segment;
-    else sentences.push(segment);
-  }
-  return sentences;
-}
-
 /**
  * A whole answer, sentence by sentence, against every chunk it was written from. Null when nothing
  * in it is supported, and 'unchecked' when there was no check.
@@ -192,16 +182,19 @@ export async function answerQuestion(
   if (!approved.length) return fallback;
   if (remaining() < STRUCTURED_MIN_ATTEMPT_MS) return uncheckedAnswer(lang);
 
-  if (asksJudgement && approved.some(chunk => chunk.source === CRITERIA_SOURCE)) {
+  // A criterion says what he would do. Told as a fact it became an event that never happened, so
+  // only the judgement answer, which names it as a criterion, reads one.
+  const facts = approved.filter(chunk => chunk.source !== CRITERIA_SOURCE);
+  if (facts.length < approved.length && (asksJudgement || !facts.length)) {
     return await generateJudgementAnswer(message, approved, lang, { ...calls, remaining });
   }
 
-  const draft = await generateStructuredChatAnswer(message, approved, lang, {
+  const draft = await generateStructuredChatAnswer(message, facts, lang, {
     ...calls, chainMs: remaining(), observeAttempt: attempt => observeAttempt?.({ ...attempt, step: 'answer' }),
   });
   if (draft.outcome !== 'answered') return fallback;
   const { needsContact, ...answered } = draft;
-  const checked = await checkDraft(message, draft.answer, approved, lang, { ...calls, chainMs: remaining() });
+  const checked = await checkDraft(message, draft.answer, facts, lang, { ...calls, chainMs: remaining() });
   if (checked === 'unchecked') return uncheckedAnswer(lang);
   if (!checked) return fallback;
   return { ...answered, verified: true, answer: needsContact ? withContact(checked.answer, lang) : checked.answer };

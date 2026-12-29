@@ -38,10 +38,11 @@ const completion = (value: unknown) => Response.json({ choices: [{ message: { co
 type ModelBody = { messages: Array<{ content: string }>; response_format?: { json_schema?: { name?: string } } };
 const isCheck = (body: ModelBody) => body.response_format?.json_schema?.name === 'claim_check';
 const isGrade = (body: ModelBody) => body.response_format?.json_schema?.name === 'source_grades';
-/** A grade that approves every source (or none), quoting each one whole. */
+/** A grade that cites every sentence of every source (or none). */
 const graded = ({ messages: [system] }: ModelBody, answers = true) => completion({ asks: 'Fixture', asksJudgement: false, aboutThisChat: false,
-  sources: system.content.split('\nSOURCES\n')[1].split('\n\n---\n\n')
-    .map((block, i) => ({ source: i + 1, quote: block.slice(block.indexOf('\n') + 1), tells: '', ofThisChat: false, answers })) });
+  ...Object.fromEntries(system.content.split('\nSOURCES\n')[1].split(/\n\n(?=SOURCE s\d+\n)/)
+    .map((block, i) => [`s${i + 1}`, { closest: '',
+      evidence: answers ? [...block.matchAll(/^\[(\d+)\] /gm)].map(([, number]) => Number(number)) : [] }])) });
 /** A check that finds nothing to correct: every statement, supported by the whole first source. */
 const checked = ({ messages: [system, user] }: ModelBody) => {
   const quote = system.content.split('\nSOURCES\n[1]\n')[1].split('\n\n---\n\n')[0];

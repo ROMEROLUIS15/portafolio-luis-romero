@@ -691,6 +691,17 @@ export function chunkText({ content }: ChunkResult, now = new Date()): string {
   return withCurrentDurations(content.slice(0, MAX_CHUNK_CHARS), now);
 }
 
+/** Splits a text into sentences that joined give the text back. */
+export function splitSentences(text: string, lang: Lang): string[] {
+  const sentences: string[] = [];
+  for (const { segment } of new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)) {
+    // A blank line is a segment of its own: it stays with the sentence before it.
+    if (sentences.length && !segment.trim()) sentences[sentences.length - 1] += segment;
+    else sentences.push(segment);
+  }
+  return sentences;
+}
+
 /** The retrieved facts as every prompt lists them: this chat and the named projects apart. */
 export function factSections(chunks: ChunkResult[], lang: Lang, question = '', now = new Date()): string {
   const block = (keep: (c: ChunkResult) => boolean) => chunks

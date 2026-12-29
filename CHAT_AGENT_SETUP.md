@@ -167,7 +167,7 @@ Visitor clicks bubble
     → match_documents_hybrid RPC: RRF across query language and shared Cronix stats; keeps the best vector match in the top six
     → Uses match_documents only if the hybrid RPC is unavailable, not if it fails during execution
     → If max similarity < 0.75, or the best re-rank score is < 0.33: returns the fixed FALLBACK without calling a model
-    → A grader quotes each chunk and says whether it answers; code checks the quote. No approved chunk: FALLBACK. Grader failing twice: BUSY_MESSAGE
+    → A grader points to the sentences that answer in each chunk; code checks the numbers. No approved chunk: FALLBACK. Grader failing twice: BUSY_MESSAGE
     → Groq (temperature 0) writes an answer from the approved chunks only, with optional OpenRouter fallback (unwraps JSON fences and expanded false refusals)
     → If the question asks for his judgement and a profile-criteria chunk was approved, the judgement generator writes it instead, as parts that cite their sources
     → A second model call compares the answer with its sources and corrects it (all within one deadline; on failure BUSY_MESSAGE is sent, never the unchecked draft)

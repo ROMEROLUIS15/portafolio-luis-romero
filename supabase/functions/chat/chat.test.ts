@@ -1874,16 +1874,19 @@ const quote = (source: number, text: string, owner = 'Luis') => ({ source, quote
 /** Every numbered source in a check's input, quoted whole: the test sources are one line each. */
 const quotesIn = (input: string) => [...input.matchAll(/^\[(\d+)\](?: \(this chat\))?\n(.*)$/gm)]
   .map(([, source, text]) => quote(Number(source), text));
-/** A grade of every source, each with a real quote; `approve` says which ones answer. */
-const graded = (approve: (source: number) => boolean = () => true, asksJudgement = false): Reply => ({ system }) => ({
-  asks: 'Synthetic', asksJudgement, aboutThisChat: false,
-  sources: quotesIn(system).map(({ source, quote }) => ({ source, quote, tells: '', ofThisChat: false, answers: approve(source) })),
+/** The sentence numbers of each source in a grader's prompt. */
+const sentencesIn = (system: string) => system.split('\n\nSOURCES\n')[1].split(/\n\n(?=SOURCE s\d+\n)/)
+  .map(block => [...block.matchAll(/^\[(\d+)\] /gm)].map(([, number]) => Number(number)));
+/** A grade written by hand: the sentence numbers cited for s1, s2, ... */
+const grades = (evidence: number[][], extra: Record<string, unknown> = {}) => ({
+  asks: 'Synthetic', asksJudgement: false, aboutThisChat: false, ...extra,
+  ...Object.fromEntries(evidence.map((numbers, i) => [`s${i + 1}`, { closest: '', evidence: numbers }])),
 });
-/** A grade written by hand: one [source, quote, answers] per entry. */
-const gradedAs = (...entries: Array<[number, string, boolean]>): Reply => () => ({
-  asks: 'Synthetic', asksJudgement: false, aboutThisChat: false,
-  sources: entries.map(([source, quote, answers]) => ({ source, quote, tells: '', ofThisChat: false, answers })),
-});
+/** A grade that cites every sentence of the sources `approve` says answer. */
+const graded = (approve: (source: number) => boolean = () => true, asksJudgement = false,
+  aboutThisChat = false): Reply => ({ system }) =>
+  grades(sentencesIn(system).map((numbers, i) => approve(i + 1) ? numbers : []), { asksJudgement, aboutThisChat });
+const gradedAs = (...evidence: number[][]): Reply => () => grades(evidence);
 /** A verdict on one statement: unchanged ones come back with no text. */
 const verdict = (quotes: ReturnType<typeof quote>[], extra: Record<string, unknown> = {}) =>
   ({ quotes, about: 'Luis', kind: 'claim', helps: true, added: '', text: '', comparedWith: '', ...extra });
@@ -1932,29 +1935,36 @@ async function question(
 
 const abstained = { outcome: 'abstained' as const, answer: FALLBACK.en, sources: [], citedCount: 0, verified: true };
 
-Deno.test('grader — one low-effort call reads the question and every source, in a strict shape', async () => {
+Deno.test('grader — one low-effort call reads the question and every source, sentence by sentence', async () => {
+  const lines = chunk(0.8, { content: '### Backend | Acme\n\n- He built it. He shipped it!\n---\n', source: 'lines.md' });
   const long = chunk(0.8, { content: `The long source ${'x'.repeat(MAX_CHUNK_CHARS)}`, source: 'long.md' });
-  const { sent, attempts } = await question([WORK, long], { answer: () => written('He built a queue.') });
+  const { sent, attempts } = await question([WORK, lines, long], { answer: () => written('He built a queue.') });
   const grade = sent[0];
   assertEquals([grade.kind, grade.user], ['grade', 'QUESTION\nSynthetic question about 2026?']);
-  assertStringIncludes(grade.system,
-    `\n\nSOURCES\n[1]\n${WORK.content}\n\n---\n\n[2]\n${long.content.slice(0, MAX_CHUNK_CHARS)}`);
+  assertStringIncludes(grade.system, `\n\nSOURCES\nSOURCE s1\n[1] ${WORK.content}\n\n`
+    + 'SOURCE s2\n[2] ### Backend | Acme\n[3] - He built it.\n[4] He shipped it!\n\n'
+    + `SOURCE s3\n[5] ${long.content.slice(0, MAX_CHUNK_CHARS)}`);
   assertEquals(grade.system.includes('x'.repeat(MAX_CHUNK_CHARS)), false);
   assertEquals(grade.body.reasoning, { effort: 'low' });
   assertEquals(grade.body.temperature, LLM_TEMPERATURE);
   assertEquals(LLM_TEMPERATURE, 0);
   const { schema, strict, name } = grade.body.response_format.json_schema;
   assertEquals([name, strict], ['source_grades', true]);
-  assertEquals(schema.required, ['asks', 'asksJudgement', 'aboutThisChat', 'sources']);
+  assertEquals(schema.required, ['asks', 'asksJudgement', 'aboutThisChat', 's1', 's2', 's3']);
   assertEquals(Object.keys(schema.properties), schema.required);
-  assertEquals(schema.properties.sources.items.required, ['source', 'quote', 'tells', 'ofThisChat', 'answers']);
+  assertEquals(schema.additionalProperties, false);
+  for (const source of ['s1', 's2', 's3']) {
+    const { required, properties, additionalProperties } = schema.properties[source];
+    assertEquals([required, additionalProperties], [['closest', 'evidence'], false]);
+    assertEquals(properties.evidence, { type: 'array', items: { type: 'integer' } });
+  }
   assertEquals(attempts.map(a => a.step), ['grade', 'answer', 'check']);
 });
 
-Deno.test('grader — the writer and the check read only the approved sources, in their order', async () => {
+Deno.test('grader — the writer and the check read only the approved sources and the best ranked one, in their order', async () => {
   const other = chunk(0.8, { content: 'He also likes to cook.', source: 'other.md' });
-  const { sent, result } = await question([other, WORK, NEAR], {
-    grade: graded(source => source !== 1), answer: () => written('He built a queue.'),
+  const { sent, result } = await question([WORK, other, NEAR], {
+    grade: graded(source => source === 3), answer: () => written('He built a queue.'),
   });
   for (const kind of ['answer', 'check'] as const) {
     const { system } = of(sent, kind);
@@ -1965,12 +1975,9 @@ Deno.test('grader — the writer and the check read only the approved sources, i
 });
 
 for (const [name, grade] of [
-  ['no source answers', graded(() => false)],
-  ['the quote is not in the source', gradedAs([1, 'At Acme he ran a team of five.', true])],
-  ['the quote is of another source', gradedAs([2, 'At Acme he built a queue.', true])],
-  ['the source does not exist', gradedAs([7, 'At Acme he built a queue.', true])],
-  ['a piece of the elided quote is not there', gradedAs([1, 'At Acme he ... ran a team', true])],
-  ['no piece of the quote has three words', gradedAs([1, 'At Acme … a queue', true])],
+  ['no source has evidence', gradedAs([], [])],
+  ['each number is of another source', gradedAs([2], [1])],
+  ['the sentence does not exist', gradedAs([0, 7], [-1])],
 ] as const) {
   Deno.test(`grader — when ${name}, the fixed "no" is sent and nothing is written`, async () => {
     const { result, kinds } = await question([WORK, NEAR], { grade });
@@ -1978,19 +1985,19 @@ for (const [name, grade] of [
   });
 }
 
-for (const copied of ['At Acme he … built a queue.', 'At Acme he ... built a queue ...', 'he built a...']) {
-  Deno.test(`grader — an elided quote counts by its pieces (${copied})`, async () => {
-    const { kinds } = await question([WORK], {
-      grade: gradedAs([1, copied, true]), answer: () => written('He built a queue.'),
-    });
-    assertEquals(kinds, ['grade', 'answer', 'check']);
+Deno.test('grader — numbers of other sources are ignored when one of its own is there', async () => {
+  const { result, sent } = await question([WORK, NEAR], {
+    grade: gradedAs([2, 1], [1]), answer: () => written('He built a queue.'),
   });
-}
+  assertEquals([of(sent, 'answer').system.includes(NEAR.content), result.sources], [false, ['cv.md']]);
+});
 
 for (const [name, fail] of [
   ['an error', () => status(500)],
   ['an unreadable reply', () => respond('not json')],
-  ['a wrong shape', () => ({ asks: 'x', asksJudgement: false, aboutThisChat: false, sources: [{ source: 1, quote: 'At Acme he built' }] })],
+  ['a reply that omits a source', () => grades([])],
+  ['a source with no evidence list', () => ({ ...grades([]), s1: { closest: '' } })],
+  ['a number written as text', () => ({ ...grades([]), s1: { closest: '', evidence: ['1'] } })],
 ] as const) {
   Deno.test(`grader — after ${name} twice, nothing is written and the visitor is told to come back`, async () => {
     const { result, kinds } = await question([WORK], { grade: fail });
@@ -2221,18 +2228,37 @@ for (const [name, second, expected] of [
   });
 }
 
+Deno.test('routing — a criterion is never told as something that happened', async () => {
+  const kinds = async (chunks: ChunkResult[], reply: Reply) => (await question(chunks, {
+    grade: reply, answer: () => written('He built a queue.'), judgement: () => parts([part('position', 'He measures first.', 'chunk-1')]),
+  })).sent.slice(1).map(({ kind, system }) => [kind, system.includes(CRITERION.content)]);
+  // With facts, the writer and the check never see it; alone, it goes to the answer that names it.
+  assertEquals(await kinds([WORK, CRITERION], graded()), [['answer', false], ['check', false]]);
+  assertEquals((await kinds([CRITERION], graded()))[0], ['judgement', true]);
+});
+
 Deno.test('grader — a question about this chat is answered only by sources about it', async () => {
-  const ABOUT = chunk(0.8, { content: 'This portfolio chat re-ranks what it finds.', source: CHAT_SOURCE });
-  const ask = async (aboutThisChat: boolean, ofThisChat: boolean, chunks: ChunkResult[]) => (await question(chunks, {
-    answer: () => written('He built a queue.'),
-    grade: ({ system }) => ({ asks: 'x', asksJudgement: false, aboutThisChat, sources: quotesIn(system)
-      .map(({ source, quote }) => ({ source, quote, tells: '', ofThisChat, answers: true })) }),
-  })).sent.find(({ kind }) => kind === 'answer')?.system;
-  assertEquals(await ask(true, false, [WORK]), undefined);
-  assertEquals((await ask(true, false, [WORK, ABOUT]))?.includes(WORK.content), false);
-  for (const [about, of] of [[true, true], [false, false]] as const) {
-    assertStringIncludes((await ask(about, of, [WORK]))!, WORK.content);
-  }
+  const ABOUT = chunk(0.8, { content: 'It re-ranks what it finds. It caches.', source: CHAT_SOURCE });
+  const MIXED = chunk(0.7, { content: 'Acme blocks bots. In this portfolio chat the embedding is local.', source: 'stories' });
+  const read = async (aboutThisChat: boolean, chunks: ChunkResult[], cited?: number[][]) => {
+    const { sent, result } = await question(chunks, {
+      answer: () => written('He built a queue.'),
+      grade: cited ? () => grades(cited, { aboutThisChat }) : graded(undefined, false, aboutThisChat),
+    });
+    const prompts = sent.filter(({ kind }) => kind !== 'grade').map(({ system }) => system);
+    return { result, has: (text: string) => prompts.length > 0 && prompts.every(prompt => prompt.includes(text)),
+      lacks: (text: string) => prompts.every(prompt => !prompt.includes(text)) };
+  };
+  // A chat source passes whole, even when the cited sentence does not name the chat.
+  const about = await read(true, [WORK, ABOUT, MIXED]);
+  assertEquals([about.has(ABOUT.content), about.has('In this portfolio chat the embedding is local.'),
+    about.lacks(WORK.content), about.lacks('Acme blocks bots.')], [true, true, true, true]);
+  // Another question hands every approved source on whole.
+  const other = await read(false, [WORK, ABOUT, MIXED]);
+  assertEquals([WORK, ABOUT, MIXED].map(({ content }) => other.has(content)), [true, true, true]);
+  // The chat is named in that chunk, but not in the sentence cited.
+  assertEquals((await read(true, [MIXED], [[1]])).result, abstained);
+  assertEquals((await read(true, [WORK])).result, abstained);
 });
 
 Deno.test('claim check — a name that only the question brings is not told back as a fact', async () => {
@@ -2303,15 +2329,17 @@ Deno.test('models — the small one never checks or judges, even when the large 
 
 Deno.test('models — the check asks for more reasoning in each provider\'s own fields', async () => {
   for (const [keys, expected] of [
-    [{ groq: 'g' }, { max_completion_tokens: 3000, reasoning_effort: 'medium' }],
-    [{ openrouter: 'o' }, { max_tokens: 3000, reasoning: { effort: 'medium' } }],
+    [{ groq: 'g' }, { max_completion_tokens: 4000, reasoning_effort: 'medium' }],
+    [{ openrouter: 'o' }, { max_tokens: 4000, reasoning: { effort: 'medium' } }],
   ] as const) {
     const { sent } = await question([WORK], { answer: () => written('He built a queue.') }, { keys });
     const [grade, answer, check] = sent.map(({ body }) => {
       const { model: _model, messages: _messages, temperature: _temperature, response_format: _format, ...fields } = body;
       return fields;
     });
-    assertEquals(grade, answer);
+    // The grader keeps the writer's effort, with room for a long list of sources.
+    const limit = 'groq' in keys ? 'max_completion_tokens' : 'max_tokens';
+    assertEquals([answer[limit], grade], [1024, { ...answer, [limit]: 2048 }]);
     assertEquals(check, { ...answer, ...expected });
     assertEquals(JSON.stringify(answer).includes('medium'), false);
   }
