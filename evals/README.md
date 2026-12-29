@@ -91,7 +91,7 @@ Mide solo la recuperación del RAG (búsqueda y reordenamiento): si trae lo que 
 falta para responder. Usa dos grupos de preguntas etiquetadas de
 `evals/retrieval-cases.ts`, en español e inglés:
 
-- 40 preguntas (20 temas) a las que alcanza con un fragmento (`CASES`).
+- 42 preguntas (21 temas) a las que alcanza con un fragmento (`CASES`).
 - 24 preguntas (12 temas) que necesitan varios datos (`COMPLETE_CASES`).
 
 ```bash
