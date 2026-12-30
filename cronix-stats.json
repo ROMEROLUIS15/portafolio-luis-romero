@@ -1,5 +1,5 @@
 {
-  "appointments_total": 468,
+  "appointments_total": 469,
   "tests_total": 2104,
   "rls_policies": 55,
   "rls_tables": 37,
@@ -8,7 +8,7 @@
   "anti_hallucination_mechanisms": 13,
   "pgtap_asserts": 206,
   "version": "1.0.0",
-  "last_updated": "2026-12-29T15:01:28Z",
+  "last_updated": "2026-12-30T14:19:59Z",
   "last_commit_msg": "Manual Cronix sync",
   "changelog": [
     {
