@@ -33,6 +33,8 @@
     maxPendingReports: 5,
     historyTurns:      3,
     historyChars:      600,
+    calloutIntervalMs: 4500,
+    calloutFadeMs:     220,
   });
 
   /**
@@ -75,6 +77,16 @@
       errorInvalidMsg: 'Invalid message. Please keep it under 1000 characters.',
       privacyNotice:   "Questions are stored for up to 90 days to improve this assistant. Please don't share sensitive data.",
       sendAriaLabel:   'Send message',
+      launcherAriaOpen:  'Open chat assistant',
+      launcherAriaClose: 'Close chat assistant',
+      avatarAlt:         'Luis Romero AI assistant',
+      callouts: [
+        'Hiring AI/Backend? Ask me anything',
+        '3+ yrs shipping AI & Backend to prod',
+        'Ask about Cronix (450+ real bookings)',
+        'RAG, LangGraph & guardrails — let’s talk',
+        'Ask about my CV & verified metrics',
+      ],
       waLabel:         'WhatsApp',
       waAria:          'Message Luis on WhatsApp',
       mailLabel:       'Email',
@@ -110,6 +122,16 @@
       errorInvalidMsg: 'Mensaje inválido. Mantenlo bajo 1000 caracteres.',
       privacyNotice:   'Las preguntas se guardan hasta 90 días para mejorar este asistente. No compartas datos sensibles.',
       sendAriaLabel:   'Enviar mensaje',
+      launcherAriaOpen:  'Abrir asistente de chat',
+      launcherAriaClose: 'Cerrar asistente de chat',
+      avatarAlt:         'Asistente IA de Luis Romero',
+      callouts: [
+        '¿Evaluando mi perfil? Pregúntame',
+        '3+ años en IA y Backend en producción',
+        'Pregúntame por Cronix (450+ citas reales)',
+        '¿RAG, LangGraph o guardrails? Charlemos',
+        'Consulta mi CV y métricas verificadas',
+      ],
       waLabel:         'WhatsApp',
       waAria:          'Escribir a Luis por WhatsApp',
       mailLabel:       'Correo',
@@ -168,6 +190,10 @@
     hasHadExchange: false,
     rateLimitUntil: /** @type {number|null} */ (null),
     rateLimitTimer: /** @type {ReturnType<typeof setTimeout>|null} */ (null),
+    calloutIndex:   0,
+    calloutTimer:   /** @type {ReturnType<typeof setInterval>|null} */ (null),
+    calloutFadeTimer: /** @type {ReturnType<typeof setTimeout>|null} */ (null),
+    calloutFreshTimer: /** @type {ReturnType<typeof setTimeout>|null} */ (null),
     providerRetry:  /** @type {HTMLButtonElement|null} */ (null),
     _justOpened:    false,  // prevent close-on-same-tick when panel opens
   };
@@ -234,8 +260,11 @@
 
   // ─── DOM refs (populated by buildWidget, never reassigned after that) ───────
 
-  /** @type {{ bubble: HTMLButtonElement, panel: HTMLElement, messages: HTMLElement, input: HTMLTextAreaElement, sendBtn: HTMLButtonElement, suggestions: HTMLElement, rateLimitBar: HTMLElement, typing: HTMLElement|null }} */
+  /** @type {{ launcher: HTMLElement, callout: HTMLButtonElement, calloutText: HTMLElement, bubble: HTMLButtonElement, panel: HTMLElement, messages: HTMLElement, input: HTMLTextAreaElement, sendBtn: HTMLButtonElement, suggestions: HTMLElement, rateLimitBar: HTMLElement, typing: HTMLElement|null }} */
   const dom = {
+    launcher:     null,
+    callout:      null,
+    calloutText:  null,
     bubble:       null,
     panel:        null,
     messages:     null,
@@ -248,37 +277,122 @@
 
   // ─── Widget construction ───────────────────────────────────────────────────
 
+  /**
+   * Resolves the assistant cutout path so it works from both `/` and `/spanish/`,
+   * as well as subpath deployments, while allowing an explicit window override.
+   * @returns {string}
+   */
+  function resolveAvatarSrc() {
+    if (typeof window !== 'undefined' && window.__CHAT_AVATAR__) {
+      return window.__CHAT_AVATAR__;
+    }
+    const scriptSrc =
+      document.currentScript?.getAttribute('src') ||
+      document.querySelector('script[src*="chat-widget.js"]')?.getAttribute('src');
+    if (scriptSrc) {
+      return scriptSrc.replace(/js\/chat-widget\.js(?:\?.*)?$/, 'images/chat-assistant.webp');
+    }
+    const inSpanishDir =
+      typeof window !== 'undefined' && /\/spanish(?:\/|$)/.test(window.location?.pathname ?? '');
+    return inSpanishDir ? '../assets/images/chat-assistant.webp' : 'assets/images/chat-assistant.webp';
+  }
+
   function buildBubble() {
-    // Robot head: antenna, screen-like face with two eyes, and side ears.
-    // Reads as "AI assistant" at a glance, which a plain speech bubble did not.
-    const iconChat  = svgIcon(
-      '<path d="M12 6V3.5"></path>' +
-      '<circle cx="12" cy="2.5" r="1.2"></circle>' +
-      '<rect x="4" y="6" width="16" height="12" rx="3"></rect>' +
-      '<path d="M2 11v3M22 11v3"></path>' +
-      // Eyes filled, not stroked: a 2px outline on a 1.3 radius reads as a blob.
-      '<circle cx="9" cy="11.5" r="1.3" fill="currentColor" stroke="none"></circle>' +
-      '<circle cx="15" cy="11.5" r="1.3" fill="currentColor" stroke="none"></circle>' +
-      '<path d="M9.5 14.8h5"></path>'
-    );
+    const avatarImg = el('img', {
+      className: 'cw-bubble-avatar',
+      src:       resolveAvatarSrc(),
+      alt:       t('avatarAlt'),
+      decoding:  'async',
+    });
     const iconClose = svgIcon('<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>');
-    iconChat.classList.add('cw-bubble-icon', 'cw-bubble-icon--chat');
     iconClose.classList.add('cw-bubble-icon', 'cw-bubble-icon--close');
 
     return el(
       'button',
-      { className: 'cw-bubble', 'aria-label': 'Open chat assistant', 'aria-expanded': 'false', onclick: togglePanel },
-      iconChat,
+      {
+        className:       'cw-bubble',
+        type:            'button',
+        'aria-label':    t('launcherAriaOpen'),
+        'aria-expanded': 'false',
+        onclick:         togglePanel,
+      },
+      avatarImg,
       iconClose
     );
   }
 
+  function buildCallout() {
+    const callouts = t('callouts');
+    dom.calloutText = el('span', {
+      className:   'cw-callout-text',
+      textContent: Array.isArray(callouts) && callouts.length ? callouts[0] : '',
+    });
+
+    return el(
+      'button',
+      {
+        className:    'cw-callout',
+        type:         'button',
+        'aria-label': t('launcherAriaOpen'),
+        onclick:      togglePanel,
+      },
+      el('span', { className: 'cw-callout-sheen', 'aria-hidden': 'true' }),
+      el('span', { className: 'cw-callout-dot', 'aria-hidden': 'true' }),
+      dom.calloutText
+    );
+  }
+
+  function startCalloutRotation() {
+    const callouts = t('callouts');
+    if (!Array.isArray(callouts) || callouts.length <= 1) return;
+    if (dom.calloutText) dom.calloutText.textContent = callouts[state.calloutIndex % callouts.length];
+
+    if (state.calloutTimer) clearInterval(state.calloutTimer);
+    state.calloutTimer = setInterval(() => {
+      if (!dom.callout?.isConnected) {
+        clearInterval(state.calloutTimer);
+        state.calloutTimer = null;
+        return;
+      }
+      if (state.isOpen || document.hidden) return;
+      const list = t('callouts');
+      if (!Array.isArray(list) || list.length <= 1) return;
+
+      const nextIndex = (state.calloutIndex + 1) % list.length;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (reducedMotion) {
+        state.calloutIndex = nextIndex;
+        dom.calloutText.textContent = list[nextIndex];
+        return;
+      }
+
+      dom.callout.classList.remove('is-fresh');
+      dom.callout.classList.add('is-switching');
+      if (state.calloutFadeTimer) clearTimeout(state.calloutFadeTimer);
+      state.calloutFadeTimer = setTimeout(() => {
+        state.calloutIndex = nextIndex;
+        if (dom.calloutText) dom.calloutText.textContent = list[nextIndex];
+        dom.callout?.classList.remove('is-switching');
+        dom.callout?.classList.add('is-fresh');
+        if (state.calloutFreshTimer) clearTimeout(state.calloutFreshTimer);
+        state.calloutFreshTimer = setTimeout(() => {
+          dom.callout?.classList.remove('is-fresh');
+        }, 750);
+      }, CONFIG.calloutFadeMs);
+    }, CONFIG.calloutIntervalMs);
+  }
+
   function buildHeader() {
-    const avatarSvg = svgIcon('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>');
+    const avatarImg = el('img', {
+      className: 'cw-header-avatar-img',
+      src:       resolveAvatarSrc(),
+      alt:       '',
+      decoding:  'async',
+    });
     const closeSvg  = svgIcon('<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>');
 
     return el('div', { className: 'cw-header' },
-      el('div', { className: 'cw-header-avatar' }, avatarSvg),
+      el('div', { className: 'cw-header-avatar', 'aria-hidden': 'true' }, avatarImg),
       el('div', { className: 'cw-header-info' },
         el('div', { className: 'cw-header-name',   textContent: t('headerName')   }),
         el('div', { className: 'cw-header-status', textContent: t('headerStatus') })
@@ -309,7 +423,9 @@
   }
 
   function buildWidget() {
+    dom.callout      = buildCallout();
     dom.bubble       = buildBubble();
+    dom.launcher     = el('div', { className: 'cw-launcher' }, dom.callout, dom.bubble);
     dom.messages     = el('div', { className: 'cw-messages', role: 'log', 'aria-live': 'polite', 'aria-label': 'Chat messages' });
     dom.suggestions  = el('div', { className: 'cw-suggestions' });
     dom.rateLimitBar = el('div', { className: 'cw-rate-limit-bar' });
@@ -326,9 +442,10 @@
       el('p', { className: 'cw-privacy', textContent: t('privacyNotice') })
     );
 
-    document.body.appendChild(dom.bubble);
+    document.body.appendChild(dom.launcher);
     document.body.appendChild(dom.panel);
     attachGlobalListeners();
+    startCalloutRotation();
   }
 
   function attachGlobalListeners() {
@@ -342,7 +459,7 @@
       // DOM before this listener runs, which would make contains() report the
       // click as "outside" and wrongly close the panel.
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      const insideWidget = path.includes(dom.panel) || path.includes(dom.bubble);
+      const insideWidget = path.includes(dom.panel) || path.includes(dom.launcher);
       if (state.isOpen && !state._justOpened && !insideWidget) {
         closePanel();
       }
@@ -360,8 +477,10 @@
     state.isOpen     = true;
     state._justOpened = true; // prevent document click listener from closing on same tick
     dom.panel.classList.add('is-open');
+    dom.launcher.classList.add('is-open');
     dom.bubble.classList.add('is-open');
     dom.bubble.setAttribute('aria-expanded', 'true');
+    dom.bubble.setAttribute('aria-label', t('launcherAriaClose'));
 
     if (state.messages.length === 0) {
       addMessage('assistant', t('welcomeMsg'));
@@ -375,8 +494,10 @@
   function closePanel() {
     state.isOpen = false;
     dom.panel.classList.remove('is-open');
+    dom.launcher.classList.remove('is-open');
     dom.bubble.classList.remove('is-open');
     dom.bubble.setAttribute('aria-expanded', 'false');
+    dom.bubble.setAttribute('aria-label', t('launcherAriaOpen'));
   }
 
   function togglePanel() {

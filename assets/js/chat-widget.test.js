@@ -1045,3 +1045,78 @@ describe('Chat Widget — conversation history', () => {
       [{ question: 'q1', answer: 'a1' }, { question: 'q2', answer: 'a3' }]);
   });
 });
+
+// ─── Custom avatar launcher & rotating recruiter callout ─────────────────────
+
+describe('Chat Widget — avatar launcher & rotating callout', () => {
+  useIsolatedTimers();
+
+  it('renders the cutout avatar in the launcher and header using the script path', () => {
+    loadWidget('en');
+    const launcherImg = document.querySelector('.cw-bubble-avatar');
+    const headerImg   = document.querySelector('.cw-header-avatar-img');
+
+    expect(launcherImg?.getAttribute('src')).toBe('assets/images/chat-assistant.webp');
+    expect(launcherImg?.getAttribute('alt')).toBe('Luis Romero AI assistant');
+    expect(headerImg?.getAttribute('src')).toBe('assets/images/chat-assistant.webp');
+    expect(document.querySelector('.cw-bubble-icon--close')).toBeTruthy();
+  });
+
+  it('resolves the relative avatar path from a nested /spanish/ script tag', () => {
+    document.body.innerHTML = '';
+    const script = document.createElement('script');
+    script.src = '../assets/js/chat-widget.js';
+    document.head.appendChild(script);
+    try {
+      document.documentElement.lang = 'es';
+      sessionStorage.clear();
+      window.__CHAT_ENDPOINT__ = 'https://mock.supabase.co/functions/v1/chat';
+      runInThisContext(WIDGET_SRC, { filename: WIDGET_URL });
+
+      const launcherImg = document.querySelector('.cw-bubble-avatar');
+      expect(launcherImg?.getAttribute('src')).toBe('../assets/images/chat-assistant.webp');
+      expect(launcherImg?.getAttribute('alt')).toBe('Asistente IA de Luis Romero');
+    } finally {
+      script.remove();
+    }
+  });
+
+  it('rotates recruiter-focused callouts in both languages and opens the panel on click', async () => {
+    loadWidget('es');
+    const callout     = document.querySelector('.cw-callout');
+    const calloutText = document.querySelector('.cw-callout-text');
+
+    expect(callout).toBeTruthy();
+    const first = calloutText?.textContent;
+    expect(first).toBe('¿Evaluando mi perfil? Pregúntame');
+
+    await vi.advanceTimersByTimeAsync(4500 + 220);
+    const second = calloutText?.textContent;
+    expect(second).not.toBe(first);
+    expect(second).toContain('IA y Backend');
+
+    callout.click();
+    expect(isPanelOpen()).toBe(true);
+    expect(document.querySelector('.cw-launcher')?.classList.contains('is-open')).toBe(true);
+
+    // Rotation pauses while the panel is open
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calloutText?.textContent).toBe(second);
+  });
+
+  it('switches callout text immediately without transition when reduced motion is preferred', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true });
+    try {
+      loadWidget('en');
+      const calloutText = document.querySelector('.cw-callout-text');
+      const first = calloutText?.textContent;
+      expect(first).toBe('Hiring AI/Backend? Ask me anything');
+
+      await vi.advanceTimersByTimeAsync(4500);
+      expect(calloutText?.textContent).not.toBe(first);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+});
