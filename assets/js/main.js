@@ -97,7 +97,7 @@ if (document.querySelector('.typedText')) {
   const isSpanish = document.documentElement.lang === 'es';
   new Typed('.typedText', {
     strings: isSpanish
-      ? ['AI Engineer', 'Desarrollador Backend', 'TypeScript / Python']
+      ? ['Ingeniero de IA', 'Desarrollador Backend', 'TypeScript / Python']
       : ['AI Engineer', 'Backend Developer', 'TypeScript / Python'],
     loop: true,
     typeSpeed: 80,
