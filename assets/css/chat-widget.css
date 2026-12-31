@@ -4,52 +4,225 @@
    Requirements: 1.1, 1.2, 1.5
    ============================================ */
 
-/* ─── Bubble Button ─────────────────────────────────────────────────────────── */
+/* ─── Floating Launcher, Callout & Bubble Button ────────────────────────────── */
 
-.cw-bubble {
+.cw-launcher {
   position: fixed;
-  bottom: 24px;
+  bottom: 20px;
   right: 24px;
   z-index: 10000;
-  width: 56px;
-  height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.cw-callout {
+  pointer-events: auto;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 214px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  border: 1.5px solid var(--accent);
+  background: #ffffff;
+  color: var(--text-primary);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 0 16px var(--accent-glow);
+  animation: cwCalloutFloat 3.6s ease-in-out infinite;
+  transition: opacity 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+body.dark .cw-callout {
+  background: linear-gradient(135deg, #27211b 0%, #1d1915 100%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 18px var(--accent-glow);
+}
+
+.cw-callout::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  right: 66px;
+  width: 10px;
+  height: 10px;
+  background: #ffffff;
+  border-right: 1.5px solid var(--accent);
+  border-bottom: 1.5px solid var(--accent);
+  transform: rotate(45deg);
+}
+
+body.dark .cw-callout::after {
+  background: #1e1a16;
+}
+
+.cw-callout:hover {
+  animation-play-state: paused;
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35), 0 0 24px var(--accent-glow);
+}
+
+.cw-callout:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cw-callout-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cw-callout-sheen::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -65%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(232, 148, 74, 0.26), transparent);
+  transform: skewX(-20deg);
+  opacity: 0;
+}
+
+.cw-callout.is-fresh .cw-callout-sheen::before {
+  opacity: 1;
+  animation: cwCalloutSheen 0.72s ease-out forwards;
+}
+
+@keyframes cwCalloutFloat {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+
+@keyframes cwCalloutSheen {
+  from { left: -65%; }
+  to   { left: 135%; }
+}
+
+.cw-callout-dot {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--accent);
+  background: #22c55e;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  animation: cwDotPulse 2.2s ease-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes cwDotPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+  70%  { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+.cw-callout-text {
+  position: relative;
+  z-index: 1;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.cw-callout.is-switching .cw-callout-text {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+.cw-launcher.is-open .cw-callout {
+  opacity: 0;
+  transform: translateY(6px) scale(0.95);
+  pointer-events: none;
+  animation: none;
+}
+
+.cw-bubble {
+  pointer-events: auto;
+  position: relative;
+  width: 148px;
+  height: 232px;
+  padding: 0;
+  border-radius: 16px;
+  background: transparent;
   border: none;
   cursor: pointer;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  box-shadow: 0 4px 20px var(--accent-glow), 0 2px 8px rgba(0, 0, 0, 0.3);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  box-shadow: none;
+  transition: transform 0.22s ease, filter 0.22s ease, width 0.22s ease, height 0.22s ease, border-radius 0.22s ease, background 0.22s ease, box-shadow 0.22s ease;
   outline: none;
   /* Ensure it sits above back-to-top button */
 }
 
 .cw-bubble:hover {
+  transform: translateY(-4px) scale(1.03);
+}
+
+.cw-bubble:active {
+  transform: scale(0.97);
+}
+
+.cw-bubble:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.cw-bubble-avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  transform-origin: bottom center;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.32));
+  transition: opacity 0.18s ease, transform 0.22s ease, filter 0.22s ease;
+}
+
+.cw-bubble:hover .cw-bubble-avatar {
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.42)) drop-shadow(0 0 14px var(--accent-glow));
+}
+
+.cw-bubble.is-open {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent);
+  align-items: center;
+  box-shadow: 0 4px 20px var(--accent-glow), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.cw-bubble.is-open:hover {
   transform: scale(1.08) translateY(-2px);
   box-shadow: 0 6px 28px var(--accent-glow), 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
-.cw-bubble:active {
-  transform: scale(0.96);
+.cw-bubble.is-open .cw-bubble-avatar {
+  opacity: 0;
+  transform: scale(0.75);
 }
 
 .cw-bubble-icon {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   color: #fff;
   transition: opacity 0.15s ease, transform 0.15s ease;
   position: absolute;
 }
 
-.cw-bubble-icon--chat { opacity: 1; transform: scale(1) rotate(0deg); }
 .cw-bubble-icon--close { opacity: 0; transform: scale(0.6) rotate(-90deg); }
 
-.cw-bubble.is-open .cw-bubble-icon--chat {
-  opacity: 0;
-  transform: scale(0.6) rotate(90deg);
-}
 .cw-bubble.is-open .cw-bubble-icon--close {
   opacity: 1;
   transform: scale(1) rotate(0deg);
@@ -102,21 +275,26 @@
 }
 
 .cw-header-avatar {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   background: var(--accent-light);
   border: 2px solid var(--accent-glow);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   flex-shrink: 0;
 }
 
-.cw-header-avatar svg {
-  width: 18px;
-  height: 18px;
-  color: var(--accent);
+.cw-header-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 8%;
+  transform: scale(1.35);
+  transform-origin: center 12%;
+  display: block;
 }
 
 .cw-header-info {
@@ -519,26 +697,135 @@
   display: block;
 }
 
-/* ─── Mobile ────────────────────────────────────────────────────────────────── */
+/* ─── Responsive ────────────────────────────────────────────────────────────── */
 
-@media (max-width: 480px) {
-  .cw-panel {
-    right: 16px;
-    left: 16px;
-    bottom: 16px;
-    width: auto;
-    max-width: calc(100vw - 32px);
-    border-radius: 20px;
-    max-height: 82vh;
-    min-height: 60vh;
+@media (prefers-reduced-motion: reduce) {
+  .cw-callout,
+  .cw-callout-dot,
+  .cw-callout-sheen::before {
+    animation: none;
+  }
+  .cw-callout,
+  .cw-callout-text,
+  .cw-bubble,
+  .cw-bubble-avatar {
+    transition: none;
+  }
+  .cw-callout:hover,
+  .cw-bubble:hover {
+    transform: none;
+  }
+}
+
+@media (max-width: 1280px) {
+  .cw-bubble {
+    width: 132px;
+    height: 207px;
+  }
+
+  .cw-callout::after {
+    right: 58px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .cw-launcher {
+    bottom: 18px;
+    right: 18px;
+  }
+
+  .cw-callout {
+    max-width: 198px;
+    font-size: 12px;
+    padding: 8px 12px;
+  }
+
+  .cw-callout::after {
+    right: 48px;
   }
 
   .cw-bubble {
-    bottom: 16px;
-    right: 16px;
+    width: 112px;
+    height: 176px;
+  }
+}
+
+@media (max-width: 600px) {
+  .cw-panel {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+    max-width: calc(100vw - 24px);
+    border-radius: 20px;
+    max-height: 82vh;
+    max-height: 82dvh;
+    min-height: 62vh;
+    min-height: 62dvh;
   }
 
-  .cw-bubble.is-open {
+  .cw-launcher {
+    bottom: 14px;
+    right: 14px;
+    gap: 6px;
+  }
+
+  .cw-callout {
+    max-width: 182px;
+    padding: 7px 11px;
+    font-size: 11.5px;
+  }
+
+  .cw-callout::after {
+    right: 39px;
+  }
+
+  .cw-bubble {
+    width: 92px;
+    height: 144px;
+  }
+
+  .cw-launcher.is-open {
     display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .cw-launcher {
+    bottom: 12px;
+    right: 12px;
+  }
+
+  .cw-callout {
+    max-width: 166px;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+
+  .cw-callout::after {
+    right: 34px;
+  }
+
+  .cw-bubble {
+    width: 80px;
+    height: 125px;
+  }
+}
+
+@media (max-height: 640px) and (min-width: 601px) {
+  .cw-bubble {
+    width: 96px;
+    height: 150px;
+  }
+
+  .cw-callout::after {
+    right: 42px;
+  }
+
+  .cw-panel {
+    bottom: 84px;
+    max-height: calc(100vh - 100px);
+    max-height: calc(100dvh - 100px);
+    min-height: 0;
   }
 }
