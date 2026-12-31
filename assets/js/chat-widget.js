@@ -65,9 +65,9 @@
       welcomeMsg:      "Hi! I'm Luis's AI assistant. I can answer questions about his experience, projects, and skills. What would you like to know?",
       suggestionsLabel:'Suggested questions',
       suggestions: [
-        "What is Luis's experience with LangGraph?",
-        "What are Cronix's real production metrics?",
-        'What stack does Luis use for anti-hallucination systems?',
+        'What impact did Luis have as Backend Developer at Complexity?',
+        'How does Luis stop AI agents from hallucinating in Cronix?',
+        "What's the hardest production problem Luis has solved?",
       ],
       fallback:        'Sorry, the agent is currently unavailable. You can reach me at lueduar15@gmail.com',
       errorNetwork:    "I couldn't reach the agent — it looks like the connection dropped. Check your network and send the question again.",
@@ -110,9 +110,9 @@
       welcomeMsg:      '¡Hola! Soy el asistente IA de Luis. Puedo responder preguntas sobre su experiencia, proyectos y habilidades. ¿Qué te gustaría saber?',
       suggestionsLabel:'Preguntas sugeridas',
       suggestions: [
-        '¿Qué experiencia tiene Luis con LangGraph?',
-        '¿Cuáles son las métricas reales de Cronix?',
-        '¿Qué stack usa Luis para sistemas anti-alucinación?',
+        '¿Qué impacto tuvo Luis como Backend Developer en Complexity?',
+        '¿Cómo evita Luis que sus agentes de IA alucinen en Cronix?',
+        '¿Cuál es el problema más difícil en producción que ha resuelto?',
       ],
       fallback:        'Lo siento, el agente no está disponible. Puedes contactarme en lueduar15@gmail.com',
       errorNetwork:    'No pude conectar con el asistente — parece que se cayó la conexión. Revisa tu red y vuelve a enviar la pregunta.',
@@ -278,29 +278,30 @@
   // ─── Widget construction ───────────────────────────────────────────────────
 
   /**
-   * Resolves the assistant cutout path so it works from both `/` and `/spanish/`,
-   * as well as subpath deployments, while allowing an explicit window override.
+   * Resolves an image path under `assets/images/` so it works from both `/`
+   * and `/spanish/`, as well as subpath deployments.
+   * @param {string} filename
+   * @param {string} [override]
    * @returns {string}
    */
-  function resolveAvatarSrc() {
-    if (typeof window !== 'undefined' && window.__CHAT_AVATAR__) {
-      return window.__CHAT_AVATAR__;
-    }
+  function resolveImageSrc(filename, override) {
+    if (override) return override;
     const scriptSrc =
       document.currentScript?.getAttribute('src') ||
       document.querySelector('script[src*="chat-widget.js"]')?.getAttribute('src');
     if (scriptSrc) {
-      return scriptSrc.replace(/js\/chat-widget\.js(?:\?.*)?$/, 'images/chat-assistant.webp');
+      return scriptSrc.replace(/js\/chat-widget\.js(?:\?.*)?$/, `images/${filename}`);
     }
     const inSpanishDir =
       typeof window !== 'undefined' && /\/spanish(?:\/|$)/.test(window.location?.pathname ?? '');
-    return inSpanishDir ? '../assets/images/chat-assistant.webp' : 'assets/images/chat-assistant.webp';
+    return inSpanishDir ? `../assets/images/${filename}` : `assets/images/${filename}`;
   }
 
   function buildBubble() {
+    const avatarOverride = typeof window !== 'undefined' ? window.__CHAT_AVATAR__ : '';
     const avatarImg = el('img', {
       className: 'cw-bubble-avatar',
-      src:       resolveAvatarSrc(),
+      src:       resolveImageSrc('chat-assistant.webp', avatarOverride),
       alt:       t('avatarAlt'),
       decoding:  'async',
     });
@@ -383,9 +384,10 @@
   }
 
   function buildHeader() {
+    const headerOverride = typeof window !== 'undefined' ? window.__CHAT_HEADER_AVATAR__ : '';
     const avatarImg = el('img', {
       className: 'cw-header-avatar-img',
-      src:       resolveAvatarSrc(),
+      src:       resolveImageSrc('profile-without-bg.png', headerOverride),
       alt:       '',
       decoding:  'async',
     });

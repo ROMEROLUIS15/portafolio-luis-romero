@@ -291,9 +291,7 @@ body.dark .cw-callout::after {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 8%;
-  transform: scale(1.35);
-  transform-origin: center 12%;
+  object-position: center 15%;
   display: block;
 }
 
@@ -765,19 +763,37 @@ body.dark .cw-callout::after {
   }
 
   .cw-launcher {
-    bottom: 14px;
-    right: 14px;
+    bottom: 10px;
+    right: 10px;
     gap: 6px;
   }
 
   .cw-callout {
-    max-width: 182px;
-    padding: 7px 11px;
-    font-size: 11.5px;
+    display: block;
+    max-width: 128px;
+    padding: 6px 9px;
+    border-radius: 12px;
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+
+  .cw-callout-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    vertical-align: middle;
+    margin-right: 5px;
+  }
+
+  .cw-callout-text {
+    display: inline;
   }
 
   .cw-callout::after {
-    right: 39px;
+    right: 41px;
+    width: 8px;
+    height: 8px;
+    bottom: -5px;
   }
 
   .cw-bubble {
@@ -792,18 +808,18 @@ body.dark .cw-callout::after {
 
 @media (max-width: 380px) {
   .cw-launcher {
-    bottom: 12px;
-    right: 12px;
+    bottom: 10px;
+    right: 10px;
   }
 
   .cw-callout {
-    max-width: 166px;
-    padding: 6px 10px;
-    font-size: 11px;
+    max-width: 116px;
+    padding: 5px 8px;
+    font-size: 10px;
   }
 
   .cw-callout::after {
-    right: 34px;
+    right: 35px;
   }
 
   .cw-bubble {

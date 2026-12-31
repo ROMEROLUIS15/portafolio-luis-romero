@@ -132,16 +132,20 @@ describe('Chat Widget — Localisation', () => {
     loadWidget('en');
     clickBubble();
     const texts = Array.from(getSuggBtns()).map(b => b.textContent ?? '');
-    expect(texts.some(t => t.includes('LangGraph'))).toBe(true);
+    expect(texts).toHaveLength(3);
+    expect(texts.some(t => t.includes('Complexity'))).toBe(true);
     expect(texts.some(t => t.includes('Cronix'))).toBe(true);
+    expect(texts.some(t => t.includes('production problem'))).toBe(true);
   });
 
   it('shows 3 ES suggested questions', () => {
     loadWidget('es');
     clickBubble();
     const texts = Array.from(getSuggBtns()).map(b => b.textContent ?? '');
-    expect(texts.some(t => t.includes('LangGraph'))).toBe(true);
-    expect(texts.some(t => t.includes('métricas'))).toBe(true);
+    expect(texts).toHaveLength(3);
+    expect(texts.some(t => t.includes('Complexity'))).toBe(true);
+    expect(texts.some(t => t.includes('Cronix'))).toBe(true);
+    expect(texts.some(t => t.includes('problema más difícil'))).toBe(true);
   });
 });
 
@@ -1051,14 +1055,14 @@ describe('Chat Widget — conversation history', () => {
 describe('Chat Widget — avatar launcher & rotating callout', () => {
   useIsolatedTimers();
 
-  it('renders the cutout avatar in the launcher and header using the script path', () => {
+  it('renders the cutout avatar in the launcher and profile portrait in the header using the script path', () => {
     loadWidget('en');
     const launcherImg = document.querySelector('.cw-bubble-avatar');
     const headerImg   = document.querySelector('.cw-header-avatar-img');
 
     expect(launcherImg?.getAttribute('src')).toBe('assets/images/chat-assistant.webp');
     expect(launcherImg?.getAttribute('alt')).toBe('Luis Romero AI assistant');
-    expect(headerImg?.getAttribute('src')).toBe('assets/images/chat-assistant.webp');
+    expect(headerImg?.getAttribute('src')).toBe('assets/images/profile-without-bg.png');
     expect(document.querySelector('.cw-bubble-icon--close')).toBeTruthy();
   });
 
@@ -1074,7 +1078,9 @@ describe('Chat Widget — avatar launcher & rotating callout', () => {
       runInThisContext(WIDGET_SRC, { filename: WIDGET_URL });
 
       const launcherImg = document.querySelector('.cw-bubble-avatar');
+      const headerImg   = document.querySelector('.cw-header-avatar-img');
       expect(launcherImg?.getAttribute('src')).toBe('../assets/images/chat-assistant.webp');
+      expect(headerImg?.getAttribute('src')).toBe('../assets/images/profile-without-bg.png');
       expect(launcherImg?.getAttribute('alt')).toBe('Asistente IA de Luis Romero');
     } finally {
       script.remove();
